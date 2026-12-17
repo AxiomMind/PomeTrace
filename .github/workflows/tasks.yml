@@ -1,0 +1,52 @@
+name: PomeTrace · 创建四人任务
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      publish:
+        type: boolean
+        description: "创建缺少的 Issue（不勾选则只预览）"
+        default: false
+      member_A:
+        type: string
+        description: "A 视觉分期 GitHub 用户名（可留空，不带 @）"
+        required: false
+      member_B:
+        type: string
+        description: "B 划痕识别 GitHub 用户名（可留空，不带 @）"
+        required: false
+      member_C:
+        type: string
+        description: "C 气象统计 GitHub 用户名（可留空，不带 @）"
+        required: false
+      member_D:
+        type: string
+        description: "D 时序预测 GitHub 用户名（可留空，不带 @）"
+        required: false
+permissions:
+  contents: read
+  issues: write
+concurrency:
+  group: seed-pometrace-issues
+  cancel-in-progress: false
+jobs:
+  seed:
+    if: >-
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.repository == 'AxiomMind/PomeTrace' && github.event.created == true))
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: 读取 issues 下的任务单
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISH: ${{ github.event_name == 'push' || inputs.publish }}
+          MEMBER_A: ${{ inputs.member_A }}
+          MEMBER_B: ${{ inputs.member_B }}
+          MEMBER_C: ${{ inputs.member_C }}
+          MEMBER_D: ${{ inputs.member_D }}
+        run: python3 tools/seed_issues.py

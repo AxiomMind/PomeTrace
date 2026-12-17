@@ -1,0 +1,13 @@
+name: PomeTrace · 检查研究协议和上传结果
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 tools/check.py
+      - run: python3 tools/test_seed.py

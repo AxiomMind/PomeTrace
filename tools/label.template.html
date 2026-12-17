@@ -1,0 +1,113 @@
+<!DOCTYPE html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>石榴病害 · 逐周标注</title><style>
+:root{font:15px/1.6 "Microsoft YaHei",sans-serif;color:#192f32;background:#f5f6f1;--green:#14604b;--line:#d8dfd8}
+*{box-sizing:border-box}body{margin:0}header{background:#153f35;color:white}main,.bar{width:min(1350px,95%);margin:auto}.bar,nav,.row,.actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.bar{padding:15px 0}.bar b{font-size:19px;margin-right:auto}.bar span{font-size:13px;color:#dcebe6}
+button,select,.btn,textarea{font:inherit;color:inherit;background:#fff;border:1px solid #bdcbc2;border-radius:7px;padding:7px 13px}
+button,select,.btn{cursor:pointer}button:hover,.btn:hover{border-color:var(--green);box-shadow:0 0 0 1px var(--green)}.bar .btn,.bar button{color:#124735;font-size:14px}.bar button{background:#d9f1de}
+nav{padding:18px 0 10px}nav label{display:flex;gap:7px;align-items:center;color:#4f6158}select{color:#142e26;max-width:95vw}
+#progress{margin-left:auto;color:var(--green);font-weight:bold}
+small,p{color:#52665f}small{font-size:13px}.pane{margin-top:14px;display:grid;grid-template-columns:minmax(0,1fr) minmax(315px,34%);gap:20px}
+.photo{display:flex;justify-content:center;align-items:center;min-height:310px;height:min(58vh,680px);background:#101e1c;border-radius:12px;overflow:hidden;color:#fff}
+.photo a{display:flex;align-items:center;justify-content:center;height:100%;width:100%}#img{display:block;max-width:100%;max-height:100%;object-fit:contain}
+aside{background:white;border:1px solid var(--line);border-radius:12px;padding:17px 19px}
+h2,h3,p{margin:0}h2{font-size:21px}h3{margin:12px 0 6px;font-size:15px}.tag{color:#8b3833;font-size:14px;margin-left:auto;font-weight:bold}
+.choices{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}.choices button{padding:8px 3px;font-size:14px}
+button.active{background:var(--green);color:white;border-color:var(--green)}textarea{resize:vertical;width:100%;min-height:53px;padding:7px}
+.actions{margin-top:8px}.actions button{font-size:14px;padding:7px 10px}.actions button:last-child{margin-left:auto;background:var(--green);color:white}
+#strip{display:grid;grid-template-columns:repeat(14,minmax(0,1fr));gap:5px;padding:12px 0}#strip button{overflow:hidden;padding:3px;position:relative;font-size:12px}
+#strip img,#strip .blank{display:block;width:100%;aspect-ratio:1;object-fit:cover;border-radius:4px;background:#e8ece5}#strip .blank{display:flex;align-items:center;justify-content:center;color:#943435}
+#strip button.done:not(.active){background:#d5ecdd}#strip button:disabled{cursor:default;opacity:.8}
+details{padding:10px 0 24px;color:#4b6056}summary{cursor:pointer;font-weight:bold}p{font-size:14px;margin-top:6px}#save{font-size:12px;color:#67726c;min-height:20px}
+@media(max-width:1000px){#strip{grid-template-columns:repeat(7,1fr)}.pane{grid-template-columns:1fr 355px}.photo{height:445px}}
+@media(max-width:760px){.pane{grid-template-columns:1fr}.photo{height:42vh;min-height:260px}#progress{margin-left:0}aside{padding:12px}nav{gap:6px}nav label{font-size:13px}.bar b{font-size:17px}}
+</style><header><div class="bar"><b>PomeTrace 榴迹  /  逐周标注</b><span>本地工作区 · 请定期导出备份</span><label class="btn">导入进度<input type="file" id="file" accept=".json" hidden></label><button id="export">导出当前成员 JSON</button></div></header>
+<main><nav><label>成员<select id="member"></select></label><label>批次<select id="batch"><option value="pilot">第一批 · 主标试样</option><option value="review">第一批 · 独立复标</option><option value="rest">第二批 · 其余主标</option><option value="all">全部主标</option></select></label><label>果实<select id="fruit"></select></label><strong id="progress"></strong></nav>
+<small>每人主标 54 颗共 664 张，另复标 5 颗共 70 张。先完成两组第一批，再开会核对分歧。按时间顺序标注，不预览后续照片。点大图可看原图。</small>
+<div class="pane"><div class="photo"><a target="_blank" rel="noopener" id="link"><img id="img" alt="果实照片"></a><span hidden id="err">图片读取失败，请核对项目根目录下的 data 文件夹。</span></div>
+<aside><div class="row"><h2 id="title"></h2><span class="tag" id="tag"></span></div><p id="stamp"></p>
+<h3>病害阶段</h3><div class="choices" id="stage"></div><h3>是否有浅层划痕</h3><div class="choices" id="scratch"></div>
+<h3><label for="note">复核备注</label></h3><textarea id="note" rows="2" placeholder="例如，果面被遮挡，左侧有细线，右侧点簇待核对"></textarea>
+<div id="save" role="status"></div>
+<div class="actions"><button id="prev">上一张</button><button id="next">下一张</button><button id="todo">下个未标</button></div>
+<p>单纯划痕不计病害。看不清就选待复核，并写明原因。每次选完两个字段后再切换。</p></aside></div>
+<div id="strip"></div>
+<details><summary>判读原则、键盘操作和数据保管</summary><p>健康期指可见果面无可信病斑。初发期指有小范围可信斑点或斑簇，发病期指范围明显扩大、融合或有腐烂等强证据。自然转红、阴影和高光本身不构成病害。未拍和坏图无法点击。绿色底纹表示两个字段已填，带问号表示仍需复核。</p>
+<p>用左右键切换照片。数字 1、2、3、4 分别选健康期、初发期、发病期、待复核。Q、W、E 分别选无、有、待复核。只在当前批次内循环。主标和复标分开保存，请独立完成。当前页用于人工核定标签，建模时不得用未来照片产生历史特征。</p>
+<p>本页直接读取 ../../data/附件1 内图片。浏览器缓存与本地路径相关，换设备、移动页面或清理缓存前必须导出 JSON。导入时会检查成员编号和样本归属。导出时含当前成员所有批次的已录入内容，没有填过的图片不导出。</p></details></main>
+<script>
+const db=__BUNDLE__, $=s=>document.getElementById(s), members=Object.keys(db.groups), fields={stage:['健康期','初发期','发病期','待复核'],scratch:['无','有','待复核']};
+let who,arr,k,i,labels={},ids=new Set(),blocked=false;
+const key=(a,j)=>a+'@'+String(j+1).padStart(2,'0'), url=p=>'../../data/'+p.split('/').map(encodeURIComponent).join('/'), name=()=>'PomeTrace_v1_'+who;
+function status(){return labels[key(k,i)]||{}}
+function filled(x){return x&&x.stage&&x.scratch}
+function pending(x){return x?.stage==='待复核'||x?.scratch==='待复核'}
+function persist(){
+ try{if(blocked)throw Error();localStorage.setItem(name(),JSON.stringify(labels));$('save').textContent='已暂存至本浏览器。完成一批后请导出。'}
+ catch{$('save').textContent='本地缓存不可用，请立即导出进度。'}
+}
+function record(f,v){
+ const t=status();t[f]=v;labels[key(k,i)]=t;persist();paint();
+}
+function options(e,list){e.replaceChildren(...list.map(([v,s])=>new Option(s,v)))}
+function valid(a,j){const p=db.data[a][j];return !!p&&p!=='bad'}
+function images(a){return db.data[a].flatMap((p,j)=>valid(a,j)?[[a,j]]:[])}
+function refreshMember(){
+ who=$('member').value;blocked=false;
+ try{labels=JSON.parse(localStorage.getItem(name())||'{}')||{}}catch{labels={};blocked=true}
+ ids=new Set(db.groups[who].primary.concat(db.groups[who].review).flatMap(images).map(([a,j])=>key(a,j)));
+ $('save').textContent=blocked?'缓存不可用，请随时导出。':'';changeBatch();
+}
+function changeBatch(){
+ const g=db.groups[who],v=$('batch').value,ls=v==='all'?g.primary:v==='rest'?g.primary.filter(a=>!g.pilot.includes(a)):g[v];
+ arr=ls.flatMap(images);options($('fruit'),ls.map(a=>[a,a+' · '+images(a).length+' 张']));openAt(...(arr.find(([a,j])=>!filled(labels[key(a,j)]))||arr[0]));
+}
+function openAt(a,j){
+ k=a;i=j;$('fruit').value=k;
+ $('title').textContent=k+'  ·  第 '+(i+1)+' 周';$('tag').textContent=who+' / '+($('batch').value==='review'?'复标':'主标');
+ $('stamp').textContent='第 '+Number(k.split('_')[0])+' 棵树 · '+images(k).length+' 张可读'+(k==='10_1'&&i===5?' · 低分辨率':'');
+ $('img').onerror=()=>{$('link').style.display='none';$('err').hidden=false};$('link').style.display='flex';$('err').hidden=true;$('img').src=$('link').href=url(db.data[k][i]);$('note').value=status().note||'';
+ {
+  $('strip').replaceChildren(...db.data[k].map((p,x)=>{
+   const b=document.createElement('button'), im=document.createElement(valid(k,x)&&x<=i?'img':'span');
+   if(valid(k,x)&&x>i){im.className='blank';im.textContent='后续';b.onclick=()=>openAt(a,x)}
+   else if(valid(k,x)){im.src=url(p);im.alt='第'+(x+1)+'周';b.onclick=()=>openAt(a,x)}
+   else{b.disabled=true;im.className='blank';im.textContent=p==='bad'?'坏图':'无图'}
+   b.append(im,document.createElement('span'));return b;
+  }))
+ }
+ paint()
+}
+function paint(){
+ const r=status();for(const f of Object.keys(fields))Array.from($(f).children).forEach(b=>b.classList.toggle('active',r[f]===b.textContent));
+ Array.from($('strip').children).forEach((b,x)=>{const t=labels[key(k,x)];b.className=(x===i?'active ':'')+(filled(t)?'done':'');b.lastChild.textContent=String(x+1).padStart(2,'0')+(pending(t)?' ?':filled(t)?' ✓':'')});
+ const subset=arr.map(([a,j])=>labels[key(a,j)]);
+ $('progress').textContent='本批已填 '+subset.filter(filled).length+' / '+arr.length+'   ·   待复核 '+subset.filter(pending).length;
+}
+function move(d,skip=false){const n=arr.length,x=arr.findIndex(([a,j])=>a===k&&j===i);for(let b=1;b<=n;b++){const [a,j]=arr[(x+d*b+n)%n];if(!skip||!filled(labels[key(a,j)])){openAt(a,j);return}}$('save').textContent='本批字段已填完，请检查待复核项并导出。'}
+for(const [f,vs] of Object.entries(fields))for(const v of vs){const b=document.createElement('button');b.textContent=v;b.onclick=()=>record(f,v);$(f).append(b)}
+$('member').onchange=refreshMember;$('batch').onchange=changeBatch;$('fruit').onchange=()=>openAt(...images($('fruit').value)[0]);
+$('note').oninput=()=>record('note',$('note').value);$('prev').onclick=()=>move(-1);$('next').onclick=()=>move(1);$('todo').onclick=()=>move(1,true);
+document.addEventListener('keydown',e=>{
+ if(['SELECT','TEXTAREA','INPUT'].includes(e.target.tagName)||e.ctrlKey||e.altKey||e.metaKey)return;
+ if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();move(e.key==='ArrowLeft'?-1:1)}
+ if(/^[1-4]$/.test(e.key))record('stage',fields.stage[Number(e.key)-1]);
+ const ix='qwe'.indexOf(e.key.toLowerCase());if(ix>=0)record('scratch',fields.scratch[ix]);
+});
+$('export').onclick=()=>{
+ const rows=Object.entries(labels).filter(([z])=>ids.has(z)).map(([z,r])=>{const [id,w]=z.split('@');return {fruit_id:id,week:'week_'+w,role:db.groups[who].review.includes(id)?'复标':'主标',stage:r.stage||null,scratch:r.scratch||null,note:r.note||''}});
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify({member:who,rows},null,2)],{type:'application/json'}));a.download=who+'_labels_'+Date.now()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)
+};
+$('file').onchange=async e=>{
+ const f=e.target.files[0];if(!f)return;
+ try{const r=JSON.parse(await f.text()),next={};if(r.member!==who||!Array.isArray(r.rows))throw Error('请先切换到对应成员');
+ for(const row of r.rows){
+  const z=row.fruit_id+'@'+String(row.week).slice(-2);
+  if(!ids.has(z)||!/^week_\d\d$/.test(row.week)||next[z]||!Object.keys(fields).every(f=>row[f]==null||fields[f].includes(row[f])))throw Error('样本编号或标签有误');
+  next[z]={stage:row.stage,scratch:row.scratch,note:String(row.note||'')};
+ }
+ if(confirm('将合并 '+r.rows.length+' 条记录，同一张图以导入内容为准。继续吗？')){Object.assign(labels,next);persist();openAt(k,i)}
+ }catch(err){alert('无法导入。'+err.message)}finally{e.target.value=''}
+};
+options($('member'),members.map(a=>[a,a+' · '+db.jobs[a]]));refreshMember();
+</script></html>
