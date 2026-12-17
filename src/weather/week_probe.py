@@ -17,17 +17,20 @@ def evaluate(rows, fields, unique=False):
     values = np.asarray([e[2] for e in examples],dtype=float)
     assert np.isfinite(values).all()
     folds = []
+    # 行为实际周，列为检索周。只保留聚合计数，便于检查跨周误差。
+    confusion = np.zeros((10, 10), dtype=int)
     for tree in sorted(set(trees.tolist())):
         test = (trees == tree)
         train = ~test
         # 同一周的相同天气组合只保留一份参考，避免频数决定距离。
-        v, pos = np.unique(np.column_stack([weeks[train],values[train]]),axis=0,return_index=True)
+        v = np.unique(np.column_stack([weeks[train],values[train]]),axis=0)
         y = v[:,0].astype(int)
         ref = v[:,1:]
         scale = ref.std(axis=0)
         scale[scale==0]=1
         dist = (((values[test,None,:]-ref[None,:,:])/scale)**2).sum(-1)
         pred = y[dist.argmin(axis=1)]
+        np.add.at(confusion, (weeks[test] - 1, pred - 1), 1)
         n = int(test.sum())
         hits = int(np.sum(pred==weeks[test]))
         top = Counter(weeks[train]).most_common(1)[0][0]
@@ -35,7 +38,8 @@ def evaluate(rows, fields, unique=False):
     n = sum(x['n'] for x in folds)
     hits = sum(x['correct'] for x in folds)
     return dict(fields=fields,deduplicated_by_tree_week_weather=unique,n=n,correct=hits,accuracy=hits/n,
-                baseline_accuracy=sum(x['baseline_correct'] for x in folds)/n,folds=folds)
+                baseline_accuracy=sum(x['baseline_correct'] for x in folds)/n,folds=folds,
+                confusion=confusion.tolist())
 
 def main():
     rows=[json.loads(l) for l in source.read_text(encoding='utf-8').splitlines()]
