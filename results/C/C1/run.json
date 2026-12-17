@@ -1,6 +1,6 @@
 {
   "task": "C1",
-  "commit": "d7bcdf321d086898b6d6994de26cf30921598856",
+  "commit": "66adbbb2c1e326620ff19c702f8d12fb3a1cf641",
   "command": "python tools/prepare.py --root .. && python tools/make_protocol.py && python src/weather/week_probe.py && python -m src.weather.audit && python -m src.weather.plot_probe && python -m unittest src.weather.test_history && python tools/test_seed.py && python tools/check.py",
   "environment": {
     "os": "Windows AMD64",
@@ -157,6 +157,20 @@
             27,
             20
           ]
+        },
+        "training_vector_overlap": {
+          "exact": {
+            "n": 956,
+            "correct": 956,
+            "share": 0.4930376482723053,
+            "accuracy": 1.0
+          },
+          "non_exact": {
+            "n": 983,
+            "correct": 869,
+            "share": 0.5069623517276947,
+            "accuracy": 0.884028484231943
+          }
         }
       },
       {
@@ -209,6 +223,20 @@
             2,
             1
           ]
+        },
+        "training_vector_overlap": {
+          "exact": {
+            "n": 105,
+            "correct": 105,
+            "share": 0.6069364161849711,
+            "accuracy": 1.0
+          },
+          "non_exact": {
+            "n": 68,
+            "correct": 62,
+            "share": 0.3930635838150289,
+            "accuracy": 0.9117647058823529
+          }
         }
       },
       {
@@ -259,6 +287,20 @@
             27,
             20
           ]
+        },
+        "training_vector_overlap": {
+          "exact": {
+            "n": 1200,
+            "correct": 1150,
+            "share": 0.6188757091284167,
+            "accuracy": 0.9583333333333334
+          },
+          "non_exact": {
+            "n": 739,
+            "correct": 571,
+            "share": 0.3811242908715833,
+            "accuracy": 0.7726657645466847
+          }
         }
       },
       {
@@ -309,10 +351,24 @@
             2,
             2
           ]
+        },
+        "training_vector_overlap": {
+          "exact": {
+            "n": 117,
+            "correct": 113,
+            "share": 0.6923076923076923,
+            "accuracy": 0.9658119658119658
+          },
+          "non_exact": {
+            "n": 52,
+            "correct": 40,
+            "share": 0.3076923076923077,
+            "accuracy": 0.7692307692307693
+          }
         }
       }
     ],
-    "tests_passed": 6
+    "tests_passed": 8
   },
-  "limitations": "仅单季，同周天气重复。结果是已知日期集合内的拍摄周次辨识度。未使用阶段标签，未衡量病害预测、因果效应或跨季能力。三张图片无法解码，未纳入辨识。"
+  "limitations": "单季、同周跨树观测。气象完全匹配仅以训练树上的原始特征向量为准，不含真实周次。非完全匹配子集仍可能有近似记录。未评估病害预测和跨季泛化，未使用人工标签。3 张解码失败的图片未参与检索。"
 }
