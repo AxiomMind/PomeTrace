@@ -33,3 +33,16 @@ python -m unittest -v src.defects.test_pilot
 待 A 提供掩膜和冻结的 DINOv3 图块后，沿用 [项目协议](../../docs/PLAN.md) 和 [现有残差函数](../forecast/research_head.py)。参考 [SubspaceAD](https://clendering.github.io/SubspaceAD/) 的正常图块 PCA 方法，在每折训练树中筛选已复核的健康、无划痕果皮，按果实均衡取样。排除目标果、留出树和截止周之后的图块。先在训练折验证样本数与秩，再拟合。投影残差表示偏离正常外观的程度，反光与划痕也会产生高分。
 
 向 A、D 交接与图块位置和有效掩码对齐的残差 `[B,3,K,1]`，划痕监督为 `[B,3]`，不可判为 −1。固定树折和种子，比较仅分期、增加划痕监督、再加残差三种设置。逐折报告单纯划痕中误报病害的比例、混合样本中漏报病害的比例、初发召回和划痕 F1，并列分母。尚无真实实验结果。
+
+## B 的三方判读合并
+
+在原始人工记录之外生成一份 AI 辅助版本。按果实编号和周次配对，校验主标或复标身份。阶段和浅层划痕分别处理。两份 AI 在某项取值相同且与人工不同，就只替换该项，其余沿用人工。双方同选“待复核”也算相同，输出仍需回看。没有人工记录的照片不进入结果。缺值、重复、分工错误或任一 AI 漏掉人工已标的照片时停止。
+
+将三份原始导出分别保存在本地，按人工、AI 1、AI 2 的顺序运行。每次指定新的输出目录。
+
+```bash
+python -m src.defects.consensus local/b1_inputs/human.json local/b1_inputs/ai1.json local/b1_inputs/ai2.json --out local/b1_consensus
+python -m unittest -v src.defects.test_consensus
+```
+
+输出目录中的 `B.json` 兼容标注台，保留人工原备注。`audit.json` 保留三方原始判断、合并结果与变更字段。`summary.json` 只含汇总计数。前两份文件只用于组内核对。计算组员独立判读的一致率时使用未经合并的人工导出，避免将 AI 辅助结果混入独立判读。
