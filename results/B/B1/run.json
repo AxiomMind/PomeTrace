@@ -1,0 +1,36 @@
+{
+  "task": "B1",
+  "commit": "50216361968bfe34f042a9c2f8e22700eb883db4",
+  "command": "python -m src.defects.consensus local/b1_inputs/human.json local/b1_inputs/ai1.json local/b1_inputs/ai2.json --out local/b1_consensus",
+  "environment": "Python 3.11.18，仅使用标准库处理既有导出，无训练、GPU 或权重依赖。",
+  "split": "B 第一批人工主标，5 颗果实各 14 周。只处理三份记录共同覆盖的 70 张。独立复标未纳入。",
+  "seed": 0,
+  "metrics": {
+    "images": 70,
+    "primary": 70,
+    "secondary": 0,
+    "without_human": 70,
+    "changed_images": 35,
+    "changed_both": 3,
+    "stage": {
+      "ai_equal": 58,
+      "changed": 30,
+      "distribution": {
+        "健康期": 29,
+        "初发期": 27,
+        "发病期": 13,
+        "待复核": 1
+      }
+    },
+    "scratch": {
+      "ai_equal": 48,
+      "changed": 8,
+      "distribution": {
+        "无": 51,
+        "有": 19,
+        "待复核": 0
+      }
+    }
+  },
+  "limitations": "仅为个人辅助判读。AI 相同取值包含双方均待复核。不估计准确率，四人原始独立判读的一致率尚未计算。"
+}
