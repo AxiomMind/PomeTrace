@@ -82,6 +82,30 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(result["confusion"][0][1], 2)
         self.assertEqual(result["confusion"][1][0], 1)
         self.assertEqual(np.trace(result["confusion"]), result["correct"])
+        # 气象完全相同但真实周次不同。完全匹配不能直接计为命中。
+        overlap = result["training_vector_overlap"]
+        self.assertEqual(overlap["exact"]["n"], 3)
+        self.assertEqual(overlap["exact"]["correct"], 0)
+        self.assertIsNone(overlap["non_exact"]["accuracy"])
+
+    def test_overlap_excludes_held_tree_and_checks_every_column(self):
+        rows = [dict(fruit_id=k, week="week_01", weather={"temp": 25, "rh": rh})
+                for k, rh in [("1_1", 51), ("1_2", 51), ("1_3", 50), ("2_1", 50)]]
+        for unique, n in [(False, 2), (True, 1)]:
+            result = evaluate(rows, ["temp", "rh"], unique)
+            groups = result["training_vector_overlap"]
+            self.assertEqual(groups["exact"]["n"], 2)
+            self.assertEqual(groups["non_exact"]["n"], n)
+            self.assertEqual(groups["non_exact"]["correct"], n)
+            self.assertAlmostEqual(sum(g["share"] for g in groups.values()), 1)
+
+    def test_no_overlap(self):
+        rows = [dict(fruit_id=k, week="week_01", weather={"temp": x})
+                for k, x in [("1_1", 24), ("2_1", 24.000001)]]
+        groups = evaluate(rows, ["temp"])["training_vector_overlap"]
+        self.assertIsNone(groups["exact"]["accuracy"])
+        self.assertEqual(groups["non_exact"]["n"], 2)
+        self.assertEqual(groups["non_exact"]["accuracy"], 1.)
 
 
 if __name__ == "__main__":
