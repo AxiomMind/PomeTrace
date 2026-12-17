@@ -1,0 +1,335 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src blob:">
+<title>榴迹 · 主果掩膜标注</title>
+<style>
+:root { font:15px/1.6 "Microsoft YaHei","PingFang SC",sans-serif; color:#1a342d; background:#f2f5f1;
+  --green:#14654c; --line:#d8e2dc; --hint:#566d64 }
+* { box-sizing:border-box }
+[hidden] { display:none !important }
+body,h1,h2,p { margin:0 }
+header { background:#143d32; color:white }
+.bar,main { width:min(1520px,94%); margin:auto }
+.bar,.row,.tools,footer { display:flex; align-items:center; gap:10px }
+.bar { height:70px }
+.bar svg { color:#ffe5a8 }
+h1 { font-size:19px; font-weight:600 }
+h1 span { font-size:16px; font-weight:400; border-left:1px solid #ffffff50; padding-left:16px; margin-left:12px }
+.bar small { margin-left:auto; color:#dcf3e5; display:flex; gap:8px; align-items:center }
+main { margin:24px auto; display:grid; grid-template-columns:minmax(0,1fr) 318px; gap:18px }
+section,aside { background:white; border:1px solid var(--line); border-radius:14px; min-width:0 }
+section { display:flex; flex-direction:column; overflow:hidden }
+.tools,footer { padding:13px 17px; flex-wrap:wrap; color:var(--hint); font-size:13px }
+#name { margin-right:auto; font-weight:bold; color:#214638 }
+.tools button { padding:3px 9px; min-width:32px }
+button,select { font:inherit; color:inherit; background:white; border:1px solid #bfd0c6;
+  border-radius:7px; padding:8px 10px; cursor:pointer }
+button:not(:disabled):hover { border-color:var(--green); box-shadow:0 0 0 1px var(--green) }
+button:disabled,select:disabled { opacity:.5; cursor:default }
+.primary { background:var(--green); border-color:var(--green); color:white; font-weight:600 }
+#stage { background-color:#162723; background-image:radial-gradient(#344640 .85px,transparent 1px);
+  background-size:18px 18px; position:relative; flex:1; min-height:380px; overflow:hidden }
+#stage.drag { box-shadow:inset 0 0 0 3px #74efbc }
+#empty,#scroll { position:absolute; inset:0 }
+#empty { display:grid; place-content:center; justify-items:center; text-align:center;
+  padding:20px; color:white; gap:10px }
+#empty p { color:#c1d2c9; font-size:14px }
+#empty button { margin-top:10px; background:#d2f7db; color:#134132; font-weight:600; padding:9px 24px }
+#scroll { overflow:auto; display:flex }
+#frame { position:relative; flex:none; margin:auto }
+#photo { width:100%; height:100%; display:block }
+#lines { position:absolute; inset:0; width:100%; height:100%; cursor:crosshair; user-select:none }
+#lines polygon,#lines polyline { stroke:#7cffdc; stroke-width:2; vector-effect:non-scaling-stroke; fill:#00dfb345 }
+#lines polyline { stroke:#ffda72; fill:none }
+#lines circle { fill:#ffda72; stroke:#1b3028; stroke-width:1; vector-effect:non-scaling-stroke }
+footer { justify-content:space-between }
+#change { border:none; font-weight:bold; color:var(--green); padding:2px 6px }
+aside { padding:21px; display:flex; flex-direction:column; gap:13px }
+h2 { font-size:16px }
+aside p { color:var(--hint); font-size:14px }
+.row>* { flex:1; min-width:0 }
+.row span { display:block; color:var(--hint); margin-bottom:5px; font-size:13px }
+select,#fruit { width:100%; height:40px; padding:6px 9px; border-radius:7px; border:1px solid var(--line) }
+#fruit { display:block; background:#f4f7f5; overflow:hidden; text-overflow:ellipsis }
+hr { margin:3px 0; border:0; border-top:1px solid var(--line) }
+kbd { font:13px monospace; padding:1px 4px; border:1px solid var(--line); background:#f7faf8; border-radius:4px }
+#close { background:#ecf8f2; color:#185a45; border-color:#aad4bd }
+#status { color:var(--green); font-size:14px; min-height:44px }
+#status.warn { color:#973711 }
+#target { margin-top:auto; font-size:13px; overflow-wrap:anywhere; color:var(--hint) }
+#export { padding:11px }
+@media(min-width:801px) { main { min-height:calc(100dvh - 118px) } }
+@media(max-width:800px) { main { grid-template-columns:1fr; gap:12px; margin:12px auto }
+  .bar small { display:none } #stage { min-height:45vh } .tools { gap:5px; padding:10px }
+  .bar { height:56px } .tools #name { width:100% } }
+</style>
+<header><div class="bar">
+  <svg width="30" height="36" viewBox="0 0 30 36" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+    <path d="M11 9 8 3l7 3 7-3-3 6a12 12 0 1 1-8 0Z"/>
+    <circle cx="11" cy="19" r="1.5"/><circle cx="19" cy="19" r="1.5"/><circle cx="15" cy="25" r="1.5"/>
+  </svg>
+  <h1>榴迹<span>主果掩膜标注</span></h1>
+  <small>本地工作区 · 照片仅在浏览器中处理</small>
+</div></header>
+<main>
+<section aria-label="照片与标注">
+  <div class="tools">
+    <span id="name">未载入照片</span>
+    <button id="minus" aria-label="缩小">−</button><span id="zoom">100%</span>
+    <button id="plus" aria-label="放大">＋</button><button id="fit">适应窗口</button>
+    <button id="toggle">隐藏轮廓</button>
+  </div>
+  <div id="stage">
+    <div id="empty">
+      <svg width="66" height="66" viewBox="0 0 66 66" fill="none" aria-hidden="true">
+        <rect x="9" y="11" width="48" height="42" rx="7" stroke="#c0dbce" stroke-width="2"/>
+        <circle cx="23" cy="24" r="5" fill="#ffe5a8"/>
+        <path d="m10 45 12-10 8 6 12-13 14 14" stroke="#c0dbce" stroke-width="2"/>
+      </svg>
+      <h2>拖入一张附件 1 的原图</h2>
+      <p>使用原始文件名，如 1_20.jpg</p>
+      <button id="choose">选择照片</button>
+    </div>
+    <div id="scroll" hidden>
+      <div id="frame"><canvas id="photo"></canvas><svg id="lines" preserveAspectRatio="none"></svg></div>
+    </div>
+    <input id="file" type="file" accept=".jpg,.jpeg,.png" hidden>
+  </div>
+  <footer><span id="count">0 个区域 · 0 个顶点</span><button id="change" disabled>更换照片</button></footer>
+</section>
+<aside>
+  <h2>核对样本</h2>
+  <div class="row">
+    <label><span>采集周</span><select id="week"><option value="">请选择</option></select></label>
+    <div><span>果实编号</span><output id="fruit">—</output></div>
+  </div>
+  <p>按照片所在的文件夹选周。标注采用原始像素方向，可能与相册显示不同。</p>
+  <hr>
+  <h2>勾画可见果皮</h2>
+  <p>沿主果边缘逐点单击，避开遮挡物。点击起点或按 <kbd>Enter</kbd> 闭合。分离的果皮可以分片勾画。</p>
+  <button id="close">闭合当前区域</button>
+  <div class="row"><button id="undo">撤销一步</button><button id="clear">全部重画</button></div>
+  <p id="status" role="status">载入照片后开始标注。</p>
+  <hr>
+  <output id="target">原图尺寸 · 黑白 PNG</output>
+  <button id="export" class="primary">导出掩膜</button>
+  <p>白色表示果皮。检查下载文件后再换图，页面关闭后不会保存草稿。</p>
+</aside>
+</main>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const photo = $('photo'), lines = $('lines'), scrollBox = $('scroll');
+for (let n = 1; n <= 10; n++) {
+  const week = 'week_' + String(n).padStart(2, '0');
+  $('week').add(new Option(week, week));
+}
+let fruit = '', regions = [], points = [], zoom = 1, dirty = false, loading = false;
+const filename = () => $('week').value + '__' + fruit + '.png';
+function message(text, warn=false) {
+  $('status').textContent = text;
+  $('status').classList.toggle('warn', warn);
+}
+function controls() {
+  const nameReady = fruit && $('week').value;
+  $('target').textContent = nameReady ? filename() : '原图尺寸 · 黑白 PNG';
+  $('count').textContent = regions.length + ' 个区域 · 当前 ' + points.length + ' 个顶点';
+  $('week').disabled = $('change').disabled = $('fit').disabled = $('toggle').disabled = !fruit;
+  $('minus').disabled = !fruit || zoom <= 1;
+  $('plus').disabled = !fruit || zoom >= 16;
+  $('undo').disabled = $('clear').disabled = !regions.length && !points.length;
+  $('close').disabled = points.length < 3;
+  $('export').disabled = !nameReady || !regions.length || !!points.length;
+}
+function draw() {
+  lines.replaceChildren();
+  function shape(type, attrs) {
+    const node = document.createElementNS('http://www.w3.org/2000/svg', type);
+    for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+    lines.append(node);
+  }
+  for (const path of regions) shape('polygon', {points:path.join(' ')});
+  if (points.length) {
+    shape('polyline', {points:points.join(' ')});
+    points.forEach(([cx, cy], i) => shape('circle', {cx, cy,
+      r: (i ? 3 : 5) * photo.width / photo.getBoundingClientRect().width}));
+  }
+  controls();
+}
+function fit(zoomTo=zoom) {
+  if (!fruit) return;
+  const cx = (scrollBox.scrollLeft + scrollBox.clientWidth / 2 - $('frame').offsetLeft) / $('frame').offsetWidth;
+  const cy = (scrollBox.scrollTop + scrollBox.clientHeight / 2 - $('frame').offsetTop) / $('frame').offsetHeight;
+  const scale = zoomTo * Math.min(scrollBox.offsetWidth / photo.width, scrollBox.offsetHeight / photo.height);
+  zoom = zoomTo;
+  $('frame').style.width = photo.width * scale + 'px';
+  $('frame').style.height = photo.height * scale + 'px';
+  scrollBox.scrollLeft = cx * $('frame').offsetWidth - scrollBox.clientWidth / 2;
+  scrollBox.scrollTop = cy * $('frame').offsetHeight - scrollBox.clientHeight / 2;
+  $('zoom').textContent = zoom * 100 + '%';
+  draw();
+}
+new ResizeObserver(() => fit()).observe($('stage'));
+$('plus').onclick = () => fit(zoom * 2);
+$('minus').onclick = () => fit(zoom / 2);
+$('fit').onclick = () => fit(1);
+function showLines(show) {
+  lines.hidden = !show;
+  lines.style.visibility = show ? 'visible' : 'hidden';
+  $('toggle').textContent = show ? '隐藏轮廓' : '显示轮廓';
+}
+$('toggle').onclick = () => showLines(lines.hidden);
+// Some Chromium releases ignore imageOrientation:'none'. Strip EXIF from a
+// temporary copy before decoding to keep the same pixel grid as PIL.Image.open.
+async function rawPixels(file) {
+  const data = new DataView(await file.arrayBuffer());
+  const parts = [];
+  let start = 0;
+  function skip(begin, end) {
+    parts.push(file.slice(start, begin));
+    start = end;
+  }
+  if (data.getUint16(0) === 0xffd8) {
+    for (let i = 2; data.getUint8(i) === 0xff;) {
+      const marker = data.getUint8(i+1);
+      if (marker === 0xda || marker === 0xd9) break;
+      if (marker === 0xff) { i++; continue }
+      const next = i + 2 + data.getUint16(i+2);
+      if (marker === 0xe1) skip(i, next);
+      i = next;
+    }
+  } else if (data.getUint32(0) === 0x89504e47) {
+    for (let i = 8; i + 12 <= data.byteLength;) {
+      const next = i + 12 + data.getUint32(i);
+      if (data.getUint32(i+4) === 0x65584966) skip(i, next); // eXIf
+      i = next;
+    }
+  } else throw Error('Unsupported image');
+  parts.push(file.slice(start));
+  return createImageBitmap(new Blob(parts, {type:file.type}), {imageOrientation:'none'});
+}
+async function load(files) {
+  if (!files.length || loading) return;
+  if (files.length !== 1) return message('请一次只选择一张照片。', true);
+  const file = files[0], match = /^0*([1-9]|10)_0*(\d+)\.(?:jpe?g|png)$/i.exec(file.name);
+  if (!match) return message('编号无效。请选择原始文件，如 1_20.jpg。', true);
+  if (dirty && !confirm('放弃未导出的轮廓并换图？')) return;
+  loading = true;
+  try {
+    const bitmap = await rawPixels(file);
+    photo.width = bitmap.width;
+    photo.height = bitmap.height;
+    photo.getContext('2d').drawImage(bitmap, 0, 0);
+    bitmap.close();
+    fruit = match[1] + '_' + match[2];
+    $('fruit').textContent = fruit;
+    $('week').value = '';
+    $('name').textContent = file.name + ' · ' + photo.width + ' × ' + photo.height;
+    $('empty').hidden = true;
+    scrollBox.hidden = false;
+    lines.setAttribute('viewBox', '0 0 ' + photo.width + ' ' + photo.height);
+    regions = []; points = []; dirty = false;
+    showLines(true);
+    fit(1);
+    message('请先核对采集周，再沿轮廓单击。');
+  } catch {
+    message('图片读取失败。请核对文件或改用最新版 Chrome / Edge。', true);
+  } finally { loading = false }
+}
+$('file').onchange = e => { load(e.target.files); e.target.value = '' };
+$('choose').onclick = $('change').onclick = () => $('file').click();
+document.ondragover = e => { e.preventDefault(); $('stage').classList.add('drag') };
+document.ondragleave = () => $('stage').classList.remove('drag');
+document.ondrop = e => {
+  e.preventDefault();
+  $('stage').classList.remove('drag');
+  load(e.dataTransfer.files);
+};
+window.onbeforeunload = e => { if (dirty) { e.preventDefault(); e.returnValue = '' } };
+function update() {
+  dirty = !!(points.length || regions.length);
+  showLines(true);
+  draw();
+  message(points.length ? '继续加点，或用 Ctrl + Z 撤销。' :
+    !regions.length ? '沿轮廓单击添加顶点。' :
+    !$('week').value ? '请核对并选择采集周。' : '可以继续勾画其他区域，或导出掩膜。');
+}
+$('week').onchange = update;
+lines.onclick = e => {
+  const box = photo.getBoundingClientRect();
+  const x = Math.round((e.clientX - box.x) * photo.width / box.width);
+  const y = Math.round((e.clientY - box.y) * photo.height / box.height);
+  if (points.length >= 3 && Math.hypot(x - points[0][0], y - points[0][1]) * box.width / photo.width < 7) {
+    $('close').click();
+    return;
+  }
+  if (!points.length || x !== points.at(-1)[0] || y !== points.at(-1)[1]) points.push([x, y]);
+  update();
+};
+$('close').onclick = () => {
+  const area2 = points.reduce((s,[x,y],i) => s + x*points.at(i-1)[1] - y*points.at(i-1)[0], 0);
+  if (!area2) return message('轮廓没有有效面积，请撤销后重新加点。', true);
+  regions.push(points);
+  points = [];
+  update();
+};
+$('undo').onclick = () => {
+  if (points.length) points.pop();
+  else points = regions.pop();
+  update();
+};
+$('clear').onclick = () => {
+  if (!confirm('清空这张照片上的所有轮廓？')) return;
+  regions = []; points = [];
+  update();
+};
+document.onkeydown = e => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+    e.preventDefault(); $('undo').click();
+  } else if (e.key === 'Enter' && points.length && !['SELECT','BUTTON'].includes(e.target.tagName)) {
+    e.preventDefault(); $('close').click();
+  }
+};
+$('export').onclick = () => {
+  const mask = document.createElement('canvas');
+  mask.width = photo.width; mask.height = photo.height;
+  const ctx = mask.getContext('2d', {alpha:false, willReadFrequently:true});
+  ctx.fillStyle = 'white';
+  for (const path of regions) {
+    ctx.beginPath();
+    for (const [x,y] of path) ctx.lineTo(x,y);
+    ctx.closePath();
+    ctx.fill();
+  }
+  // Remove antialiasing. Work in strips to limit peak memory for full-resolution photos.
+  let any = false;
+  for (let y = 0; y < mask.height; y += 256) {
+    const row = ctx.getImageData(0, y, mask.width, Math.min(256, mask.height - y));
+    const d = row.data;
+    for (let i = 0; i < d.length; i += 4) {
+      d[i] = d[i+1] = d[i+2] = d[i] >= 128 ? 255 : 0;
+      if (d[i]) any = true;
+    }
+    ctx.putImageData(row, 0, y);
+  }
+  if (!any) return message('掩膜为空，请重新圈出主果。', true);
+  const name = filename(), saved = regions.slice();
+  mask.toBlob(blob => {
+    if (!blob) return message('导出失败，请检查浏览器可用内存。', true);
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+    if (filename() === name && !points.length && regions.length === saved.length &&
+        saved.every((path,i) => regions[i] === path)) {
+      dirty = false;
+      message('已请求下载，请核对文件名和周次。');
+    }
+  }, 'image/png');
+};
+controls();
+</script>
+</html>
