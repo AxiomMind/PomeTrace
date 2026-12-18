@@ -1,36 +1,285 @@
 {
   "task": "B1",
-  "commit": "aa0faa2a13c1f9b3e4121ecfa0a649c9e2662da4",
-  "command": "python -m src.defects.consensus local/b1_inputs/human_140.json local/b1_inputs/ai1.json local/b1_inputs/ai2.json --out local/b1_consensus_140",
-  "environment": "Python 3.11.18，仅使用标准库处理既有导出，无训练、GPU 或权重依赖。",
-  "split": "B 的首轮主标与复标，10 颗果实各 14 周，共 140 张。人工主标、独立复标各 70 张。",
+  "commit": "7eeda7ed1627fca178f704f162a51a8a8fc19f43",
+  "command": "python tools/merge.py local/b1_inbox_01/{A,B,C,D}.json --out local/b1_acceptance_02 && python src/defects/pilot.py local/b1_acceptance_02/pilot.jsonl",
+  "environment": "Python 3.11.18，bash 或 zsh，统计仅用标准库，无训练或 GPU 依赖。",
+  "split": "固定首轮分工，20 颗果实各 14 周。按主标和复标配对，阶段与浅层划痕分别排除缺标和待复核。合并角色及四个固定成员组合分别计算未加权 Cohen’s κ。无训练集或测试折。",
   "seed": 0,
   "metrics": {
-    "images": 140,
-    "primary": 70,
-    "secondary": 70,
-    "without_human": 0,
-    "changed_images": 61,
-    "changed_both": 4,
+    "images": 280,
+    "progress": {
+      "A": {
+        "primary": 70,
+        "secondary": 67
+      },
+      "B": {
+        "primary": 70,
+        "secondary": 70
+      },
+      "C": {
+        "primary": 70,
+        "secondary": 70
+      },
+      "D": {
+        "primary": 70,
+        "secondary": 70
+      }
+    },
+    "joint": {
+      "complete": 277,
+      "agree_both": 134,
+      "stage_only": 85,
+      "scratch_only": 26,
+      "disagree_both": 32,
+      "any_disagreement": 143,
+      "missing": 3,
+      "pending": 0
+    },
+    "by_pair": {
+      "AB": {
+        "stage": {
+          "valid": 70,
+          "missing": 0,
+          "pending": 0,
+          "agree": 45,
+          "disagree": 25,
+          "rate": 0.6428571428571429,
+          "expected": 0.2953061224489796,
+          "kappa": 0.4931943237764263,
+          "matrix": {
+            "健康期": {
+              "健康期": 20,
+              "初发期": 0,
+              "发病期": 0
+            },
+            "初发期": {
+              "健康期": 3,
+              "初发期": 14,
+              "发病期": 0
+            },
+            "发病期": {
+              "健康期": 4,
+              "初发期": 18,
+              "发病期": 11
+            }
+          }
+        },
+        "scratch": {
+          "valid": 70,
+          "missing": 0,
+          "pending": 0,
+          "agree": 56,
+          "disagree": 14,
+          "rate": 0.8,
+          "expected": 0.590204081632653,
+          "kappa": 0.5119521912350598,
+          "matrix": {
+            "无": {
+              "无": 43,
+              "有": 5
+            },
+            "有": {
+              "无": 9,
+              "有": 13
+            }
+          }
+        }
+      },
+      "BC": {
+        "stage": {
+          "valid": 70,
+          "missing": 0,
+          "pending": 0,
+          "agree": 34,
+          "disagree": 36,
+          "rate": 0.4857142857142857,
+          "expected": 0.30612244897959184,
+          "kappa": 0.25882352941176473,
+          "matrix": {
+            "健康期": {
+              "健康期": 22,
+              "初发期": 33,
+              "发病期": 0
+            },
+            "初发期": {
+              "健康期": 0,
+              "初发期": 1,
+              "发病期": 3
+            },
+            "发病期": {
+              "健康期": 0,
+              "初发期": 0,
+              "发病期": 11
+            }
+          }
+        },
+        "scratch": {
+          "valid": 70,
+          "missing": 0,
+          "pending": 0,
+          "agree": 56,
+          "disagree": 14,
+          "rate": 0.8,
+          "expected": 0.5979591836734693,
+          "kappa": 0.5025380710659898,
+          "matrix": {
+            "无": {
+              "无": 44,
+              "有": 11
+            },
+            "有": {
+              "无": 3,
+              "有": 12
+            }
+          }
+        }
+      },
+      "CD": {
+        "stage": {
+          "valid": 70,
+          "missing": 0,
+          "pending": 0,
+          "agree": 38,
+          "disagree": 32,
+          "rate": 0.5428571428571428,
+          "expected": 0.3183673469387755,
+          "kappa": 0.32934131736526945,
+          "matrix": {
+            "健康期": {
+              "健康期": 14,
+              "初发期": 2,
+              "发病期": 0
+            },
+            "初发期": {
+              "健康期": 15,
+              "初发期": 11,
+              "发病期": 1
+            },
+            "发病期": {
+              "健康期": 1,
+              "初发期": 13,
+              "发病期": 13
+            }
+          }
+        },
+        "scratch": {
+          "valid": 70,
+          "missing": 0,
+          "pending": 0,
+          "agree": 50,
+          "disagree": 20,
+          "rate": 0.7142857142857143,
+          "expected": 0.5257142857142857,
+          "kappa": 0.39759036144578314,
+          "matrix": {
+            "无": {
+              "无": 33,
+              "有": 11
+            },
+            "有": {
+              "无": 9,
+              "有": 17
+            }
+          }
+        }
+      },
+      "DA": {
+        "stage": {
+          "valid": 67,
+          "missing": 3,
+          "pending": 0,
+          "agree": 43,
+          "disagree": 24,
+          "rate": 0.6417910447761194,
+          "expected": 0.42169748273557583,
+          "kappa": 0.38058551617873654,
+          "matrix": {
+            "健康期": {
+              "健康期": 12,
+              "初发期": 8,
+              "发病期": 1
+            },
+            "初发期": {
+              "健康期": 2,
+              "初发期": 28,
+              "发病期": 13
+            },
+            "发病期": {
+              "健康期": 0,
+              "初发期": 0,
+              "发病期": 3
+            }
+          }
+        },
+        "scratch": {
+          "valid": 67,
+          "missing": 3,
+          "pending": 0,
+          "agree": 57,
+          "disagree": 10,
+          "rate": 0.8507462686567164,
+          "expected": 0.530407663176654,
+          "kappa": 0.6821631878557874,
+          "matrix": {
+            "无": {
+              "无": 37,
+              "有": 7
+            },
+            "有": {
+              "无": 3,
+              "有": 20
+            }
+          }
+        }
+      }
+    },
     "stage": {
-      "ai_equal": 116,
-      "changed": 34,
-      "distribution": {
-        "健康期": 52,
-        "初发期": 63,
-        "发病期": 24,
-        "待复核": 1
+      "valid": 277,
+      "missing": 3,
+      "pending": 0,
+      "agree": 160,
+      "disagree": 117,
+      "rate": 0.5776173285198556,
+      "expected": 0.34156577043881714,
+      "kappa": 0.3585043843154332,
+      "matrix": {
+        "健康期": {
+          "健康期": 68,
+          "初发期": 43,
+          "发病期": 1
+        },
+        "初发期": {
+          "健康期": 20,
+          "初发期": 54,
+          "发病期": 17
+        },
+        "发病期": {
+          "健康期": 5,
+          "初发期": 31,
+          "发病期": 38
+        }
       }
     },
     "scratch": {
-      "ai_equal": 105,
-      "changed": 31,
-      "distribution": {
-        "无": 88,
-        "有": 51,
-        "待复核": 1
+      "valid": 277,
+      "missing": 3,
+      "pending": 0,
+      "agree": 219,
+      "disagree": 58,
+      "rate": 0.7906137184115524,
+      "expected": 0.5581592357518018,
+      "kappa": 0.5261046545926494,
+      "matrix": {
+        "无": {
+          "无": 157,
+          "有": 34
+        },
+        "有": {
+          "无": 24,
+          "有": 62
+        }
       }
     }
   },
-  "limitations": "仅统计 B 的三方辅助判读。人工导出缺失的 1 个阶段由本人补填。两份 AI 均选待复核也计入相同取值。尚未汇总四人的独立人工记录，不能估计准确率。"
+  "limitations": "首轮收到 557/560 份单人记录，3 张缺复标，未插补。A 的导出与报告版本待核实，部分判断有辅助参考风险。B 使用本人补齐的人工版。结果仅描述现有配对，不能证明盲标独立性或准确率。同果多周重复观测。"
 }
