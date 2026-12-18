@@ -1,0 +1,374 @@
+{
+  "task": "C1",
+  "commit": "9740abdd9a4eae024790123f54e3d1ba459bde0a",
+  "command": "python src/weather/week_probe.py && python -m src.weather.audit && python -m src.weather.plot_probe && python -m unittest src.weather.test_history && python tools/test_seed.py && python tools/check.py",
+  "environment": {
+    "os": "Windows AMD64",
+    "python": "3.13.11",
+    "packages": {
+      "numpy": "2.5.5",
+      "Pillow": "13.0.0",
+      "openpyxl": "3.1.5",
+      "et_xmlfile": "2.0.0"
+    },
+    "device": "CPU",
+    "weights": null
+  },
+  "split": "核对覆盖 14 周。附件 1 第 1–10 周 1,939 张可读照片，10 次逐树留出，使用其他树同一组采集周。预测接口另按 protocol/folds.json 五折核验，截止第 10 周。",
+  "seed": 0,
+  "verification": "复审沿用已校验的冻结索引和协议。首次运行先执行 python tools/prepare.py 和 python tools/make_protocol.py。与 87c34b0 比较，五折标准化参数、气象张量和缺测掩码一致。另行交叉验证的 120 次错折调用均被拒绝。",
+  "metrics": {
+    "quality": {
+      "weather": 2907,
+      "workbooks": 14,
+      "sheets": 140,
+      "weekly_rows": {
+        "week_01": 233,
+        "week_02": 231,
+        "week_03": 210,
+        "week_04": 209,
+        "week_05": 208,
+        "week_06": 207,
+        "week_07": 206,
+        "week_08": 206,
+        "week_09": 206,
+        "week_10": 206,
+        "week_11": 203,
+        "week_12": 201,
+        "week_13": 197,
+        "week_14": 184
+      },
+      "fruits": 233,
+      "duplicate_keys": 0,
+      "matched_files": 2829,
+      "timestamp_matches": 2826,
+      "source_photos": 2659,
+      "target_history": 170,
+      "future_excluded": 68,
+      "weather_gaps": 0,
+      "photo_gaps": {
+        "week_03": 7,
+        "week_05": 1,
+        "week_06": 2
+      },
+      "unreadable": {
+        "week_09": 3
+      },
+      "duration_dates": {
+        "week_13": 197,
+        "week_14": 184
+      },
+      "missing_column": {
+        "week_14/09/rh": 25
+      },
+      "missing_cells": {
+        "rh/photo": 23,
+        "rh/target": 2
+      }
+    },
+    "loader": {
+      "folds": [
+        {
+          "fold": 1,
+          "train": 969,
+          "test": 43,
+          "scale_keys": 1259
+        },
+        {
+          "fold": 2,
+          "train": 1051,
+          "test": 34,
+          "scale_keys": 1371
+        },
+        {
+          "fold": 3,
+          "train": 1067,
+          "test": 33,
+          "scale_keys": 1389
+        },
+        {
+          "fold": 4,
+          "train": 1065,
+          "test": 33,
+          "scale_keys": 1389
+        },
+        {
+          "fold": 5,
+          "train": 1032,
+          "test": 40,
+          "scale_keys": 1336
+        }
+      ],
+      "target_shape": [
+        17,
+        3,
+        4
+      ],
+      "missing": 0
+    },
+    "week_retrieval": [
+      {
+        "fields": [
+          "temp",
+          "rh",
+          "precip_rate",
+          "solar_rad"
+        ],
+        "deduplicated_by_tree_week_weather": false,
+        "n": 1939,
+        "correct": 1825,
+        "accuracy": 0.9412068076328004,
+        "baseline_accuracy": 0.111397627643115,
+        "baseline_correct": 216,
+        "folds_by_tree_01_to_10": {
+          "n": [
+            152,
+            143,
+            52,
+            114,
+            202,
+            210,
+            433,
+            195,
+            246,
+            192
+          ],
+          "correct": [
+            129,
+            143,
+            52,
+            114,
+            166,
+            210,
+            400,
+            195,
+            224,
+            192
+          ],
+          "baseline_correct": [
+            20,
+            15,
+            6,
+            13,
+            22,
+            24,
+            47,
+            22,
+            27,
+            20
+          ]
+        },
+        "training_vector_overlap": {
+          "exact": {
+            "n": 956,
+            "correct": 956,
+            "share": 0.4930376482723053,
+            "accuracy": 1.0
+          },
+          "non_exact": {
+            "n": 983,
+            "correct": 869,
+            "share": 0.5069623517276947,
+            "accuracy": 0.884028484231943
+          }
+        }
+      },
+      {
+        "fields": [
+          "temp",
+          "rh",
+          "precip_rate",
+          "solar_rad"
+        ],
+        "deduplicated_by_tree_week_weather": true,
+        "n": 173,
+        "correct": 167,
+        "accuracy": 0.9653179190751445,
+        "baseline_accuracy": 0.09248554913294797,
+        "baseline_correct": 16,
+        "folds_by_tree_01_to_10": {
+          "n": [
+            18,
+            18,
+            12,
+            13,
+            18,
+            17,
+            28,
+            16,
+            19,
+            14
+          ],
+          "correct": [
+            16,
+            18,
+            12,
+            13,
+            16,
+            17,
+            27,
+            16,
+            18,
+            14
+          ],
+          "baseline_correct": [
+            2,
+            1,
+            1,
+            1,
+            2,
+            2,
+            2,
+            2,
+            2,
+            1
+          ]
+        },
+        "training_vector_overlap": {
+          "exact": {
+            "n": 105,
+            "correct": 105,
+            "share": 0.6069364161849711,
+            "accuracy": 1.0
+          },
+          "non_exact": {
+            "n": 68,
+            "correct": 62,
+            "share": 0.3930635838150289,
+            "accuracy": 0.9117647058823529
+          }
+        }
+      },
+      {
+        "fields": [
+          "temp",
+          "rh"
+        ],
+        "deduplicated_by_tree_week_weather": false,
+        "n": 1939,
+        "correct": 1721,
+        "accuracy": 0.887570912841671,
+        "baseline_accuracy": 0.111397627643115,
+        "baseline_correct": 216,
+        "folds_by_tree_01_to_10": {
+          "n": [
+            152,
+            143,
+            52,
+            114,
+            202,
+            210,
+            433,
+            195,
+            246,
+            192
+          ],
+          "correct": [
+            124,
+            128,
+            52,
+            114,
+            157,
+            160,
+            390,
+            195,
+            228,
+            173
+          ],
+          "baseline_correct": [
+            20,
+            15,
+            6,
+            13,
+            22,
+            24,
+            47,
+            22,
+            27,
+            20
+          ]
+        },
+        "training_vector_overlap": {
+          "exact": {
+            "n": 1200,
+            "correct": 1150,
+            "share": 0.6188757091284167,
+            "accuracy": 0.9583333333333334
+          },
+          "non_exact": {
+            "n": 739,
+            "correct": 571,
+            "share": 0.3811242908715833,
+            "accuracy": 0.7726657645466847
+          }
+        }
+      },
+      {
+        "fields": [
+          "temp",
+          "rh"
+        ],
+        "deduplicated_by_tree_week_weather": true,
+        "n": 169,
+        "correct": 153,
+        "accuracy": 0.9053254437869822,
+        "baseline_accuracy": 0.11242603550295859,
+        "baseline_correct": 19,
+        "folds_by_tree_01_to_10": {
+          "n": [
+            17,
+            18,
+            12,
+            13,
+            18,
+            17,
+            26,
+            15,
+            19,
+            14
+          ],
+          "correct": [
+            14,
+            17,
+            12,
+            13,
+            14,
+            14,
+            23,
+            15,
+            18,
+            13
+          ],
+          "baseline_correct": [
+            2,
+            2,
+            1,
+            1,
+            2,
+            2,
+            3,
+            2,
+            2,
+            2
+          ]
+        },
+        "training_vector_overlap": {
+          "exact": {
+            "n": 117,
+            "correct": 113,
+            "share": 0.6923076923076923,
+            "accuracy": 0.9658119658119658
+          },
+          "non_exact": {
+            "n": 52,
+            "correct": 40,
+            "share": 0.3076923076923077,
+            "accuracy": 0.7692307692307693
+          }
+        }
+      }
+    ],
+    "tests_passed": 17
+  },
+  "limitations": "单季、同周跨树观测。气象完全匹配仅以训练树上的原始特征向量为准，不含真实周次。非完全匹配子集仍可能有近似记录。未评估病害预测和跨季泛化，未使用人工标签。3 张解码失败的图片未参与检索。"
+}
