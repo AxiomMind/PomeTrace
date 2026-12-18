@@ -23,7 +23,7 @@ def utc():
 
 
 def config(plan, commit):
-    return dict(commit=commit, frozen_sha256=plan["frozen_sha256"],
+    return dict(commit=commit, frozen_sha256=plan["frozen_sha256"], groups_sha256=plan["groups_sha256"],
                 insid3_commit=INSID3_COMMIT, dinov3_commit=DINOV3_COMMIT,
                 segmentation_size=1024, support_policy="training_tree_other_fruit_through_query_week",
                 component="largest_8_connected", background_rgb=[124, 116, 104],
@@ -161,11 +161,10 @@ def extract(plan_path, data, deps):
         def refs(row):
             return references(plan, frozen, row, data, frozen_path.parent / "masks", pool)
 
-        # 预热复用第一张已合规的支持图，不新增查询图或计入指标。
+        # 预热复用第一张训练查询图，沿用该图的异果支持，不新增查询图或计入指标。
         warm, _ = refs(plan["items"][0])
-        first = warm[0]
-        engine.predict(warm, first[0])
-        engine.encode(make_views(first[0], first[1])[0])
+        engine.predict(warm, _image(data / plan["items"][0]["path"]))
+        engine.encode(make_views(*warm[0])[0])
         torch.cuda.synchronize()
         entries = []
         sheet = Image.new("RGB", (432*4, 236*5))
@@ -197,6 +196,8 @@ def extract(plan_path, data, deps):
         record["loop_seconds"] = time.perf_counter() - loop_start
         sheet.save(folder / "quality.jpg", quality=92)
         new_json(folder / "candidates.json", dict(**meta, entries=entries))
+        record["artifact_sha256"] = {k: sha256(folder / k) for k in
+                                     ("candidates.json", "quality.jpg", "measurements.jsonl")}
         record.update(status="awaiting_review", finished=utc().isoformat())
     except BaseException as exc:
         record.update(status="failed", error=type(exc).__name__, finished=utc().isoformat())

@@ -86,12 +86,18 @@ class FeatureStore:
         if (type(fold) is not int or not 1 <= fold <= 5 or
                 type(cutoff) is not int or not 1 <= cutoff <= 10):
             raise ValueError("折号须为 1–5，截止周须为 1–10")
-        groups = json.loads(_FOLDS.read_text(encoding="utf-8"))
+        protocol = _FOLDS.read_bytes().replace(b"\r\n", b"\n")
+        groups = json.loads(protocol)
+        if (len(groups) != 5 or any(len(g) != 2 for g in groups)
+                or any(type(t) is not int for g in groups for t in g)
+                or sorted(t for g in groups for t in g) != list(range(1, 11))):
+            raise ValueError("需要十树五折协议")
         self._held = set(groups[fold - 1])
         index = json.loads(self._path("index.json").read_text(encoding="utf-8"))
         if (not isinstance(index, dict) or
                 any(type(index.get(k)) is not int or index[k] != v
                     for k, v in (("schema", 1), ("fold", fold), ("cutoff", cutoff))) or
+                index.get("groups_sha256") != hashlib.sha256(protocol).hexdigest() or
                 index.get("weights_sha256") != WEIGHT_SHA256 or
                 index.get("config_sha256") != config_sha256 or
                 config_digest(index.get("config")) != config_sha256):

@@ -7,7 +7,7 @@ import unittest
 
 import numpy as np
 
-from src.vision.a2_cache import FeatureStore, config_digest
+from src.vision.a2_cache import FeatureStore, _FOLDS, config_digest
 from src.vision.insid3_backend import WEIGHT_SHA256
 
 
@@ -19,6 +19,7 @@ class Cache(unittest.TestCase):
         self.config = {"view": "全果", "size": 512}
         self.digest = hashlib.sha256('{"size":512,"view":"全果"}'.encode()).hexdigest()
         self.index = dict(schema=1, fold=1, cutoff=3, config=self.config,
+                          groups_sha256=hashlib.sha256(_FOLDS.read_bytes().replace(b"\r\n", b"\n")).hexdigest(),
                           weights_sha256=WEIGHT_SHA256, config_sha256=self.digest, entries=[])
 
     def store(self, **kwargs):
@@ -82,6 +83,11 @@ class Cache(unittest.TestCase):
             row["support"] = support
             with self.assertRaises(ValueError):
                 self.store()
+
+    def test_changed_tree_protocol_is_rejected(self):
+        self.index["groups_sha256"] = "0" * 64
+        with self.assertRaises(ValueError):
+            self.store()
 
     def test_reject_noncanonical_ids_even_for_absent_frames(self):
         store = self.store()
