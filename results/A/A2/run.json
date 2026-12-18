@@ -1,0 +1,185 @@
+{
+  "task": "A2",
+  "phase": "20-image engineering pilot",
+  "commit": "753bf902103989ae9ed6e0f1f253d438957a1cad",
+  "started": "2026-12-18T13:27:06.976589+00:00",
+  "finished": "2026-12-18T13:28:11.351414+00:00",
+  "seed": 17,
+  "command": "python -m src.vision.a2_extract",
+  "commands": {
+    "plan": "python -m src.vision.a2_plan --data ../data --out local/a2-input/pilot.json --fold 1 --cutoff 10 --seed 17",
+    "simulation": "python -m src.vision.a2_train --simulate --device cuda --save-private",
+    "release_template": "python -m src.vision.a2_release \"$RUN\" --device cuda --quality-sha256 \"$QUALITY_SHA256\" --accept $ACCEPT"
+  },
+  "simulation_commit": "a7d60f41b5499e2af381f64e5214dee0217a5ded",
+  "release_commit": "41b6db9db781076a669438e179bdf486f2217f62",
+  "environment": {
+    "gpu": "NVIDIA GeForce RTX 4090 D",
+    "cuda": "12.6",
+    "python": "3.10.8",
+    "torch": "2.7.1+cu126",
+    "dependencies": {
+      "torchvision": "0.22.1",
+      "numpy": "2.2.6",
+      "Pillow": "12.3.0",
+      "einops": "0.8.2",
+      "scikit-learn": "1.7.2",
+      "pycocotools": "2.0.10",
+      "scipy": "1.15.3"
+    },
+    "insid3_commit": "0c165a10cf52ab91f335883d06260de86854adbe",
+    "dinov3_commit": "6876159a11b4df116f30f667f8c9888617df0751",
+    "weights": "dinov3_vitl16_pretrain_lvd1689m",
+    "weights_sha256": "8aa4cbddda325040fc78db2c272754af6ebe8ff2c55f6ec4f1964d8890f66035",
+    "image_size": 1024,
+    "encoder_autocast": "bfloat16",
+    "weights_source": "PIA-SPACE-LAB/dinov3-vitl-pretrain-lvd1689m (redistributed .pth, via HF mirror)",
+    "meta_full_digest_verified": false
+  },
+  "split": {
+    "protocol": "protocol/folds.json",
+    "fold": 1,
+    "cutoff": 10,
+    "query_weeks": [
+      8,
+      9,
+      10
+    ],
+    "role": "train",
+    "trees": 8,
+    "fruit_count": 8,
+    "three_week_sequences": 6,
+    "cutoff_only": 2,
+    "support_count_range": [
+      7,
+      8
+    ],
+    "excluded": "held-out trees, A1 frozen fruits, pilot fruits, targets, unreadable photos",
+    "capacity_counts_through_cutoff": {
+      "readable": 1939,
+      "train": 1454,
+      "train_per_fold": [
+        1454,
+        1579,
+        1601,
+        1595,
+        1527
+      ],
+      "train_all_folds": 7756
+    }
+  },
+  "config": {
+    "commit": "753bf902103989ae9ed6e0f1f253d438957a1cad",
+    "frozen_sha256": "296a5fefaf0d03e78f4c68038d97341502c900df6c56d481907d5115d5d2b50c",
+    "insid3_commit": "0c165a10cf52ab91f335883d06260de86854adbe",
+    "dinov3_commit": "6876159a11b4df116f30f667f8c9888617df0751",
+    "segmentation_size": 1024,
+    "support_policy": "training_tree_other_fruit_through_query_week",
+    "component": "largest_8_connected",
+    "background_rgb": [
+      124,
+      116,
+      104
+    ],
+    "views": [
+      "full",
+      "TL",
+      "TR",
+      "BL",
+      "BR"
+    ],
+    "local_fraction": 0.6,
+    "image_size": 512,
+    "patch_size": 16,
+    "valid_min_fraction": 0.5,
+    "coords": "original_xy_patch_centres",
+    "feature_dim": 1024,
+    "encoder_autocast": "bfloat16",
+    "cache_dtype": "float16"
+  },
+  "config_sha256": "e6ebb41f495d6e67b5eb1548852ac0ef61e59fec50d9a70527691f9d6b015538",
+  "plan_sha256": "cd87e8ee513a2e3a980604010ebaf61a7f1bcf6f27ec30f1704427ea7b76dc90",
+  "metrics": {
+    "queries": 20,
+    "encoded": 20,
+    "released": 11,
+    "min_file_bytes": 10558016,
+    "mean_file_bytes": 10558018.2,
+    "max_file_bytes": 10558024,
+    "bytes_written": 211160364,
+    "estimated_bytes": {
+      "readable": 20471997290,
+      "train": 15351358463,
+      "train_all_folds": 81887989159
+    },
+    "peak_allocated_mib": 2762.94384765625,
+    "encoder_peak_allocated_mib": 1411.03466796875,
+    "mean_pipeline_seconds": 1.9716681785532273,
+    "mean_seg_seconds": 1.5126627494872082,
+    "mean_encoder_seconds": 0.0643784843501635,
+    "mean_write_seconds": 0.007945177494548261,
+    "valid_patches": 85875,
+    "total_patches": 102400,
+    "patch_rate": 0.838623046875,
+    "global_rate": 0.79150390625,
+    "masked_fraction_in_valid": 0.005180988117423467,
+    "mean_removed_fraction": 0.0012303839000102346,
+    "background_checks": 20,
+    "ready_patches": 47774,
+    "complete_windows": 2,
+    "batch_shape": [
+      5,
+      3,
+      4581,
+      1024
+    ],
+    "forward": {
+      "batch_size": 4,
+      "valid_patches": 17628,
+      "methods": [
+        "A2-1",
+        "A2-2",
+        "A2-3",
+        "A2-4"
+      ],
+      "probabilities_valid": true,
+      "trained": false
+    },
+    "sample_frames": 3,
+    "loop_seconds": 51.50403805496171,
+    "held_for_review": 9,
+    "loop_images_per_second": 0.388319066917769,
+    "local_rate": 0.85040283203125,
+    "est_all_readable_once": {
+      "images": 2656,
+      "bytes": 28042096339
+    },
+    "estimated_train_and_eval_all_folds_cutoff10_bytes": 102359986449,
+    "real_supervised_training": false,
+    "real_macro_f1": null,
+    "real_initial_recall": null,
+    "real_stage_mae": null,
+    "simulation": {
+      "synthetic": true,
+      "device": "cuda",
+      "epochs": 1,
+      "batch_size": 8,
+      "methods": 4,
+      "folds": 5,
+      "seeds": [
+        17,
+        29,
+        43
+      ],
+      "fits": 60,
+      "synthetic_oof_rows": 480
+    }
+  },
+  "limitations": [
+    "Engineering run only. No disease labels, real holdout evaluation or full cache.",
+    "AI visual screening for interface use only. Mask quality and reviewed class labels are pending.",
+    "A fixed-mask background test cannot detect false foreground. Peak memory is torch.cuda.max_memory_allocated.",
+    "Storage estimates count dense FP16 NPZ files only. Independent folds and forecast origins require separate caches.",
+    "Meta's full original-file comparison is pending."
+  ]
+}
