@@ -1,11 +1,74 @@
 {
   "task": "B1",
-  "commit": "9ecf5e127869253729e209cff19112a7a9a65049",
-  "command": "python tools/merge.py local/b1_inbox_02/{A,B,C,D}.json --out local/b1_acceptance_04 && python src/defects/pilot.py local/b1_acceptance_04/pilot.jsonl",
-  "environment": "Python 3.11.18，bash 或 zsh，统计仅用标准库，无训练或 GPU 依赖。",
-  "split": "固定首轮分工，20 颗果实各 14 周。按主标和复标配对，阶段与浅层划痕分别排除缺标和待复核。合并角色及四个固定成员组合分别计算未加权 Cohen’s κ。无训练集或测试折。",
-  "seed": 0,
+  "commit": "11443539a64ec250e16a97ae14c4af34a5936d20",
+  "command": "python tools/merge.py local/b1_inbox_02/{A,B,C,D}.json --out local/B1_final/verify && python src/defects/pilot.py local/B1_final/verify/pilot.jsonl && python -m src.defects.figures local/B1_final/verify/b1/summary.json --out results/B/B1 && python -m src.defects.review local/B1_final/verify/pilot.jsonl --exclude local/B1_final/extra_seen.json --out local/B1_final/verify/tasks --no-zip && python -m src.defects.holdout --inbox local/b1_inbox_02 --history local/b1_inbox_01/A.json local/b1_inputs/ai1.json local/b1_inputs/ai2.json --a1-plan local/B1_holdout/a1_plan.json --out local/B1_holdout/frozen --check",
+  "environment": "Python 3.11.18，B1 汇总、分派、绘图和隔离只用标准库。A1 私有读取复查使用 OpenCV 4.11.0。未训练模型或加载权重。",
+  "split": "第 2 版四份原始导出。按冻结分工选取 20 颗试标果的 14 周，280 张配对。其余记录不计入一致率。五折仅用于整果隔离，每折预留局部补标 2 颗和盲测 4 颗，候选周为第 1–10 周。",
+  "seed": 17,
   "metrics": {
+    "provenance": {
+      "kinds": {
+        "independent_manual": 0,
+        "ai_assisted": 81,
+        "peer_referenced": 0,
+        "ai_and_peer": 59,
+        "unknown": 420
+      },
+      "ai_seen": 140,
+      "peer_seen": 59,
+      "ai_viewed": 140,
+      "peer_viewed": 61
+    },
+    "independent": {
+      "pairs": 0,
+      "stage": {
+        "valid": 0,
+        "missing": 0,
+        "pending": 0,
+        "agree": 0,
+        "disagree": 0,
+        "rate": null,
+        "expected": null,
+        "kappa": null,
+        "matrix": {
+          "健康期": {
+            "健康期": 0,
+            "初发期": 0,
+            "发病期": 0
+          },
+          "初发期": {
+            "健康期": 0,
+            "初发期": 0,
+            "发病期": 0
+          },
+          "发病期": {
+            "健康期": 0,
+            "初发期": 0,
+            "发病期": 0
+          }
+        }
+      },
+      "scratch": {
+        "valid": 0,
+        "missing": 0,
+        "pending": 0,
+        "agree": 0,
+        "disagree": 0,
+        "rate": null,
+        "expected": null,
+        "kappa": null,
+        "matrix": {
+          "无": {
+            "无": 0,
+            "有": 0
+          },
+          "有": {
+            "无": 0,
+            "有": 0
+          }
+        }
+      }
+    },
     "images": 280,
     "progress": {
       "A": {
@@ -281,7 +344,37 @@
           "有": 68
         }
       }
+    },
+    "pilot_records": 560,
+    "scratch_A_yes_other_no": 70,
+    "adjudication": {
+      "assigned": 176,
+      "per_reviewer": {
+        "A": 44,
+        "B": 44,
+        "C": 44,
+        "D": 44
+      },
+      "received": 0,
+      "awaiting": 176,
+      "final_exported": false
+    },
+    "reserved_fruits": {
+      "candidates": 110,
+      "pilot": 20,
+      "A1": 40,
+      "local": 10,
+      "blind": 20,
+      "development": 126
+    },
+    "a1_support": {
+      "fold": 1,
+      "readable_and_valid": 8,
+      "total": 8,
+      "held_out_tree_overlap": 0,
+      "evaluation_fruit_overlap": 0,
+      "human_confirmed": 0
     }
   },
-  "limitations": "第 2 版更正 A 来源，首轮 560 条已收齐。阶段 3 张待复核，划痕全部可比较。部分记录参考过 AI 或同伴意见，无法证明盲标独立性。总体按角色汇总，同果多周重复观测。仅报告一致性，尚未裁决。"
+  "limitations": "种子用于分配和整果抽样，描述统计不随机。当前没有可证实双方均为独立人工的配对，严格指标为 null。实际复核尚未回传。未证明所有开发方均已接入白名单。A1 仅验收第 1 折训练支持图，无人工代签或全量预测复算。"
 }
