@@ -1,0 +1,163 @@
+{
+  "task": "A1",
+  "run_id": "20261218T082821Z-audit-eeb2cfa7",
+  "stage": "cpu_input_audit",
+  "commit": "eeb2cfa7f85539167ba3b73f19bfe0b3499ae9a1",
+  "started_utc": "2026-12-18T08:28:21.173778+00:00",
+  "finished_utc": "2026-12-18T08:28:27.829004+00:00",
+  "command": "python -m src.vision.a1_audit --data \"$POMETRACE_DATA\"",
+  "seed": 17,
+  "status": "input_checks_passed_model_not_run",
+  "environment": {
+    "os": "Windows 11",
+    "architecture": "AMD64",
+    "python": "3.12.3",
+    "numpy": "2.3.5",
+    "Pillow": "12.0.0",
+    "gpu_used": false,
+    "weights_loaded": false,
+    "source_pins_verified": {
+      "INSID3": "0c165a10cf52ab91f335883d06260de86854adbe",
+      "DINOv3": "6876159a11b4df116f30f667f8c9888617df0751"
+    }
+  },
+  "split": {
+    "protocol": "protocol/folds.json",
+    "fold_count": 5,
+    "weeks": [
+      1,
+      10
+    ],
+    "trees": 10,
+    "support_per_tree": 1,
+    "evaluation_per_tree": 3,
+    "pilot_fruit_excluded": true,
+    "distinct_evaluation_images": 30,
+    "tree_overlap_per_fold": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  "freeze_commit": "9563134cb2630ef20f0e911a71c6871e47a3e157",
+  "frozen_sha256": "296a5fefaf0d03e78f4c68038d97341502c900df6c56d481907d5115d5d2b50c",
+  "metrics": {
+    "pilot": {
+      "total": 140,
+      "primary": 70,
+      "secondary": 70,
+      "resolved": 137,
+      "stage": {
+        "健康期": 28,
+        "初发期": 88,
+        "发病期": 21,
+        "待复核": 3
+      },
+      "scratch": {
+        "有": 109,
+        "无": 31,
+        "待复核": 0
+      },
+      "ai_seen_true": 140,
+      "peer_seen_true": 59,
+      "ai_viewed": 140,
+      "peer_viewed": 61,
+      "first_independent_recorded": 0
+    },
+    "masks": {
+      "total": 40,
+      "support": {
+        "n": 10,
+        "tags": {
+          "远景": 2,
+          "遮挡": 2,
+          "转色": 8,
+          "高光": 8
+        }
+      },
+      "evaluation": {
+        "n": 30,
+        "tags": {
+          "远景": 0,
+          "遮挡": 3,
+          "转色": 18,
+          "高光": 29
+        }
+      },
+      "folds": [
+        {
+          "fold": 1,
+          "support": 8,
+          "evaluation": 6,
+          "tags": {
+            "远景": 0,
+            "遮挡": 1,
+            "转色": 3,
+            "高光": 6
+          }
+        },
+        {
+          "fold": 2,
+          "support": 8,
+          "evaluation": 6,
+          "tags": {
+            "远景": 0,
+            "遮挡": 0,
+            "转色": 4,
+            "高光": 6
+          }
+        },
+        {
+          "fold": 3,
+          "support": 8,
+          "evaluation": 6,
+          "tags": {
+            "远景": 0,
+            "遮挡": 1,
+            "转色": 4,
+            "高光": 5
+          }
+        },
+        {
+          "fold": 4,
+          "support": 8,
+          "evaluation": 6,
+          "tags": {
+            "远景": 0,
+            "遮挡": 0,
+            "转色": 5,
+            "高光": 6
+          }
+        },
+        {
+          "fold": 5,
+          "support": 8,
+          "evaluation": 6,
+          "tags": {
+            "远景": 0,
+            "遮挡": 1,
+            "转色": 2,
+            "高光": 6
+          }
+        }
+      ]
+    },
+    "input_audit_wall_seconds": 3.228,
+    "inference_images": 0
+  },
+  "model_evaluation": {
+    "status": "not_run",
+    "iou": null,
+    "dice": null,
+    "miss_rate": null,
+    "seconds_per_image": null,
+    "peak_allocated_mib": null
+  },
+  "limitations": [
+    "辅助复核，未留独立首判。3 张分期待复核，B 的核对及组内交接尚未确认。",
+    "远景验收分母为 0，遮挡仅 3 张。该划分只支持静态跨树分割评估。",
+    "模型未运行，预训练权重未校验。4090D 峰值显存待测，未获 H100 替代确认。"
+  ]
+}
