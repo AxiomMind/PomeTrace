@@ -25,8 +25,8 @@ aside>*{margin-bottom:12px}aside select{width:100%}details{margin:12px 0}#votes{
 <div class="grid" id="metrics"></div>
 <p class="note">矩阵行是主标，列是复标。绿色为一致，橙色为分歧。每项排除缺标、待复核后独立计算。κ 使用未加权 Cohen’s κ。现有导出包含辅助判读风险，一致率不能表示准确率。</p>
 <section id="queue">
-<div class="row"><h2>分歧复核</h2><a href="分歧清单.csv" download>下载清单，另存裁决</a></div>
-<nav><select id="filter" aria-label="筛选分歧"></select><span id="position" aria-live="polite"></span>
+<div class="row"><h2>分歧与待复核</h2><a href="复核总表.csv" download>下载复核总表，另存裁决</a></div>
+<nav><select id="filter" aria-label="筛选复核原因"></select><span id="position" aria-live="polite"></span>
 <div><button id="prev">上一张</button> <button class="primary" id="next">下一张</button></div></nav>
 <div id="work">
 <a id="original" target="_blank" rel="noopener"><img id="photo" alt="当前复核照片，点击查看原图"></a>
@@ -35,7 +35,7 @@ aside>*{margin-bottom:12px}aside select{width:100%}details{margin:12px 0}#votes{
 <select id="pick" aria-label="跳至指定图片"></select>
 <p>先看当前照片，分别写下阶段和划痕判断。点击照片放大。换图后自动收起双方记录。</p>
 <details id="votes"><summary>查看双方判断</summary><p id="tag"></p><p id="first"></p><p id="second"></p></details>
-<p class="note">优先看相差两级的阶段分歧，再看两项分歧。复核结论与可见依据填在清单副本末四列，不改原始导出。本页只供对照，不保存裁决。</p>
+<p class="note">先核对跨两级的阶段分歧和待复核项，再讨论其他分歧。复核结论与依据填在总表副本末四列。本页只供对照，不保存裁决。</p>
 </aside>
 </div>
 </section>
@@ -50,8 +50,9 @@ const {stats,cases} = /*DATA*/;
 const el = id => document.getElementById(id);
 const put = (id,value) => el(id).textContent = value;
 const joint = stats.joint;
-put("lead", "已配对且两项明确 " + joint.complete + " / " + stats.images + " 张　·　两项一致 " +
-    joint.agree_both + " 张　·　有分歧 " + cases.length + " 张　·　含缺标 " + joint.missing + " 张　·　含待复核 " + joint.pending + " 张");
+put("lead", "首轮 " + stats.images + " 张，含缺标 " + joint.missing + " 张。两项均明确 " + joint.complete +
+    " 张，其中两项一致 " + joint.agree_both + " 张。明确分歧 " + joint.any_disagreement +
+    " 张，待复核 " + joint.pending + " 张，重叠 " + joint.disagree_pending + " 张，共需讨论 " + cases.length + " 张。");
 function metric(name,s) {
   const card = document.createElement("article");
   const labels = Object.keys(s.matrix);
@@ -82,8 +83,9 @@ function metric(name,s) {
 }
 metric("病害阶段",stats.stage);
 metric("浅层划痕",stats.scratch);
-const groups = new Map([["全部分歧",cases],["健康期与发病期",cases.filter(c=>c.severe)]]);
-for(const name of ["两项分歧","仅阶段分歧","仅划痕分歧"]) groups.set(name,cases.filter(c=>c.group===name));
+const groups = new Map([["全部需讨论",cases],["含明确分歧",cases.filter(c=>c.diff)],
+  ["含待复核",cases.filter(c=>c.pending)],["健康期与发病期",cases.filter(c=>c.severe)]]);
+for(const name of new Set(cases.map(c=>c.group))) groups.set(name,cases.filter(c=>c.group===name));
 for(const [name,list] of groups) if(list.length) el("filter").add(new Option(name+" · "+list.length,name));
 let filtered, pos;
 function show(i){

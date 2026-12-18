@@ -84,6 +84,8 @@ def summarize(rows):
                  stage_only=cross["disagree", "agree"], scratch_only=cross["agree", "disagree"],
                  disagree_both=cross["disagree", "disagree"],
                  any_disagreement=sum(n for states, n in cross.items() if "disagree" in states),
+                 disagree_pending=cross["disagree", "pending"] + cross["pending", "disagree"],
+                 review=sum(n for states, n in cross.items() if {"disagree", "pending"}.intersection(states)),
                  missing=sum(n for states, n in cross.items() if "missing" in states),
                  pending=sum(n for states, n in cross.items() if "pending" in states))
     by_pair = {k: {f: agreement(group, f) for f in LABELS} for k, group in sorted(groups.items())}
@@ -104,7 +106,8 @@ def render(stats):
     lines = ["# B1 首轮双人判读", "",
              f"共 {stats['images']} 张，两项均可比较 {joint['complete']} 张。"
              f"至少一项明确分歧 {joint['any_disagreement']} 张，"
-             f"含缺标 {joint['missing']} 张，含待复核 {joint['pending']} 张。三项可能重叠。",
+             f"含缺标 {joint['missing']} 张，含待复核 {joint['pending']} 张。"
+             f"分歧与待复核重叠 {joint['disagree_pending']} 张，合计需讨论 {joint['review']} 张。",
              "", f"两项均可比较的照片中，两项一致 {joint['agree_both']} 张，"
              f"只在阶段上不同 {joint['stage_only']} 张，只在划痕上不同 {joint['scratch_only']} 张，"
              f"两项都不同 {joint['disagree_both']} 张。", "",

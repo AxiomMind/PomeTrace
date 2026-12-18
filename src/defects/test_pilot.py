@@ -49,7 +49,8 @@ class PilotTest(unittest.TestCase):
         self.assertEqual(stage["rate"], 277 / 278)
         self.assertEqual(scratch["rate"], 276 / 278)
         self.assertEqual(stats["joint"], dict(complete=277, agree_both=276, stage_only=0,
-                         scratch_only=0, disagree_both=1, any_disagreement=2, pending=1, missing=2))
+                         scratch_only=0, disagree_both=1, any_disagreement=2, pending=1, missing=2,
+                         disagree_pending=1, review=2))
         self.assertEqual(stats["by_pair"]["AB"]["stage"]["valid"], 68)
         self.assertEqual(stats["by_pair"]["BC"]["stage"]["valid"], 70)
         self.assertEqual(stats["progress"]["A"]["primary"], 69)
@@ -65,6 +66,8 @@ class PilotTest(unittest.TestCase):
         self.assertIsNone(stats["stage"]["kappa"])
         self.assertIsNone(stats["scratch"]["kappa"])
         self.assertIsNone(stats["scratch"]["expected"])
+        self.assertEqual(stats["joint"]["review"], 280)
+        self.assertEqual(stats["joint"]["any_disagreement"], 0)
         self.assertIn("NA", render(stats))
 
     def test_reject_wrong_input(self):

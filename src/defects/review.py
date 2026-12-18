@@ -39,6 +39,16 @@ def photo(index, data, row, folder):
     return target
 
 
+def category(states):
+    if all(v == "disagree" for v in states.values()):
+        return "两项分歧"
+    names = {"stage": "阶段", "scratch": "划痕"}
+    actions = {"disagree": "分歧", "pending": "待复核", "missing": "缺标"}
+    parts = [names[f] + actions[s] for f, s in states.items() if s in actions]
+    prefix = "仅" if len(parts) == 1 and "disagree" in states.values() else ""
+    return prefix + "、".join(parts)
+
+
 def build(rows, images, data, out):
     stats = summarize(rows)
     index = {key(r): r for r in images}
@@ -55,25 +65,31 @@ def build(rows, images, data, out):
                 folder = out / "待补或重判" / who
                 image = photo(index, data, row, folder)
                 missing.setdefault(who, []).append([*key(row), role, "、".join(fields), image.name])
-        diff = [field for field in LABELS if status(row, field) == "disagree"]
-        if not diff:
+        states = {field: status(row, field) for field in LABELS}
+        diff = "disagree" in states.values()
+        pending = "pending" in states.values()
+        if not diff and not pending:
             continue
-        group = "两项分歧" if len(diff) == 2 else ("仅阶段分歧" if "stage" in diff else "仅划痕分歧")
-        path = photo(index, data, row, out / "分歧图片" / group)
+        group = category(states)
+        folder = "分歧图片" if diff else "无明确分歧的待复核图"
+        path = photo(index, data, row, out / folder / group)
         severe = {row[side].get("stage") for side in ROLES} == {"健康期", "发病期"}
         cases.append(dict(fruit=row["fruit_id"], week=row["week"], group=group, severe=severe,
-                          path=path.relative_to(out).as_posix(), pair=row["owner"] + row["co_review"],
+                          diff=diff, pending=pending, path=path.relative_to(out).as_posix(),
+                          pair=row["owner"] + row["co_review"],
                           votes=[[row[side].get(f) or "缺标" for f in LABELS] for side in ROLES]))
     for who, records in missing.items():
         table(out / "待补或重判" / who / "清单.csv",
               ["果实", "周次", "分工", "需确认字段", "照片"], records)
-    cases.sort(key=lambda c: (not c["severe"], c["group"] != "两项分歧", c["week"], c["fruit"]))
-    table(out / "分歧清单.csv",
-          ["顺序", "果实", "周次", "分歧项", "阶段跨两级", "主标人", "阶段①", "划痕①",
-           "复标人", "阶段②", "划痕②", "照片", "复核阶段", "复核划痕", "可见依据", "复核人"],
-          ([i, c["fruit"], c["week"], c["group"], "是" if c["severe"] else "否",
-            c["pair"][0], *c["votes"][0], c["pair"][1], *c["votes"][1], c["path"], "", "", "", ""]
-           for i, c in enumerate(cases, 1)))
+    cases.sort(key=lambda c: (not c["severe"], not c["pending"], c["group"] != "两项分歧",
+                              c["week"], c["fruit"]))
+    header = ["总表序号", "果实", "周次", "复核原因", "阶段跨两级", "主标人", "阶段①", "划痕①",
+              "复标人", "阶段②", "划痕②", "照片", "复核阶段", "复核划痕", "可见依据", "复核人"]
+    records = [[i, c["fruit"], c["week"], c["group"], "是" if c["severe"] else "否",
+                c["pair"][0], *c["votes"][0], c["pair"][1], *c["votes"][1], c["path"], "", "", "", ""]
+               for i, c in enumerate(cases, 1)]
+    table(out / "复核总表.csv", header, records)
+    table(out / "分歧清单.csv", header, [r for r, c in zip(records, cases) if c["diff"]])
     (out / "统计.md").write_text(render(stats), encoding="utf8")
     page = Path(__file__).with_name("review.html").read_text(encoding="utf8")
     payload = json.dumps(dict(stats=stats, cases=cases), ensure_ascii=False).replace("<", r"\u003c")
