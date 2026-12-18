@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>B1 · 首轮判读复核</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f6f0;color:#192e29;font:16px/1.6 system-ui,"PingFang SC",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1100px;margin:auto;padding:26px 22px}header,.row,nav{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+h1,h2,p{margin:0}h1{font-size:clamp(24px,4vw,34px)}h2{font-size:20px}small,.note{color:#50645d;font-size:14px}
+a,summary{color:#116755}summary,button,select{cursor:pointer}a{text-underline-offset:4px}button,select{background:white;border:1px solid #bfcfc7;border-radius:8px;color:inherit;padding:7px 11px;font:inherit;max-width:100%}
+button:disabled{opacity:.4;cursor:default}button:not(:disabled):hover,button.primary{background:#165949;color:white}
+#lead{margin:7px 0 18px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+article,section{background:white;border:1px solid #dae1d9;border-radius:14px;padding:18px}
+article strong{color:#115b4b;font-size:24px}table{width:100%;border-collapse:collapse;margin-top:12px}td,th{font-size:14px;text-align:center;padding:5px;border-bottom:1px solid #e9eee8}
+th{font-weight:500;color:#486358}td.same{background:#def0e5;color:#154938;font-weight:bold}td.diff{background:#fff0dc;color:#913d19}
+section{margin:20px 0}nav{margin:12px 0}#work{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(280px,1fr);gap:20px}
+#photo{width:100%;height:min(60vh,610px);display:block;background:#102720;object-fit:contain;border-radius:10px}
+aside>*{margin-bottom:12px}aside select{width:100%}details{margin:12px 0}#votes{background:#f4f7f3;padding:12px;border-radius:8px}
+#votes p{margin:5px auto}#id{font-size:20px;font-weight:600}#tag{color:#983817;font-weight:600}
+@media(max-width:760px){main{padding:14px}.grid,#work{grid-template-columns:1fr}#photo{height:42vh}section,article{padding:12px}td,th{padding:5px 2px}}
+</style>
+<main>
+<header><h1>石榴首轮判读复核</h1><small>PomeTrace · B1　仅限组内使用</small></header>
+<p id="lead"></p>
+<div class="grid" id="metrics"></div>
+<p class="note">矩阵行是主标，列是复标。绿色为一致，橙色为分歧。每项排除缺标、待复核后独立计算。κ 使用未加权 Cohen’s κ。现有导出包含辅助判读风险，一致率不能表示准确率。</p>
+<section id="queue">
+<div class="row"><h2>分歧复核</h2><a href="分歧清单.csv" download>下载清单，另存裁决</a></div>
+<nav><select id="filter" aria-label="筛选分歧"></select><span id="position" aria-live="polite"></span>
+<div><button id="prev">上一张</button> <button class="primary" id="next">下一张</button></div></nav>
+<div id="work">
+<a id="original" target="_blank" rel="noopener"><img id="photo" alt="当前复核照片，点击查看原图"></a>
+<aside>
+<div id="id"></div>
+<select id="pick" aria-label="跳至指定图片"></select>
+<p>先看当前照片，分别写下阶段和划痕判断。点击照片放大。换图后自动收起双方记录。</p>
+<details id="votes"><summary>查看双方判断</summary><p id="tag"></p><p id="first"></p><p id="second"></p></details>
+<p class="note">优先看相差两级的阶段分歧，再看两项分歧。复核结论与可见依据填在清单副本末四列，不改原始导出。本页只供对照，不保存裁决。</p>
+</aside>
+</div>
+</section>
+<details open><summary>判读要点 · 待小组确认</summary>
+<p>阶段按当前可见果皮判断。均匀转色或正常皮孔本身不算病斑。可信的局部异常小斑或斑簇支持初发，明显扩散、融合、凹陷或腐烂支持发病。无可信病斑且可见范围足够时判健康。</p>
+<p>划痕单独记录。细长浅表、周边无明显组织破坏才支持划痕。分离黑点连成的走向、反光、枝条或深裂口不能单独作为依据。遮挡、模糊或性质难辨时仅将相应项记为待复核。</p>
+</details>
+<p class="note">补标与待复核按成员另放在“待补或重判”目录。补齐前不要把带有他人判断的清单发给补标者。</p>
+</main>
+<script>
+const {stats,cases} = /*DATA*/;
+const el = id => document.getElementById(id);
+const put = (id,value) => el(id).textContent = value;
+const joint = stats.joint;
+put("lead", "已配对且两项明确 " + joint.complete + " / " + stats.images + " 张　·　两项一致 " +
+    joint.agree_both + " 张　·　有分歧 " + cases.length + " 张　·　含缺标 " + joint.missing + " 张　·　含待复核 " + joint.pending + " 张");
+function metric(name,s) {
+  const card = document.createElement("article");
+  const labels = Object.keys(s.matrix);
+  const rate = s.rate == null ? "NA" : (s.rate*100).toFixed(2)+"%";
+  const k = s.kappa == null ? "NA" : s.kappa.toFixed(4);
+  const title = document.createElement("h2");
+  title.textContent = name + "一致率";
+  const score = document.createElement("strong");
+  score.textContent = rate;
+  const table = document.createElement("table");
+  card.append(title,score,"　"+s.agree+"/"+s.valid+"　κ = "+k,table);
+  const head = table.insertRow();
+  for (const text of ["主标 ↓ 复标 →",...labels]){
+    const cell = document.createElement("th");
+    cell.textContent = text;
+    head.append(cell);
+  }
+  for(const a of labels){
+    const row = table.insertRow();
+    row.insertCell().textContent = a;
+    for(const b of labels){
+      const cell = row.insertCell();
+      cell.textContent = s.matrix[a][b];
+      if(s.matrix[a][b]) cell.className = a===b ? "same" : "diff";
+    }
+  }
+  el("metrics").append(card);
+}
+metric("病害阶段",stats.stage);
+metric("浅层划痕",stats.scratch);
+const groups = new Map([["全部分歧",cases],["健康期与发病期",cases.filter(c=>c.severe)]]);
+for(const name of ["两项分歧","仅阶段分歧","仅划痕分歧"]) groups.set(name,cases.filter(c=>c.group===name));
+for(const [name,list] of groups) if(list.length) el("filter").add(new Option(name+" · "+list.length,name));
+let filtered, pos;
+function show(i){
+  pos=i;
+  const c=filtered[i];
+  el("pick").selectedIndex=i;
+  el("votes").open=false;
+  el("prev").disabled=i===0;
+  el("next").disabled=i===filtered.length-1;
+  put("position",(i+1)+" / "+filtered.length);
+  put("id",c.fruit+"　·　第 "+Number(c.week.slice(-2))+" 周");
+  put("tag",c.group+(c.severe?" · 阶段跨两级":""));
+  put("first","主标 "+c.pair[0]+"　"+c.votes[0][0]+"　划痕 "+c.votes[0][1]);
+  put("second","复标 "+c.pair[1]+"　"+c.votes[1][0]+"　划痕 "+c.votes[1][1]);
+  el("original").href=el("photo").src=c.path;
+}
+function selectGroup(){
+  filtered=groups.get(el("filter").value);
+  el("pick").replaceChildren();
+  filtered.forEach((c,i)=>el("pick").add(new Option((i+1)+"　"+c.fruit+" / "+c.week,i)));
+  show(0);
+}
+el("filter").onchange=selectGroup;
+el("pick").onchange=()=>show(el("pick").selectedIndex);
+el("prev").onclick=()=>show(pos-1);
+el("next").onclick=()=>show(pos+1);
+if(cases.length) selectGroup();
+else el("queue").hidden=true;
+</script>
+</html>

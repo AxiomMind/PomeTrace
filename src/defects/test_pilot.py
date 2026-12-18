@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from .pilot import render, summarize
+from .pilot import agreement, render, summarize
 
 
 def fixture():
@@ -23,6 +23,18 @@ def fixture():
 
 
 class PilotTest(unittest.TestCase):
+    def test_kappa_and_marginals(self):
+        rows = fixture()[:10]
+        for row, a, b in zip(rows, "0000111111", "0001001111"):
+            row["primary"]["scratch"] = "无有"[int(a)]
+            row["secondary"]["scratch"] = "无有"[int(b)]
+        scores = agreement(rows, "scratch")
+        self.assertEqual(scores["matrix"], {"无": {"无": 3, "有": 1}, "有": {"无": 2, "有": 4}})
+        self.assertEqual(scores["expected"], .5)
+        self.assertEqual(scores["rate"], .7)
+        self.assertAlmostEqual(scores["kappa"], .4)
+        self.assertEqual(agreement(rows[3:5], "scratch")["kappa"], -1)
+
     def test_independent_axes(self):
         rows = fixture()
         rows[0]["secondary"].update(stage="初发期", scratch="有")
@@ -36,6 +48,10 @@ class PilotTest(unittest.TestCase):
         self.assertEqual(stage["matrix"]["健康期"]["初发期"], 1)
         self.assertEqual(stage["rate"], 277 / 278)
         self.assertEqual(scratch["rate"], 276 / 278)
+        self.assertEqual(stats["joint"], dict(complete=277, agree_both=276, stage_only=0,
+                         scratch_only=0, disagree_both=1, any_disagreement=2, pending=1, missing=2))
+        self.assertEqual(stats["by_pair"]["AB"]["stage"]["valid"], 68)
+        self.assertEqual(stats["by_pair"]["BC"]["stage"]["valid"], 70)
         self.assertEqual(stats["progress"]["A"]["primary"], 69)
         self.assertEqual(stats["progress"]["B"]["secondary"], 69)
 
@@ -46,6 +62,9 @@ class PilotTest(unittest.TestCase):
         stats = summarize(rows)
         self.assertEqual(stats["stage"]["rate"], 1)
         self.assertIsNone(stats["scratch"]["rate"])
+        self.assertIsNone(stats["stage"]["kappa"])
+        self.assertIsNone(stats["scratch"]["kappa"])
+        self.assertIsNone(stats["scratch"]["expected"])
         self.assertIn("NA", render(stats))
 
     def test_reject_wrong_input(self):
