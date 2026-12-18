@@ -32,6 +32,20 @@ class Batch(unittest.TestCase):
             a1_batch.evaluate(self.batch, [], self.frozen, "check")
         self.assertEqual(self.calls, [])
 
+    def test_preprocessing_uses_only_training_trees(self):
+        items = {i: dict(tree=i, role="support") for i in range(8)}
+        items[8] = dict(tree=8, role="evaluation")
+        split = dict(support=list(range(8)), evaluation=[8])
+        plan = dict(items=items, folds=[split])
+        self.assertEqual(a1_batch.training_inputs(plan), list(range(8)))
+        items[8]["tree"] = 2
+        with self.assertRaises(ValueError):
+            a1_batch.training_inputs(plan)
+        items[8]["tree"] = 8
+        items[2]["role"] = "evaluation"
+        with self.assertRaises(ValueError):
+            a1_batch.training_inputs(plan)
+
     def test_warmup_must_succeed_before_evaluation(self):
         error = subprocess.CalledProcessError(1, "smoke")
         with (patch.object(subprocess, "run", side_effect=error) as call,
