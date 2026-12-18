@@ -1,0 +1,183 @@
+"""D2 experiments. Fit without opening outer truth. Score frozen predictions separately."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import time
+
+import numpy as np
+import torch
+
+from src.weather.history import WeatherHistory
+from .d2_data import Windows, fixtures, read_labels
+from .d2_train import VARIANTS, atomic_save, predict, save_json, train
+from .evaluation import fit_week_only, persistence, score_horizons, week_only
+from .protocol import ROOT, load_protocol, split_fold, target_matrix
+
+BASE = ROOT / "local/d2"
+SEEDS = (17, 29, 43)
+ALL = ("persistence", "week_only") + VARIANTS
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def config(args, data):
+    inputs = [ROOT / "local/weather_all.jsonl", ROOT / "protocol/folds.json"]
+    inputs += [ROOT / "protocol" / f"{name}.jsonl" for name in
+               ("train_joint", "test_joint", "labels_template", "targets_11_14")]
+    inputs += sorted(Path(__file__).parent.glob("*.py")) + [ROOT / "src/weather/history.py"]
+    if data:
+        inputs += [data / "train.jsonl", data / "manifest.json"]
+    return dict(mode=args.mode, version=args.version, device=args.device, epochs=args.epochs,
+                batch=args.batch, lr=args.lr, folds=args.folds, seeds=args.seeds,
+                variants=args.variants, limit=args.limit, torch=str(torch.__version__),
+                hashes={str(p.relative_to(ROOT).as_posix()):digest(p) for p in inputs})
+
+
+def save_probs(path, rows, prob):
+    if (prob.shape != (len(rows), 4, 3) or not np.isfinite(prob).all()
+            or (prob < 0).any() or not np.allclose(prob.sum(axis=-1), 1, atol=1e-5)):
+        raise ValueError("Invalid four-horizon probabilities")
+    atomic_save(path, lambda f: np.savez_compressed(
+        f, fruit_id=[r["fruit_id"] for r in rows], origin=[r["origin"] for r in rows], prob=prob))
+
+
+def fit(args):
+    out = BASE / "runs" / args.run
+    data = BASE / "inputs" / args.version if args.mode == "real" else None
+    if data:
+        meta = json.loads((data / "manifest.json").read_text(encoding="utf8"))
+        if (meta["version"] != args.version or meta.get("fold_isolation_checked") is not True
+                or meta.get("reviewed") is not True or args.limit):
+            raise ValueError("Real runs require reviewed fold-local inputs and no smoke limit")
+        labels = read_labels(data / "train.jsonl")
+    dev = torch.device(args.device)
+    if dev.type == "cuda" and not (torch.cuda.is_available() and torch.cuda.is_bf16_supported()):
+        raise RuntimeError("This run requires a BF16 GPU")
+    torch.set_num_threads(2)
+    _, train_rows, test_rows, _ = load_protocol()
+    weather = WeatherHistory()
+    cfg = config(args, data)
+    out.mkdir(parents=True, exist_ok=args.resume)
+    lock = out / "config.json"
+    if lock.exists():
+        if json.loads(lock.read_text()) != cfg:
+            raise ValueError("Configuration or code changed. Choose a new run ID.")
+    else:
+        save_json(lock, cfg)
+    if (out / "predictions.json").exists():
+        raise FileExistsError("Predictions already frozen. Use score or a new run ID.")
+    started = time.monotonic()
+    files = {}
+    for fold in args.folds:
+        tr, te = split_fold(train_rows, test_rows, fold)
+        if args.limit:
+            tr, te = tr[:args.limit], te[:args.limit]
+        scale = weather.fit(tr, held_fold=fold)
+        wx, wy = [weather.batch(rows, scale=scale, held_fold=fold)[0] for rows in (tr, te)]
+        if not data:
+            labels = fixtures(tr)
+        for seed in args.seeds:
+            folder = out / f"fold{fold}" / f"seed{seed}"
+            folder.mkdir(exist_ok=True, parents=True)
+            def record(name, p):
+                file = folder / (name + ".npz")
+                save_probs(file, te, p)
+                files[file.relative_to(out).as_posix()] = digest(file)
+
+            if "week_only" in args.variants:
+                record("week_only", week_only(fit_week_only(tr, labels[0]), [10]*len(te)))
+            for name in VARIANTS:
+                if name not in args.variants and not (name == "last" and "persistence" in args.variants):
+                    continue
+                common = (fold, seed, name, data, args.version)
+                training = Windows(tr, wx, *common, labels=labels)
+                held = Windows(te, wy, *common)
+                model = train(training, folder / name, dev, epochs=args.epochs,
+                              batch_size=args.batch, lr=args.lr, lock=digest(lock), resume=args.resume)
+                prob, current = predict(model, held, args.batch, dev)
+                if name in args.variants:
+                    record(name, prob)
+                if name == "last" and "persistence" in args.variants:
+                    record("persistence", persistence(current))
+                print(args.mode, fold, seed, name, len(tr), len(te), flush=True)
+    runtime = dict(seconds=time.monotonic()-started, peak_mib=(
+        torch.cuda.max_memory_allocated()/2**20 if dev.type == "cuda" else None))
+    save_json(out / "predictions.json", dict(config=digest(lock), files=files, runtime=runtime))
+    print("Frozen", len(files), runtime)
+
+
+def score(run):
+    out = BASE / "runs" / run
+    cfg = json.loads((out / "config.json").read_text())
+    frozen = json.loads((out / "predictions.json").read_text())
+    expected = {f"fold{f}/seed{s}/{v}.npz" for f in cfg["folds"]
+                for s in cfg["seeds"] for v in cfg["variants"]}
+    if (digest(out / "config.json") != frozen["config"] or set(frozen["files"]) != expected
+            or any(digest(out / p) != h for p,h in frozen["files"].items())
+            or any(digest(ROOT / p) != h for p,h in cfg["hashes"].items())):
+        raise ValueError("Inputs, code or frozen predictions changed")
+    _, _, test, _ = load_protocol()
+    if cfg["mode"] == "real":
+        truth_path = BASE / "inputs" / cfg["version"] / "outer.jsonl"
+        truth, _ = read_labels(truth_path, scoring=True)
+        truth_id = digest(truth_path)
+    else:
+        truth, _ = fixtures(test, scoring=True)
+        truth_id = "SYNTHETIC_ONLY"
+    report = {}
+    for f in cfg["folds"]:
+        rows = [r for r in test if r["fold"] == f]
+        if cfg["limit"]:
+            rows = rows[:cfg["limit"]]
+        y = target_matrix(rows, truth)
+        if (y == -1).all():
+            raise ValueError("No usable outer labels")
+        for s in cfg["seeds"]:
+            for v in cfg["variants"]:
+                key = f"fold{f}/seed{s}/{v}"
+                with np.load(out / (key+".npz"), allow_pickle=False) as z:
+                    for col in ("fruit_id", "origin"):
+                        if list(z[col]) != [r[col] for r in rows]:
+                            raise ValueError("Misaligned predictions")
+                    report[key] = score_horizons(y, z["prob"])
+    score_file = out / "scores.json"
+    if score_file.exists() and json.loads(score_file.read_text())["truth"] != truth_id:
+        raise ValueError("Score labels changed. Retain original evaluation.")
+    save_json(score_file, dict(mode=cfg["mode"], truth=truth_id, results=report))
+    print(cfg["mode"], "scored", len(report), "groups x 4 horizons")
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("action", choices=("fit", "score"))
+    cli.add_argument("--run", required=True)
+    cli.add_argument("--mode", choices=("smoke", "real"), default="smoke")
+    cli.add_argument("--version", default="synthetic")
+    cli.add_argument("--device", choices=("cpu", "cuda"), default="cuda")
+    cli.add_argument("--epochs", type=int, default=2)
+    cli.add_argument("--batch", type=int, default=16)
+    cli.add_argument("--lr", type=float, default=0.001)
+    cli.add_argument("--folds", nargs="+", type=int, choices=range(1,6), default=[1])
+    cli.add_argument("--seeds", nargs="+", type=int, choices=SEEDS, default=[17])
+    cli.add_argument("--variants", nargs="+", choices=ALL, default=list(ALL))
+    cli.add_argument("--limit", type=int, default=0)
+    cli.add_argument("--resume", action="store_true")
+    args = cli.parse_args()
+    if not all(re.fullmatch("[A-Za-z0-9_-]+", v) for v in (args.run, args.version)):
+        cli.error("Invalid run or version ID")
+    if args.action == "score":
+        score(args.run)
+        return
+    if (args.mode == "smoke") != (args.version == "synthetic"):
+        cli.error("Real inputs require a unique version, smoke uses synthetic")
+    if args.limit < 0 or any(len(set(x)) != len(x) for x in (args.folds,args.seeds,args.variants)):
+        cli.error("Invalid limit or duplicate setting")
+    fit(args)
+
+
+if __name__ == "__main__":
+    main()
