@@ -1,0 +1,125 @@
+{
+  "task": "D1",
+  "commit": "37a19e7a178cf7574bcd1884142ef0ecdb73c0e7",
+  "command": "python -m src.forecast.d1",
+  "environment": "Python 3.15.0, NumPy 2.5.4, PyTorch 2.15.0+cpu, CPU, 1 thread, random weights",
+  "split": "Five leave-two-trees-out folds. Observed weeks 1-10 only. 1296 train origins, 183 backtest origins, 68 independent prediction keys.",
+  "seed": 17,
+  "metrics": {
+    "training_origins": 1296,
+    "backtest_origins": 183,
+    "external_keys": 68,
+    "perturbed_rows": 785,
+    "folds": [
+      {
+        "fold": 1,
+        "trees": [
+          7,
+          3
+        ],
+        "fit": 969,
+        "held": 43,
+        "targets": [
+          43,
+          43,
+          42,
+          37
+        ],
+        "responsive": [
+          43,
+          43,
+          43
+        ]
+      },
+      {
+        "fold": 2,
+        "trees": [
+          9,
+          4
+        ],
+        "fit": 1051,
+        "held": 34,
+        "targets": [
+          34,
+          34,
+          34,
+          34
+        ],
+        "responsive": [
+          34,
+          34,
+          34
+        ]
+      },
+      {
+        "fold": 3,
+        "trees": [
+          8,
+          2
+        ],
+        "fit": 1067,
+        "held": 33,
+        "targets": [
+          33,
+          32,
+          31,
+          28
+        ],
+        "responsive": [
+          33,
+          33,
+          33
+        ]
+      },
+      {
+        "fold": 4,
+        "trees": [
+          10,
+          1
+        ],
+        "fit": 1065,
+        "held": 33,
+        "targets": [
+          33,
+          32,
+          31,
+          29
+        ],
+        "responsive": [
+          33,
+          33,
+          33
+        ]
+      },
+      {
+        "fold": 5,
+        "trees": [
+          5,
+          6
+        ],
+        "fit": 1032,
+        "held": 40,
+        "targets": [
+          40,
+          40,
+          40,
+          38
+        ],
+        "responsive": [
+          40,
+          40,
+          40
+        ]
+      }
+    ],
+    "seeds": [
+      17,
+      29,
+      43
+    ],
+    "max_abs_input_change": 0.0,
+    "max_abs_prediction_change": 0.0,
+    "controls_checked": 2
+  },
+  "limitations": "Protocol and software validation only. Real weather, simulated visual features, random head, synthetic scores excluded. Reviewed labels and out-of-fold visual estimates pending."
+}
