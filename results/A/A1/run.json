@@ -1,0 +1,388 @@
+{
+  "task": "A1",
+  "run_id": "batch-20261218T092530062563Z-33c7edb6",
+  "stage": "five_fold_segmentation",
+  "status": "completed",
+  "commit": "33c7edb65ec5db75593915b9a4c214474dd4a435",
+  "command": "python -m src.vision.a1_batch --mode full",
+  "seed": 17,
+  "started_utc": "2026-12-18T09:25:30.062563+00:00",
+  "last_fold_finished_utc": "2026-12-18T09:28:36.385930+00:00",
+  "verified_utc": "2026-12-18T09:28:43.226606+00:00",
+  "environment": {
+    "insid3_commit": "0c165a10cf52ab91f335883d06260de86854adbe",
+    "dinov3_commit": "6876159a11b4df116f30f667f8c9888617df0751",
+    "weights": "dinov3_vitl16_pretrain_lvd1689m",
+    "weights_sha256": "8aa4cbddda325040fc78db2c272754af6ebe8ff2c55f6ec4f1964d8890f66035",
+    "image_size": 1024,
+    "encoder_autocast": "bfloat16",
+    "gpu": "NVIDIA GeForce RTX 4090 D",
+    "gpu_count": 1,
+    "python": "3.10.8",
+    "torch": "2.7.1+cu126",
+    "cuda": "12.6",
+    "dependencies": {
+      "torchvision": "0.22.1",
+      "numpy": "2.2.6",
+      "Pillow": "12.3.0",
+      "einops": "0.8.2",
+      "scikit-learn": "1.7.2",
+      "pycocotools": "2.0.10"
+    },
+    "bf16": true,
+    "os": "Linux",
+    "gpu_total_mib": 24564,
+    "driver": "570.133.07",
+    "mask_refiner": "bilinear",
+    "resize_to_orig_size": true,
+    "svd_components": 500,
+    "tau": 0.6,
+    "merge_threshold": 0.2,
+    "weights_bytes": 1213050671,
+    "weights_provider": "PIA-SPACE-LAB/dinov3-vitl-pretrain-lvd1689m",
+    "transport": "hf-mirror.com",
+    "meta_direct_download": false
+  },
+  "split": {
+    "protocol": "protocol/folds.json",
+    "fold_count": 5,
+    "weeks": [
+      1,
+      10
+    ],
+    "trees": 10,
+    "support_per_tree": 1,
+    "evaluation_per_tree": 3,
+    "pilot_fruit_excluded": true,
+    "distinct_evaluation_images": 30,
+    "tree_overlap_per_fold": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  "freeze_commit": "9563134cb2630ef20f0e911a71c6871e47a3e157",
+  "frozen_sha256": "296a5fefaf0d03e78f4c68038d97341502c900df6c56d481907d5115d5d2b50c",
+  "cpu_input_audit": {
+    "run_id": "20261218T082821Z-audit-eeb2cfa7",
+    "commit": "eeb2cfa7f85539167ba3b73f19bfe0b3499ae9a1",
+    "command": "python -m src.vision.a1_audit --data \"$POMETRACE_DATA\"",
+    "started_utc": "2026-12-18T08:28:21.173778+00:00",
+    "finished_utc": "2026-12-18T08:28:27.829004+00:00",
+    "environment": {
+      "os": "Windows 11",
+      "architecture": "AMD64",
+      "python": "3.12.3",
+      "numpy": "2.3.5",
+      "Pillow": "12.0.0",
+      "gpu_used": false,
+      "weights_loaded": false,
+      "source_pins_verified": {
+        "INSID3": "0c165a10cf52ab91f335883d06260de86854adbe",
+        "DINOv3": "6876159a11b4df116f30f667f8c9888617df0751"
+      }
+    },
+    "status": "input_checks_passed_model_not_run",
+    "wall_seconds": 3.228
+  },
+  "cuda_input_check": {
+    "run_id": "batch-20261218T092114514511Z-33c7edb6",
+    "fold": 1,
+    "support_images": 8,
+    "image_size": 1024,
+    "grid_size": 64,
+    "bf16_matmul": true,
+    "model_loaded": false,
+    "probe_peak_allocated_mib": 95.00439453125,
+    "weights_available_at_check": false
+  },
+  "smoke": {
+    "run_id": "batch-20261218T092448318496Z-33c7edb6",
+    "started_utc": "2026-12-18T09:25:02.016146+00:00",
+    "seconds": 1.8169674819801003,
+    "peak_allocated_mib": 2762.94384765625,
+    "scored": false
+  },
+  "evaluation_run_ids": [
+    "20261218T092604670340Z-f1-33c7edb6",
+    "20261218T092636205526Z-f2-33c7edb6",
+    "20261218T092707395861Z-f3-33c7edb6",
+    "20261218T092739723620Z-f4-33c7edb6",
+    "20261218T092811350911Z-f5-33c7edb6"
+  ],
+  "metrics": {
+    "overall": {
+      "n": 30,
+      "iou": 0.9437968662564081,
+      "dice": 0.9700729525459457,
+      "misses": 0,
+      "miss_rate": 0.0,
+      "mean_seconds": 1.6111272678012027,
+      "max_peak_allocated_mib": 2762.94384765625
+    },
+    "by_tag": {
+      "远景": {
+        "n": 0,
+        "iou": null,
+        "dice": null,
+        "misses": null,
+        "miss_rate": null,
+        "mean_seconds": null,
+        "max_peak_allocated_mib": null
+      },
+      "遮挡": {
+        "n": 3,
+        "iou": 0.946247525518709,
+        "dice": 0.9719353523255602,
+        "misses": 0,
+        "miss_rate": 0.0,
+        "mean_seconds": 1.5999694499963273,
+        "max_peak_allocated_mib": 2762.94384765625
+      },
+      "转色": {
+        "n": 18,
+        "iou": 0.9589521622418081,
+        "dice": 0.9788341662423075,
+        "misses": 0,
+        "miss_rate": 0.0,
+        "mean_seconds": 1.6134138710654549,
+        "max_peak_allocated_mib": 2762.94384765625
+      },
+      "高光": {
+        "n": 29,
+        "iou": 0.9426526978649126,
+        "dice": 0.9694425431252496,
+        "misses": 0,
+        "miss_rate": 0.0,
+        "mean_seconds": 1.6120273339008142,
+        "max_peak_allocated_mib": 2762.94384765625
+      }
+    },
+    "folds": [
+      {
+        "fold": 1,
+        "overall": {
+          "n": 6,
+          "iou": 0.9043700759397875,
+          "dice": 0.9462412322539189,
+          "misses": 0,
+          "miss_rate": 0.0,
+          "mean_seconds": 1.6182635123453413,
+          "max_peak_allocated_mib": 2762.94384765625
+        }
+      },
+      {
+        "fold": 2,
+        "overall": {
+          "n": 6,
+          "iou": 0.9370744091733645,
+          "dice": 0.9671639344929613,
+          "misses": 0,
+          "miss_rate": 0.0,
+          "mean_seconds": 1.6020873568292398,
+          "max_peak_allocated_mib": 2762.94384765625
+        }
+      },
+      {
+        "fold": 3,
+        "overall": {
+          "n": 6,
+          "iou": 0.9622852035300736,
+          "dice": 0.9803848192190064,
+          "misses": 0,
+          "miss_rate": 0.0,
+          "mean_seconds": 1.5922191575130757,
+          "max_peak_allocated_mib": 2762.94384765625
+        }
+      },
+      {
+        "fold": 4,
+        "overall": {
+          "n": 6,
+          "iou": 0.9583287703803922,
+          "dice": 0.9786456190039751,
+          "misses": 0,
+          "miss_rate": 0.0,
+          "mean_seconds": 1.6334960809908807,
+          "max_peak_allocated_mib": 2762.94384765625
+        }
+      },
+      {
+        "fold": 5,
+        "overall": {
+          "n": 6,
+          "iou": 0.956925872258423,
+          "dice": 0.9779291577598669,
+          "misses": 0,
+          "miss_rate": 0.0,
+          "mean_seconds": 1.6095702313274767,
+          "max_peak_allocated_mib": 2762.94384765625
+        }
+      }
+    ],
+    "pilot": {
+      "total": 140,
+      "primary": 70,
+      "secondary": 70,
+      "resolved": 137,
+      "stage": {
+        "健康期": 28,
+        "初发期": 88,
+        "发病期": 21,
+        "待复核": 3
+      },
+      "scratch": {
+        "有": 109,
+        "无": 31,
+        "待复核": 0
+      },
+      "ai_seen_true": 140,
+      "peer_seen_true": 59,
+      "ai_viewed": 140,
+      "peer_viewed": 61,
+      "first_independent_recorded": 0
+    },
+    "masks": {
+      "total": 40,
+      "support": {
+        "n": 10,
+        "tags": {
+          "远景": 2,
+          "遮挡": 2,
+          "转色": 8,
+          "高光": 8
+        }
+      },
+      "evaluation": {
+        "n": 30,
+        "tags": {
+          "远景": 0,
+          "遮挡": 3,
+          "转色": 18,
+          "高光": 29
+        }
+      },
+      "folds": [
+        {
+          "fold": 1,
+          "support": 8,
+          "evaluation": 6,
+          "tags": {
+            "远景": 0,
+            "遮挡": 1,
+            "转色": 3,
+            "高光": 6
+          }
+        },
+        {
+          "fold": 2,
+          "support": 8,
+          "evaluation": 6,
+          "tags": {
+            "远景": 0,
+            "遮挡": 0,
+            "转色": 4,
+            "高光": 6
+          }
+        },
+        {
+          "fold": 3,
+          "support": 8,
+          "evaluation": 6,
+          "tags": {
+            "远景": 0,
+            "遮挡": 1,
+            "转色": 4,
+            "高光": 5
+          }
+        },
+        {
+          "fold": 4,
+          "support": 8,
+          "evaluation": 6,
+          "tags": {
+            "远景": 0,
+            "遮挡": 0,
+            "转色": 5,
+            "高光": 6
+          }
+        },
+        {
+          "fold": 5,
+          "support": 8,
+          "evaluation": 6,
+          "tags": {
+            "远景": 0,
+            "遮挡": 1,
+            "转色": 2,
+            "高光": 6
+          }
+        }
+      ]
+    },
+    "inference_images": 30
+  },
+  "scoring": {
+    "iou_dice": "unweighted per-image means",
+    "miss": "zero intersection",
+    "time": "mean seconds per query with support re-encoding, excluding warmup and disk I/O",
+    "memory": "maximum torch.cuda.max_memory_allocated in MiB during scored queries"
+  },
+  "diagnostics": {
+    "all": {
+      "n": 30,
+      "fp_exceeds_fn": 25,
+      "fn_exceeds_fp": 5,
+      "empty": 0
+    },
+    "low_iou": {
+      "n": 0,
+      "fp_exceeds_fn": 0,
+      "fn_exceeds_fp": 0,
+      "empty": 0
+    },
+    "iou_ge_08": 29,
+    "median_iou": 0.9641271686555857,
+    "measured_seconds": 48.333818034036085,
+    "all_warmup_peak_mib": 2762.94384765625,
+    "low_iou_definition": "IoU < 0.5",
+    "error_definition": "FP and FN are counts of excess and omitted foreground pixels against the confirmed mask, compared per image"
+  },
+  "post_run_review": {
+    "weights": {
+      "upstream_sha256_prefix": "8aa4cbdd",
+      "full_sha256_source": "A1 measured checkpoint (environment.weights_sha256)",
+      "full_sha256_enforced_on_replay": true,
+      "official_checkpoint_comparison": "pending"
+    },
+    "annotations": {
+      "version_conflict": "resolved",
+      "b1_report_commit": "e20812be32d280c69747115ff808fd16b52a8e61",
+      "a_records_accepted": 140,
+      "team_records_received": 560,
+      "paired_images": 280,
+      "stage_pending": 3
+    },
+    "support_mask_handoff": {
+      "recipient": "B",
+      "status": "technical_handoff_confirmed",
+      "fold": 1,
+      "support_masks": 8,
+      "sender_verified": 8,
+      "recipient_readback": "passed",
+      "recipient_verified": 8,
+      "readers": ["load_mask", "OpenCV"],
+      "review_url": "https://github.com/AxiomMind/PomeTrace/pull/15#pullrequestreview-6411005450",
+      "includes_original_images": false,
+      "includes_evaluation_masks": false
+    }
+  },
+  "limitations": [
+    "辅助复核，未留独立首判。首轮已收齐，3 张分期待复核。B 端已确认技术交接，人工签认另行留档。",
+    "远景验收分母为 0，遮挡仅 3 张。该划分只支持静态跨树分割评估。",
+    "权重取自公开再分发副本。完整 SHA-256 已与公开副本清单交叉核对，尚待与官方渠道取得的同版本原件比对。",
+    "零交集是漏果代理。局部漏分、粘连及部分错果须另行检查。单一冻结配置，未做消融或模型优劣比较。"
+  ]
+}
