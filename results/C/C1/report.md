@@ -80,15 +80,19 @@ weather = WeatherHistory(cutoff=10)
 scale = weather.fit(train, held_fold=fold)
 train_part = [r for r in train if r["fold"] != fold]
 test_part = [r for r in test if r["fold"] == fold]
-x_train, missing_train = weather.batch(train_part, scale=scale)
-x_test, missing_test = weather.batch(test_part, scale=scale)
+x_train, missing_train = weather.batch(train_part, scale=scale, held_fold=fold)
+x_test, missing_test = weather.batch(test_part, scale=scale, held_fold=fold)
 ```
 
 - 输入窗口包含 `fruit_id`、`origin`、`history`。历史严格为起点及之前两周，按时间升序。拟合额外使用 `fold`，并核对树所属折。加载器不读取病害标签。
+- `held_fold` 取自当前实验的外层循环。标准化参数必须与该折和截止周一致。截止周起点属于留出折，更早的训练起点不能来自留出折。整折调用可从窗口唯一推断留出折。小批量训练时若无法唯一推断，必须传入 `held_fold`。
+- 非法编号、截止周内未收录的果实、树号或折号冲突、请求的果实周无气象记录均抛出 `ValueError`。已有记录中某一字段为 null 时仍返回 NaN 和缺测标记。
 - 返回两个形状为 `[B,3,4]` 的 NumPy 数组。列顺序为 `temp, rh, precip_rate, solar_rad`。气象值为 float32，缺失保留 NaN。布尔掩码中 True 表示缺失。传入预测头时使用 `torch.from_numpy(x_train)` 作为 met，图像可见性 observed 另由视觉侧提供。
 - 同一训练折重叠窗口中的果实周只计一次。标准化使用训练折非缺测均值与总体标准差，常量列的除数取 1。没有传入 scale 时返回原始量。每折、每个开发截止周须重新拟合，训练端还应由 D 屏蔽晚于开发截止周的目标标签。
 - 五折训练窗口数依次为 969、1,051、1,067、1,065、1,032，留出窗口数为 43、34、33、33、40。附件 3 第 8–10 周输出形状为 `[17,3,4]`。上述窗口均无缺测，缺测路径另以合成测试验证。
 - 已实测时间边界、缺测返回、训练折隔离。未评测病害准确率、气象增益或跨季泛化，也未运行联合模型。
+
+复审时对照版本 `87c34b0`，五折的标准化参数、气象张量和缺测掩码均保持一致。另在每折分别对完整训练集、留出集和两者合并的窗口传入其余四折的参数，覆盖显式指定和自动推断留出折两种调用。120 次错折调用（5 × 3 × 4 × 2）均被拒绝。
 
 ## 人工复核状态
 
@@ -110,4 +114,4 @@ python tools/test_seed.py
 python tools/check.py
 ```
 
-本地生成 `local/week_probe.json`、`local/c1_audit.json` 与 `local/week_confusion.svg`。八项单元测试包括跨树匹配、同值异周、空组及缺测边界。两组的计数、占比和命中率见 [run.json](run.json) 的 `training_vector_overlap` 字段，空组命中率记为 null。只提交脱敏汇总，原始数据与逐条记录保留在本地。
+本地生成 `local/week_probe.json`、`local/c1_audit.json` 与 `local/week_confusion.svg`。17 项单元测试覆盖错折标准化、异常编号、缺少气象主键、字段缺测、时间边界及周次检索。两组的计数、占比和命中率见 [run.json](run.json) 的 `training_vector_overlap` 字段，空组命中率记为 null。只提交脱敏汇总，原始数据与逐条记录保留在本地。

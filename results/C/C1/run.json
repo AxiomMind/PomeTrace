@@ -1,7 +1,7 @@
 {
   "task": "C1",
-  "commit": "66adbbb2c1e326620ff19c702f8d12fb3a1cf641",
-  "command": "python tools/prepare.py --root .. && python tools/make_protocol.py && python src/weather/week_probe.py && python -m src.weather.audit && python -m src.weather.plot_probe && python -m unittest src.weather.test_history && python tools/test_seed.py && python tools/check.py",
+  "commit": "9740abdd9a4eae024790123f54e3d1ba459bde0a",
+  "command": "python src/weather/week_probe.py && python -m src.weather.audit && python -m src.weather.plot_probe && python -m unittest src.weather.test_history && python tools/test_seed.py && python tools/check.py",
   "environment": {
     "os": "Windows AMD64",
     "python": "3.13.11",
@@ -16,7 +16,7 @@
   },
   "split": "核对覆盖 14 周。附件 1 第 1–10 周 1,939 张可读照片，10 次逐树留出，使用其他树同一组采集周。预测接口另按 protocol/folds.json 五折核验，截止第 10 周。",
   "seed": 0,
-  "verification": "python tools/prepare.py --out local/recheck 从标准目录重新生成的五份数据索引和摘要均与原始运行的 SHA-256 一致。",
+  "verification": "复审沿用已校验的冻结索引和协议。首次运行先执行 python tools/prepare.py 和 python tools/make_protocol.py。与 87c34b0 比较，五折标准化参数、气象张量和缺测掩码一致。另行交叉验证的 120 次错折调用均被拒绝。",
   "metrics": {
     "quality": {
       "weather": 2907,
@@ -368,7 +368,7 @@
         }
       }
     ],
-    "tests_passed": 8
+    "tests_passed": 17
   },
   "limitations": "单季、同周跨树观测。气象完全匹配仅以训练树上的原始特征向量为准，不含真实周次。非完全匹配子集仍可能有近似记录。未评估病害预测和跨季泛化，未使用人工标签。3 张解码失败的图片未参与检索。"
 }
