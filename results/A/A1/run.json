@@ -350,10 +350,36 @@
     "low_iou_definition": "IoU < 0.5",
     "error_definition": "FP and FN are counts of excess and omitted foreground pixels against the confirmed mask, compared per image"
   },
+  "post_run_review": {
+    "weights": {
+      "upstream_sha256_prefix": "8aa4cbdd",
+      "full_sha256_source": "A1 measured checkpoint (environment.weights_sha256)",
+      "full_sha256_enforced_on_replay": true,
+      "official_checkpoint_comparison": "pending"
+    },
+    "annotations": {
+      "version_conflict": "resolved",
+      "b1_report_commit": "e20812be32d280c69747115ff808fd16b52a8e61",
+      "a_records_accepted": 140,
+      "team_records_received": 560,
+      "paired_images": 280,
+      "stage_pending": 3
+    },
+    "support_mask_handoff": {
+      "recipient": "B",
+      "status": "sent_privately",
+      "fold": 1,
+      "support_masks": 8,
+      "sender_verified": 8,
+      "recipient_readback": "pending",
+      "includes_original_images": false,
+      "includes_evaluation_masks": false
+    }
+  },
   "limitations": [
-    "辅助复核，未留独立首判。3 张分期待复核，B 的核对及组内交接尚未确认。",
+    "辅助复核，未留独立首判。首轮已收齐，3 张分期待复核。B 端支持掩膜读取结果待确认。",
     "远景验收分母为 0，遮挡仅 3 张。该划分只支持静态跨树分割评估。",
-    "权重取自公开再分发副本。完整 SHA-256 已交叉核对，仍需团队确认获取渠道是否满足验收协议。",
+    "权重取自公开再分发副本。完整 SHA-256 已与公开副本清单交叉核对，尚待与官方渠道取得的同版本原件比对。",
     "零交集是漏果代理。局部漏分、粘连及部分错果须另行检查。单一冻结配置，未做消融或模型优劣比较。"
   ]
 }

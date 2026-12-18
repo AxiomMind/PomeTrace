@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 
 from .a1_audit import mask_counts
-from .insid3_backend import DINOV3_COMMIT, INSID3_COMMIT, WEIGHT_PREFIX
+from .insid3_backend import DINOV3_COMMIT, INSID3_COMMIT, WEIGHT_SHA256
 from .masks import load_mask, score_mask, summarize
 from .plan import TAGS, read_json
 
@@ -43,7 +43,7 @@ def _settings(record):
     if (not re.fullmatch("[0-9a-f]{40}", record["commit"])
             or env["insid3_commit"] != INSID3_COMMIT or env["dinov3_commit"] != DINOV3_COMMIT
             or env["weights"] != "dinov3_vitl16_pretrain_lvd1689m"
-            or not re.fullmatch(WEIGHT_PREFIX + "[0-9a-f]{56}", env["weights_sha256"])
+            or env["weights_sha256"] != WEIGHT_SHA256
             or env["encoder_autocast"] != "bfloat16"
             or type(size) is not int or size <= 0 or size % 16):
         raise SummaryError("代码版本、模型或推理配置异常")

@@ -12,7 +12,8 @@ from PIL import Image
 
 from .plan import sha256
 
-WEIGHT_PREFIX = "8aa4cbdd"
+# A1 五折实测文件的完整摘要。Meta 源码仅列出摘要前缀 8aa4cbdd。
+WEIGHT_SHA256 = "8aa4cbddda325040fc78db2c272754af6ebe8ff2c55f6ec4f1964d8890f66035"
 INSID3_COMMIT = "0c165a10cf52ab91f335883d06260de86854adbe"
 DINOV3_COMMIT = "6876159a11b4df116f30f667f8c9888617df0751"
 INSID3_SHA = "4b7e237e0183b417ce5a4cf58ee6c684f71a90f78234be42426cb476e50c2cec"
@@ -52,8 +53,8 @@ def check_assets(insid3_dir: Path, dinov3_dir: Path, weights: Path | None = None
     sha = None
     if weights is not None:
         sha = sha256(weights)
-        if not sha.startswith(WEIGHT_PREFIX):
-            raise ValueError(f"需要 DINOv3 ViT-L/16 LVD-1689M 权重，SHA-256 前缀应为 {WEIGHT_PREFIX}")
+        if sha != WEIGHT_SHA256:
+            raise ValueError(f"DINOv3 ViT-L/16 LVD-1689M 权重与 A1 基准不符，预期 SHA-256 为 {WEIGHT_SHA256}")
     if _source_sha(insid3_dir, ("models", "utils")) != INSID3_SHA:
         raise ValueError(f"请使用未修改的 INSID3 源码，提交 {INSID3_COMMIT}")
     if _source_sha(dinov3_dir, ("dinov3",)) != DINOV3_SHA:

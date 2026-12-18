@@ -10,7 +10,7 @@ import unittest
 import numpy as np
 
 from src.vision.a1_summary import aggregate, main
-from src.vision.insid3_backend import DINOV3_COMMIT, INSID3_COMMIT, WEIGHT_PREFIX
+from src.vision.insid3_backend import DINOV3_COMMIT, INSID3_COMMIT, WEIGHT_SHA256
 from src.vision.masks import save_mask, summarize
 from src.vision.plan import build_plan, read_json
 
@@ -37,7 +37,7 @@ class FiveFolds(unittest.TestCase):
             item["tags"] = {3: ["高光", "转色"], 7: ["高光"]}.get(item["tree"], [])
         write(self.frozen, plan)
         env = dict(insid3_commit=INSID3_COMMIT, dinov3_commit=DINOV3_COMMIT,
-                   weights="dinov3_vitl16_pretrain_lvd1689m", weights_sha256=WEIGHT_PREFIX + "a"*56,
+                   weights="dinov3_vitl16_pretrain_lvd1689m", weights_sha256=WEIGHT_SHA256,
                    encoder_autocast="bfloat16", image_size=1024, gpu="PRIVATE", python="3.10")
         self.runs = []
         for i, split in enumerate(plan["folds"], 1):
@@ -93,11 +93,20 @@ class FiveFolds(unittest.TestCase):
             write(path, dict(base, **{field: value}))
             with self.subTest(field=field), self.assertRaises(ValueError):
                 aggregate(self.frozen, self.runs)
-        for field, value in dict(weights_sha256=WEIGHT_PREFIX+"b"*56, image_size=512,
+        for field, value in dict(weights_sha256="b"*64, image_size=512,
                                  insid3_commit="b"*40, encoder_autocast="float16").items():
             write(path, dict(base, environment=dict(base["environment"], **{field: value})))
             with self.subTest(field=field), self.assertRaises(ValueError):
                 aggregate(self.frozen, self.runs)
+
+    def test_reject_same_unpinned_weight_across_all_folds(self):
+        for run in self.runs:
+            path = run / "run.json"
+            record = read_json(path)
+            record["environment"]["weights_sha256"] = "8aa4cbdd" + "0" * 56
+            write(path, record)
+        with self.assertRaises(ValueError):
+            aggregate(self.frozen, self.runs)
 
     def test_reject_out_of_plan_or_falsified_samples_even_if_totals_match(self):
         run = self.runs[0]

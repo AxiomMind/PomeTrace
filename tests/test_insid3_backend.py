@@ -32,6 +32,13 @@ class Insid3Checks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "8aa4cbdd"):
             backend.Insid3Backend(self.root, self.root, self.weights)
 
+    def test_same_prefix_wrong_digest_fails_before_import(self):
+        with (patch.object(backend, "sha256", return_value="8aa4cbdd" + "0" * 56),
+              patch.object(backend, "_source_sha",
+                           side_effect=[backend.INSID3_SHA, backend.DINOV3_SHA]),
+              self.assertRaisesRegex(ValueError, "SHA-256")):
+            backend.check_assets(self.root, self.root, self.weights)
+
     def test_missing_weights_do_not_trigger_download(self):
         with self.assertRaises(FileNotFoundError):
             backend.Insid3Backend(self.root, self.root, self.weights)
@@ -43,7 +50,7 @@ class Insid3Checks(unittest.TestCase):
         self.weights.write_bytes(payload)
         expected = hashlib.sha256(payload).hexdigest()
         with (patch.object(hashlib, "file_digest", None, create=True),
-              patch.object(backend, "WEIGHT_PREFIX", expected[:8]),
+              patch.object(backend, "WEIGHT_SHA256", expected),
               patch.object(backend, "_source_sha",
                            side_effect=[backend.INSID3_SHA, backend.DINOV3_SHA])):
             self.assertEqual(sha256(self.weights), expected)
@@ -53,7 +60,7 @@ class Insid3Checks(unittest.TestCase):
         self.weights.write_bytes(b"test")
         (self.root / "models").mkdir()
         (self.root / "models" / "__init__.py").write_text("raise AssertionError")
-        with patch.object(backend, "WEIGHT_PREFIX", "9f86d081"):
+        with patch.object(backend, "WEIGHT_SHA256", hashlib.sha256(b"test").hexdigest()):
             with self.assertRaisesRegex(ValueError, "INSID3"):
                 backend.Insid3Backend(self.root, self.root, self.weights)
 
@@ -126,7 +133,7 @@ class INSID3:
                                 cuda=cuda, inference_mode=nullcontext, load=load)
         with (patch.dict(sys.modules, torch=torch),
               patch("importlib.metadata.version", return_value="test"),
-              patch.object(backend, "WEIGHT_PREFIX", "9f86d081"),
+              patch.object(backend, "WEIGHT_SHA256", hashlib.sha256(b"test").hexdigest()),
               patch.object(backend, "INSID3_SHA", backend._source_sha(root, ("models", "utils"))),
               patch.object(backend, "DINOV3_SHA", backend._source_sha(root, ("dinov3",)))):
             self.engine = backend.Insid3Backend(root, root, weights, 768)
