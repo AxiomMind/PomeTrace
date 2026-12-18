@@ -367,17 +367,20 @@
     },
     "support_mask_handoff": {
       "recipient": "B",
-      "status": "sent_privately",
+      "status": "technical_handoff_confirmed",
       "fold": 1,
       "support_masks": 8,
       "sender_verified": 8,
-      "recipient_readback": "pending",
+      "recipient_readback": "passed",
+      "recipient_verified": 8,
+      "readers": ["load_mask", "OpenCV"],
+      "review_url": "https://github.com/AxiomMind/PomeTrace/pull/15#pullrequestreview-6411005450",
       "includes_original_images": false,
       "includes_evaluation_masks": false
     }
   },
   "limitations": [
-    "辅助复核，未留独立首判。首轮已收齐，3 张分期待复核。B 端支持掩膜读取结果待确认。",
+    "辅助复核，未留独立首判。首轮已收齐，3 张分期待复核。B 端已确认技术交接，人工签认另行留档。",
     "远景验收分母为 0，遮挡仅 3 张。该划分只支持静态跨树分割评估。",
     "权重取自公开再分发副本。完整 SHA-256 已与公开副本清单交叉核对，尚待与官方渠道取得的同版本原件比对。",
     "零交集是漏果代理。局部漏分、粘连及部分错果须另行检查。单一冻结配置，未做消融或模型优劣比较。"

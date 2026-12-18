@@ -84,7 +84,7 @@ python -m src.vision.a1_batch --mode full
 
 每次运行都生成独立批次。五折汇总保存在私有 `local/runs/A1/<批次>/summary.json`，逐折日志与预测在对应运行目录内。B 可用 `src.vision.masks.load_mask(path, (width, height))` 读取支持掩膜，预测读取时传入 `allow_empty=True`，返回原尺寸布尔数组。
 
-**分割样例已私下发给 B。** 交接包包含第 1 折训练树的 8 张人工确认支持掩膜、清单与读取脚本。A 端已核对全部 8 张的摘要、原图尺寸和非空前景，B 端的读取结果尚待确认。包内不含原图或验收掩膜。验收真值不得用于训练或建库。
+**B 端 8/8 读取通过。** [B 的技术交接记录](https://github.com/AxiomMind/PomeTrace/pull/15#pullrequestreview-6411005450)确认，第 1 折 8 张支持掩膜均可用 A1 的 `load_mask` 和 OpenCV 读取，图像及掩膜摘要一致，尺寸正确，单帧二值且前景非空。B 复建分折后确认样例均来自训练树，与留出树、验收果和试标果无交集。此记录仅确认技术交接，人工逐张签认另行留档。原预测和评分保持不变，验收真值不得用于训练或建库。
 
 ### 历史 CPU 输入复核
 
