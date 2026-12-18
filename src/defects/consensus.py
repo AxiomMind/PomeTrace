@@ -4,24 +4,14 @@ import json
 from collections import Counter
 from pathlib import Path
 
-from .pilot import LABELS
-
-ROOT = Path(__file__).resolve().parents[2]
+from .provenance import LABELS, check_original, key, protocol
 
 
-def key(row):
-    return row["fruit_id"], row["week"]
-
-
-def assignments(plan):
+def assignments(plan=None):
     roles = {}
-    for row in plan:
-        if not row["co_review"] or "B" not in (row["owner"], row["co_review"]):
-            continue
-        k = key(row)
-        if k in roles or row["owner"] == row["co_review"]:
-            raise ValueError("首轮协议主键重复或分工冲突")
-        roles[k] = "主标" if row["owner"] == "B" else "复标"
+    for k, (owner, reviewer) in protocol(plan).items():
+        if reviewer and "B" in (owner, reviewer):
+            roles[k] = "主标" if owner == "B" else "复标"
     if Counter(roles.values()) != {"主标": 70, "复标": 70}:
         raise ValueError("请核对 B 第一批的主标、复标分工")
     return roles
@@ -33,7 +23,7 @@ def index(data, roles):
     items = {}
     for row in data["rows"]:
         k = key(row)
-        if k in items or k not in roles or row.get("role") != roles[k]:
+        if k in items or k not in roles or row.get("role") != roles[k] or row.get("member", "B") != "B":
             raise ValueError(f"主键重复、超出首轮或角色不符 {k}")
         for field, labels in LABELS.items():
             if row.get(field) not in (*labels, "待复核"):
@@ -43,6 +33,9 @@ def index(data, roles):
 
 
 def combine(human, ai1, ai2, roles):
+    check_original(human)
+    for row in human["rows"]:
+        check_original(row)
     h, left, right = (index(data, roles) for data in (human, ai1, ai2))
     if not h.keys() <= left.keys() & right.keys():
         raise ValueError("人工记录未被两份 AI 文件完整覆盖")
@@ -50,7 +43,8 @@ def combine(human, ai1, ai2, roles):
     counts = {field: Counter() for field in LABELS}
     changed = Counter()
     for k, original in h.items():
-        result = dict(original)
+        # 文件级与逐行都标记，拆出单行或重包后仍能识别。完整原件另存审计记录。
+        result = dict(original, source="ai_consensus", source_type="ai_consensus")
         edits = []
         for field in LABELS:
             a, b = left[k][field], right[k][field]
@@ -66,7 +60,8 @@ def combine(human, ai1, ai2, roles):
             changed["both"] += int(len(edits) == 2)
         audit.append(dict(human=original, ai1=left[k], ai2=right[k], merged=result, changed=edits))
 
-    output = {"member": "B", "source": "人工与两份 AI 逐项合并", "rows": [r["merged"] for r in audit]}
+    output = {"member": "B", "source": "人工与两份 AI 逐项合并", "source_type": "ai_consensus",
+              "rows": [r["merged"] for r in audit]}
     summary = {
         "images": len(h),
         "primary": sum(roles[k] == "主标" for k in h),
@@ -90,14 +85,16 @@ def main():
         cli.add_argument(name, type=Path)
     cli.add_argument("--out", required=True, type=Path, help="新的本地私有目录")
     args = cli.parse_args()
-    if args.ai1.samefile(args.ai2):
-        cli.error("两份 AI 判读不能指向同一文件")
-    plan = (ROOT / "protocol/labels_template.jsonl").read_text(encoding="utf8")
-    roles = assignments(json.loads(line) for line in plan.splitlines())
+    if args.ai1.samefile(args.ai2) or any(args.human.samefile(ai) for ai in (args.ai1, args.ai2)):
+        cli.error("人工与两份 AI 判读不能指向同一文件")
+    roles = assignments()
     inputs = [json.loads(p.read_text(encoding="utf-8-sig")) for p in (args.human, args.ai1, args.ai2)]
     output, audit, summary = combine(*inputs, roles)
     args.out.mkdir(parents=True, exist_ok=False)
-    for name, data in (("B.json", output), ("audit.json", audit), ("summary.json", summary)):
+    metadata = {name: {k: v for k, v in data.items() if k != "rows"}
+                for name, data in zip(("human", "ai1", "ai2"), inputs)}
+    for name, data in (("B.json", output), ("audit.json", audit), ("sources.json", metadata),
+                       ("summary.json", summary)):
         (args.out / name).write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf8")
     print(json.dumps(summary, ensure_ascii=False, indent=2))
 

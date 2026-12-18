@@ -3,7 +3,7 @@ from copy import deepcopy
 from itertools import product
 from unittest import TestCase
 
-from .consensus import LABELS, assignments, combine
+from src.defects.consensus import LABELS, assignments, combine
 
 
 def sample(stage="健康期", scratch="无"):
@@ -33,7 +33,7 @@ class ConsensusTest(TestCase):
         a["rows"].insert(0, extra)
         b["rows"].append(extra)
         out, audit, stats = combine(sample(), a, b, self.roles)
-        self.assertEqual(out["rows"], sample("初发期", "无")["rows"])
+        self.assertEqual((out["rows"][0]["stage"], out["rows"][0]["scratch"]), ("初发期", "无"))
         self.assertEqual(stats["without_human"], 1)
         self.assertEqual(stats["secondary"], 0)
         self.assertEqual(audit[0]["changed"], ["stage"])
@@ -41,9 +41,18 @@ class ConsensusTest(TestCase):
 
     def test_change_both_once(self):
         out, _, stats = combine(sample(), sample("待复核", "有"), sample("待复核", "有"), self.roles)
-        self.assertEqual(out["rows"], sample("待复核", "有")["rows"])
+        self.assertEqual((out["rows"][0]["stage"], out["rows"][0]["scratch"]), ("待复核", "有"))
         self.assertEqual(stats["changed_images"], 1)
         self.assertEqual(stats["changed_both"], 1)
+
+    def test_protection_survives_repackaging(self):
+        out, audit, _ = combine(sample(), sample(), sample(), self.roles)
+        self.assertEqual(out["source_type"], "ai_consensus")
+        self.assertEqual(out["rows"][0]["source_type"], "ai_consensus")
+        self.assertEqual(audit[0]["human"], sample()["rows"][0])
+        for data in (out, dict(member="B", rows=out["rows"]), dict(sample(), source="AI-2")):
+            with self.assertRaises(ValueError):
+                combine(data, sample(), sample(), self.roles)
 
     def test_invalid_input(self):
         for field, value in (("fruit_id", "unknown"), ("role", "复标"), ("scratch", None), ("stage", "未知")):

@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from .pilot import agreement, render, summarize
+from src.defects.pilot import agreement, render, summarize
 
 
 def fixture():
@@ -22,7 +22,14 @@ def fixture():
     return rows
 
 
+def plan_for(rows):
+    return [{k: r[k] for k in ("fruit_id", "week", "owner", "co_review")} for r in rows]
+
+
 class PilotTest(unittest.TestCase):
+    def setUp(self):
+        self.plan = plan_for(fixture())
+
     def test_kappa_and_marginals(self):
         rows = fixture()[:10]
         for row, a, b in zip(rows, "0000111111", "0001001111"):
@@ -42,7 +49,7 @@ class PilotTest(unittest.TestCase):
         rows[2]["secondary"].update(scratch=None)
         rows[3]["primary"] = {}
         rows[3]["secondary"]["stage"] = "待复核"
-        stats = summarize(rows)
+        stats = summarize(rows, self.plan)
         stage, scratch = stats["stage"], stats["scratch"]
         self.assertEqual((stage["valid"], stage["pending"], stage["missing"]), (278, 1, 1))
         self.assertEqual(stage["matrix"]["健康期"]["初发期"], 1)
@@ -60,7 +67,7 @@ class PilotTest(unittest.TestCase):
         rows = fixture()
         for r in rows:
             r["secondary"]["scratch"] = "待复核"
-        stats = summarize(rows)
+        stats = summarize(rows, self.plan)
         self.assertEqual(stats["stage"]["rate"], 1)
         self.assertIsNone(stats["scratch"]["rate"])
         self.assertIsNone(stats["stage"]["kappa"])
@@ -73,15 +80,15 @@ class PilotTest(unittest.TestCase):
     def test_reject_wrong_input(self):
         rows = fixture()
         with self.assertRaises(ValueError):
-            summarize(rows + rows[:1])
+            summarize(rows + rows[:1], self.plan)
         with self.assertRaises(ValueError):
-            summarize(rows[1:])
+            summarize(rows[1:], self.plan)
         rows[0]["secondary"]["stage"] = "疑似"
         with self.assertRaises(ValueError):
-            summarize(rows)
+            summarize(rows, self.plan)
         rows[0]["secondary"] = rows[1]["secondary"]
         with self.assertRaises(ValueError):
-            summarize(rows)
+            summarize(rows, self.plan)
 
     def test_merge_and_report(self):
         rows = fixture()
@@ -92,7 +99,11 @@ class PilotTest(unittest.TestCase):
             src = Path(__file__).resolve()
             merge = root / "tools/merge.py"
             shutil.copyfile(src.parents[2] / "tools/merge.py", merge)
-            plans = [{k: r[k] for k in ("fruit_id", "week", "owner", "co_review")} for r in rows]
+            module = root / "src/defects"
+            module.mkdir(parents=True)
+            for name in ("provenance.py", "pilot.py"):
+                shutil.copyfile(src.with_name(name), module / name)
+            plans = plan_for(rows)
             plans.append(dict(fruit_id="excluded", week="week_01", owner="A", co_review=None))
             (root / "protocol/labels_template.jsonl").write_text(
                 "".join(json.dumps(p) + "\n" for p in plans), encoding="utf8")
@@ -106,10 +117,10 @@ class PilotTest(unittest.TestCase):
             out = root / "review"
             subprocess.run([sys.executable, merge, *exports, "--out", out],
                            stdout=subprocess.PIPE, check=True)
-            subprocess.run([sys.executable, src.with_name("pilot.py"), out / "pilot.jsonl"],
+            subprocess.run([sys.executable, module / "pilot.py", out / "pilot.jsonl"],
                            stdout=subprocess.PIPE, check=True)
             actual = json.loads((out / "b1/summary.json").read_text(encoding="utf8"))
-            self.assertEqual(actual, summarize(rows))
+            self.assertEqual(actual, summarize(rows, self.plan))
             for path in (out / "b1").iterdir():
                 for private in ("私有备注", "mock", "week_", "excluded"):
                     self.assertNotIn(private, path.read_text(encoding="utf8"))

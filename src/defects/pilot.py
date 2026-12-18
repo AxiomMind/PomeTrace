@@ -1,39 +1,52 @@
 """分析 tools/merge.py 生成的首轮 pilot.jsonl，分别统计阶段和划痕。"""
 import argparse
 import json
+import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
-LABELS = {"stage": ("健康期", "初发期", "发病期"), "scratch": ("无", "有")}
+if __name__ == "__main__" and not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from src.defects.provenance import (KINDS, LABELS, MEMBERS, ROLES, check_original,
+                                    check_record, classify, key, protocol)
+
 TITLES = {"stage": "病害阶段", "scratch": "浅层划痕"}
-MEMBERS = tuple("ABCD")
-ROLES = {"primary": ("owner", "主标"), "secondary": ("co_review", "复标")}
 
 
-def validate(rows):
-    """检查冻结的首轮主键、角色与判读值，允许缺标。"""
-    pairs = {}
-    keys = set()
+def validate(rows, plan=None):
+    """逐键匹配冻结首轮。记录可缺，分工清单不能缺或被等量替换。"""
+    expected = {k: pair for k, pair in protocol(plan).items() if pair[1]}
+    pairs, keys, digests = {}, set(), {}
     for row in rows:
-        fruit, week = row["fruit_id"], row["week"]
-        key = fruit, week
-        pair = row["owner"], row["co_review"]
-        if (key in keys or pairs.setdefault(fruit, pair) != pair or
-                pair[0] == pair[1] or not set(pair) <= set(MEMBERS)):
-            raise ValueError("首轮主键重复或分工错误，请检查 pilot.jsonl")
-        keys.add(key)
-        for side, (_, role) in ROLES.items():
-            record = row[side]
+        k = key(row)
+        check_original(row)
+        pair = row.get("owner"), row.get("co_review")
+        if (k in keys or expected.get(k) != pair or pairs.setdefault(k[0], pair) != pair):
+            raise ValueError("首轮主键重复、协议外照片或分工错误")
+        keys.add(k)
+        provenance = row.get("provenance", {})
+        if not isinstance(provenance, dict):
+            raise ValueError("来源信息格式错误")
+        for side, (field, role) in ROLES.items():
+            record = row.get(side)
             if record == {}:
                 continue
-            if (record["fruit_id"], record["week"], record["role"]) != (*key, role):
+            if key(record) != k:
                 raise ValueError("主标或复标记录错位")
-            for field, labels in LABELS.items():
-                if record.get(field) not in (*labels, "待复核", None):
-                    raise ValueError(f"{field} 标签无效")
-    expected = {(fruit, f"week_{i:02d}") for fruit in pairs for i in range(1, 15)}
-    if keys != expected or any(Counter(p[i] for p in pairs.values()) !=
-                               dict.fromkeys(MEMBERS, 5) for i in range(2)):
+            member = row[field]
+            check_record(record, member, role)
+            info = provenance.get(side, {})
+            if not isinstance(info, dict) or info.get("member", member) != member:
+                raise ValueError("原件成员与分工不一致")
+            kind = classify(record, info)
+            if info.get("kind", kind) != kind:
+                raise ValueError("来源分类与原始证据不一致")
+            if "sha256" in info and digests.setdefault(member, info["sha256"]) != info["sha256"]:
+                raise ValueError("同一成员混用多个原始版本")
+    full = {(fruit, f"week_{i:02d}") for fruit in pairs for i in range(1, 15)}
+    if keys != expected.keys() or keys != full or any(
+            Counter(p[i] for p in pairs.values()) != dict.fromkeys(MEMBERS, 5) for i in range(2)):
         raise ValueError("第一批应有 20 颗果实、每颗 14 周，每人主标和复标各 5 颗")
 
 
@@ -67,16 +80,31 @@ def agreement(rows, field):
                 matrix=matrix)
 
 
-def summarize(rows):
-    validate(rows)
+def summarize(rows, plan=None):
+    validate(rows, plan)
+    strict = []
+    kinds = dict.fromkeys(KINDS, 0)
+    flags = dict.fromkeys(("ai_seen", "peer_seen", "ai_viewed", "peer_viewed"), 0)
     progress = {m: dict.fromkeys(ROLES, 0) for m in MEMBERS}
     groups = defaultdict(list)
     cross = Counter()
     for row in rows:
         groups[row["owner"] + row["co_review"]].append(row)
+        eligible = True
         for side, (member, _) in ROLES.items():
+            info = row.get("provenance", {}).get(side, {})
+            kind = classify(row[side], info)
+            if row[side]:
+                kinds[kind] += 1
+                for flag in flags:
+                    if info.get(flag) or row[side].get(flag):
+                        flags[flag] += 1
+            if kind != "independent_manual":
+                eligible = False
             if all(row[side].get(f) for f in LABELS):
                 progress[row[member]][side] += 1
+        if eligible:
+            strict.append(row)
         cross[status(row, "stage"), status(row, "scratch")] += 1
     # 同一张图可能一项缺标、另一项有分歧。总分歧必须按图片去重。
     complete = sum(n for states, n in cross.items() if set(states) <= {"agree", "disagree"})
@@ -89,7 +117,9 @@ def summarize(rows):
                  missing=sum(n for states, n in cross.items() if "missing" in states),
                  pending=sum(n for states, n in cross.items() if "pending" in states))
     by_pair = {k: {f: agreement(group, f) for f in LABELS} for k, group in sorted(groups.items())}
-    return {"images": len(rows), "progress": progress, "joint": joint, "by_pair": by_pair,
+    independent = {"pairs": len(strict), **{f: agreement(strict, f) for f in LABELS}}
+    return {"provenance": {"kinds": kinds, **flags}, "independent": independent,
+            "images": len(rows), "progress": progress, "joint": joint, "by_pair": by_pair,
             **{f: agreement(rows, f) for f in LABELS}}
 
 
@@ -115,7 +145,20 @@ def render(stats):
              "|成员|主标|复标|", "|---|---:|---:|"]
     for member, p in stats["progress"].items():
         lines.append(f"|{member}|{p['primary']}/70|{p['secondary']}/70|")
-    lines += ["", "两项独立统计。任一方未填计缺标，其余含待复核的配对单列。"
+    origin, independent = stats["provenance"], stats["independent"]
+    counts = origin["kinds"]
+    lines += ["", "## 原始来源与独立子集", "",
+              f"已收 {sum(counts.values())} 条。明确独立人工 {counts['independent_manual']}，"
+              f"仅标记 AI 辅助 {counts['ai_assisted']}，仅标记同伴参考 {counts['peer_referenced']}，"
+              f"两者均标记 {counts['ai_and_peer']}，来源或独立性未确认 {counts['unknown']}。",
+              f"AI 查看历史覆盖 {origin['ai_viewed']} 条，同伴查看历史覆盖 {origin['peer_viewed']} 条。"
+              "历史可能包含提交后的查看，不能证明作答顺序。",
+              "", f"双方都明确声明独立且没有参考记录的配对共 {independent['pairs']} 张。"]
+    for field, title in TITLES.items():
+        s = independent[field]
+        lines.append(f"- {title}有效 {s['valid']} 对，一致率 {percent(s['rate'])}，κ = {kappa(s['kappa'])}。")
+    lines += ["", "以下各项为现有导出的描述性统计，包含辅助判读及来源未确认记录。"
+              "两项独立统计。任一方未填计缺标，其余含待复核的配对单列。"
               "一致率仅使用双方都明确的配对。混淆矩阵行是主标，列是复标，双方地位相同。"
               "κ 为未加权 Cohen’s κ。无有效配对或期望一致率为 1 时，κ 记为 NA。"]
     for field, title in TITLES.items():

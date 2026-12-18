@@ -1,118 +1,545 @@
 <!doctype html>
 <html lang="zh-CN">
+<head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>B1 · 首轮判读复核</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>PomeTrace · 石榴复核工作台</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#f6f6f0;color:#192e29;font:16px/1.6 system-ui,"PingFang SC",sans-serif;font-variant-numeric:tabular-nums}
-main{max-width:1100px;margin:auto;padding:26px 22px}header,.row,nav{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
-h1,h2,p{margin:0}h1{font-size:clamp(24px,4vw,34px)}h2{font-size:20px}small,.note{color:#50645d;font-size:14px}
-a,summary{color:#116755}summary,button,select{cursor:pointer}a{text-underline-offset:4px}button,select{background:white;border:1px solid #bfcfc7;border-radius:8px;color:inherit;padding:7px 11px;font:inherit;max-width:100%}
-button:disabled{opacity:.4;cursor:default}button:not(:disabled):hover,button.primary{background:#165949;color:white}
-#lead{margin:7px 0 18px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
-article,section{background:white;border:1px solid #dae1d9;border-radius:14px;padding:18px}
-article strong{color:#115b4b;font-size:24px}table{width:100%;border-collapse:collapse;margin-top:12px}td,th{font-size:14px;text-align:center;padding:5px;border-bottom:1px solid #e9eee8}
-th{font-weight:500;color:#486358}td.same{background:#def0e5;color:#154938;font-weight:bold}td.diff{background:#fff0dc;color:#913d19}
-section{margin:20px 0}nav{margin:12px 0}#work{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(280px,1fr);gap:20px}
-#photo{width:100%;height:min(60vh,610px);display:block;background:#102720;object-fit:contain;border-radius:10px}
-aside>*{margin-bottom:12px}aside select{width:100%}details{margin:12px 0}#votes{background:#f4f7f3;padding:12px;border-radius:8px}
-#votes p{margin:5px auto}#id{font-size:20px;font-weight:600}#tag{color:#983817;font-weight:600}
-@media(max-width:760px){main{padding:14px}.grid,#work{grid-template-columns:1fr}#photo{height:42vh}section,article{padding:12px}td,th{padding:5px 2px}}
+:root{--ink:#172f2b;--muted:#526660;--green:#10604d;--mint:#e2f3e9;--border:#d7e1dc;--paper:#fff;--amber:#8b4517}
+*{box-sizing:border-box}
+body{margin:0;background:#f4f6f2;color:var(--ink);font:15px/1.55 system-ui,"PingFang SC","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+h1,h2,h3,p{margin:0}h1{font-size:21px;letter-spacing:.01em}h2{font-size:20px}h3{font-size:16px}
+small,.note,summary{font-size:13px;color:var(--muted)}b{font-weight:650}main{width:min(1470px,100%);margin:auto;padding:18px 25px 22px}
+[hidden]{display:none!important}.row{display:flex;align-items:center;gap:9px;flex-wrap:wrap}.spread{justify-content:space-between}
+.brand{display:flex;align-items:center;gap:12px}.brand svg{color:#a02f39;flex:none}
+.tag{font-size:13px;color:var(--green);font-weight:600;background:var(--mint);border-radius:6px;padding:4px 9px}
+button,select,textarea,input,a{font:inherit;accent-color:var(--green);color:inherit}
+button,select,a{display:inline-flex;justify-content:center;align-items:center;border:1px solid var(--border);border-radius:8px;padding:7px 12px;background:var(--paper);cursor:pointer;max-width:100%;font-size:14px;min-height:38px;text-decoration:none}
+button:enabled:hover,a:hover,select:hover{border-color:var(--green);background:#edf7f1}button:disabled{cursor:not-allowed;opacity:.45}
+button.primary{color:white;background:var(--green);border-color:var(--green);font-weight:600}button.primary:enabled:hover{background:#064d3d}
+:focus-visible,input:focus-visible+span{outline:3px solid #3f89bd;outline-offset:3px}
+.progress{display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px;margin:15px 0 18px;font-size:14px}
+progress{height:7px;border:none;min-width:115px;flex:1;background:#dce5df;border-radius:999px;overflow:hidden}progress::-webkit-progress-bar{background:#dce5df}progress::-webkit-progress-value{background:var(--green)}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(365px,405px);gap:18px;align-items:start}
+.panel{border-radius:14px;background:var(--paper);border:1px solid var(--border);padding:18px}
+.imagePanel{padding:12px;position:sticky;top:10px;min-width:0}
+#frame{position:relative;height:clamp(350px,calc(100vh - 290px),950px);overflow:hidden;background:#101b19;border-radius:9px;display:grid;place-items:center;margin:10px 0;color:white;touch-action:none;cursor:grab;user-select:none}
+#frame:active{cursor:grabbing}#photo{position:absolute;left:0;top:0;transform-origin:0 0;pointer-events:none;max-width:none}
+#imageState{padding:18px;text-align:center}#zoom{min-width:53px;text-align:center}#number{min-width:62px;text-align:center}
+#pick{flex:1;font-size:14px;min-width:0;text-overflow:ellipsis}nav{flex-wrap:nowrap!important}
+.zoomBar button,.zoomBar a{min-height:34px;padding:5px 10px}.zoomBar .row{gap:4px}
+#zoomIn,#zoomOut{font-size:20px;line-height:1;width:36px}
+ol{display:grid;grid-template-columns:1fr 1fr 1fr;padding:0;gap:5px;margin:0 0 15px;list-style:none}
+li{font-size:13px;text-align:center;color:var(--muted);padding:0 0 9px;border-bottom:3px solid #e1e9e3}
+li.on{font-weight:700;color:var(--green);border-color:var(--green)}
+#intro{margin-top:5px}.note.alert,#saveState.alert{color:var(--amber)}
+#entry,details,#ref,#result,#waiting,#locked{margin-top:15px}#locked,#result{border:1px solid var(--border);padding:11px;border-radius:10px;overflow-wrap:anywhere}
+#result{background:#f4faf6}#locked p,#result p{white-space:pre-wrap}
+label{cursor:pointer}.check{display:flex;align-items:flex-start;gap:8px;font-size:14px}
+.check input{margin:3px 0 0;flex:none;width:17px;height:17px}
+#reassign{color:var(--amber);border:0;padding:4px 0;font-size:13px;min-height:30px}
+fieldset{border:0;margin:14px 0;padding:0;min-width:0}
+legend,.caption{font-weight:600;margin:0 0 6px;display:block;padding:0}
+.choices{display:grid;gap:5px;grid-auto-flow:column;grid-auto-columns:1fr}
+.choices label{position:relative}.choices input{position:absolute;margin:0;opacity:0;width:100%;height:100%;cursor:pointer}
+.choices span{display:block;text-align:center;font-size:14px;border:1px solid var(--border);border-radius:8px;padding:9px 0;background:white}
+.choices label:hover span{border-color:var(--green)}.choices input:checked+span{color:#084634;background:var(--mint);border-color:var(--green);box-shadow:inset 0 0 0 1px var(--green);font-weight:650}
+textarea{resize:vertical;width:100%;background:white;display:block;padding:9px 10px;border:1px solid #c9d7cf;border-radius:8px;line-height:1.55}
+table{width:100%;border-collapse:collapse;font-size:14px;text-align:center}th,td{border-bottom:1px solid var(--border);padding:6px 4px}th{font-weight:500;color:var(--muted)}
+.wide{width:100%;margin-top:12px;padding:10px}#waiting p,#feedback{margin-top:9px;color:var(--amber);font-size:14px}
+details{border-top:1px solid var(--border);padding-top:12px}summary{cursor:pointer;font-weight:600;color:var(--green)}
+details p{margin-top:9px;font-size:14px}footer{margin-top:12px;overflow-wrap:anywhere}
+dialog{max-width:min(430px,95vw);border:1px solid var(--border);border-radius:14px;color:var(--ink);padding:22px}
+dialog::backdrop{background:#152e276e}dialog p,dialog textarea{margin:12px 0}
+#notice{background:#fff3d9;border-radius:8px;padding:8px 12px;margin:10px 0;color:#783508}
+@media(max-width:940px){.grid{grid-template-columns:minmax(0,1fr) 345px;gap:10px}main{padding:13px}.panel{padding:12px}.imagePanel{padding:9px}.row{gap:6px}.brand svg{width:32px}}
+@media(max-width:790px){.grid{display:block}.imagePanel{position:static;margin-bottom:12px}#frame{height:clamp(255px,47vh,550px)}main{max-width:695px}h1{font-size:19px}.tools{width:100%}.tools button{flex:auto}.progress{margin:10px 0;gap:6px 12px}button,select,a{padding:6px 9px}}
+@media(max-width:480px){main{padding:10px}.tools button{font-size:13px;padding:7px 6px}#number{min-width:41px;font-size:13px}#pick{flex-basis:100%;order:-1}nav{flex-wrap:wrap!important;justify-content:space-between}#zoom{min-width:38px;font-size:13px}.zoomBar button,.zoomBar a{padding:4px 7px}.brand{gap:6px}}
 </style>
+</head>
+<body>
 <main>
-<header><h1>石榴首轮判读复核</h1><small>PomeTrace · B1　仅限组内使用</small></header>
-<p id="lead"></p>
-<div class="grid" id="metrics"></div>
-<p class="note">矩阵行是主标，列是复标。绿色为一致，橙色为分歧。每项排除缺标、待复核后独立计算。κ 使用未加权 Cohen’s κ。现有导出包含辅助判读风险，一致率不能表示准确率。</p>
-<section id="queue">
-<div class="row"><h2>分歧与待复核</h2><a href="复核总表.csv" download>下载复核总表，另存裁决</a></div>
-<nav><select id="filter" aria-label="筛选复核原因"></select><span id="position" aria-live="polite"></span>
-<div><button id="prev">上一张</button> <button class="primary" id="next">下一张</button></div></nav>
-<div id="work">
-<a id="original" target="_blank" rel="noopener"><img id="photo" alt="当前复核照片，点击查看原图"></a>
-<aside>
-<div id="id"></div>
-<select id="pick" aria-label="跳至指定图片"></select>
-<p>先看当前照片，分别写下阶段和划痕判断。点击照片放大。换图后自动收起双方记录。</p>
-<details id="votes"><summary>查看双方判断</summary><p id="tag"></p><p id="first"></p><p id="second"></p></details>
-<p class="note">先核对跨两级的阶段分歧和待复核项，再讨论其他分歧。复核结论与依据填在总表副本末四列。本页只供对照，不保存裁决。</p>
+<header class="row spread">
+  <div class="brand">
+    <svg width="39" height="44" viewBox="0 0 40 44" aria-hidden="true">
+      <path d="M14 12 10 3l8 4 3-6 4 7 7-3-5 9c7 4 10 8 10 15 0 9-9 14-18 14S2 36 2 27c0-7 4-12 12-15Z" fill="currentColor"/>
+      <path d="M22 11C25 4 33 2 39 2c-3 5-8 9-17 9" fill="#277956"/>
+      <g fill="#fff"><circle cx="14" cy="22" r="3"/><circle cx="24" cy="23" r="3"/><circle cx="18" cy="32" r="3"/></g>
+    </svg>
+    <div><h1>石榴复核工作台</h1><small>PomeTrace · B1</small></div>
+    <span class="tag" id="member"></span>
+  </div>
+  <div class="row tools">
+    <button id="restore">导入进度</button><input id="importFile" type="file" accept=".json,application/json" hidden>
+    <button id="backup">备份进度</button>
+    <button id="submit" class="primary" disabled>导出提交 JSON</button>
+  </div>
+</header>
+<div class="progress">
+  <b id="status"></b><progress id="progress" aria-label="已处理数量"></progress>
+  <span id="counts"></span><small id="saveState" role="status"></small>
+</div>
+<p id="notice" hidden role="alert"></p>
+<div class="grid">
+<section class="panel imagePanel" aria-label="高清照片">
+  <nav class="row" aria-label="照片导航">
+    <button id="prev" aria-label="上一张">←</button><b id="number"></b><button id="next" aria-label="下一张">→</button>
+    <select id="pick" aria-label="按编号选择照片"></select>
+    <button id="nextOpen">下一张未完成</button>
+  </nav>
+  <div id="frame" tabindex="0" aria-label="照片。滚轮缩放、拖动查看、双击切换原寸">
+    <span id="imageState" role="status"></span><img id="photo" alt="当前待复核的高清照片" draggable="false" hidden>
+  </div>
+  <div class="row spread zoomBar">
+    <div class="row">
+      <button id="zoomOut" aria-label="缩小">−</button><b id="zoom"></b><button id="zoomIn" aria-label="放大">+</button>
+      <button id="fit">适应</button><button id="actual">原寸</button>
+    </div>
+    <a id="full" target="_blank" rel="noopener noreferrer">打开原图 ↗</a>
+  </div>
+  <small id="resolution"></small>
+</section>
+<aside class="panel">
+  <ol aria-label="复核步骤"><li>1 独立判读</li><li>2 对照原判</li><li>3 记录裁决</li></ol>
+  <h2 id="heading"></h2><p id="intro" class="note"></p>
+  <section id="locked" hidden><h3>已锁定的独立判断</h3><b id="firstValue"></b><p id="firstReason" class="note"></p></section>
+  <div id="waiting" hidden>
+    <p>展开后会保存查看时间，之后不能重做独立判断。</p>
+    <button id="reveal" class="primary wide">展开原判，开始裁决</button>
+  </div>
+  <table id="ref" hidden>
+    <thead><tr><th>原始记录</th><th>病害阶段</th><th>浅层划痕</th></tr></thead>
+    <tbody><tr><th>主标</th><td></td><td></td></tr><tr><th>复标</th><td></td><td></td></tr></tbody>
+  </table>
+  <section id="result" hidden><h3 id="resultTitle"></h3><b id="finalValue"></b><p id="finalReason" class="note"></p><small id="when"></small></section>
+  <div id="entry">
+    <div id="eligibility">
+      <label class="check"><input id="unseen" type="checkbox"><span id="pledge"></span></label>
+      <button id="reassign">参与过、看过或无法确认，申请改派</button>
+    </div>
+    <fieldset><legend>病害阶段</legend><div id="stage" class="choices"></div></fieldset>
+    <fieldset><legend>浅层机械划痕</legend><div id="scratch" class="choices"></div></fieldset>
+    <label class="caption" id="reasonTitle" for="reason">可见依据</label>
+    <textarea id="reason" rows="3" maxlength="2000" placeholder="写明果面位置、斑点或线痕形态、周围组织及遮挡情况。"></textarea>
+    <button class="primary wide" id="lock">锁定独立判断</button>
+    <button class="primary wide" id="finish" hidden>保存裁决</button>
+  </div>
+  <p id="feedback" role="alert" hidden></p>
+  <button id="advance" class="wide primary" hidden>继续下一张未完成</button>
+  <details>
+    <summary>判读标准与疑难处理</summary>
+    <p>只看这张图的主果可见果皮。可见范围充分且无可信病斑判健康期。正常皮孔、平滑转色、反光边缘不单独作为病斑。</p>
+    <p>局部可信异常斑点或斑簇支持初发期。明显扩散、融合、凹陷或腐烂支持发病期。颜色深或点数多本身不足以升级。</p>
+    <p>细长、可追踪的浅表线痕，周边无明显破坏，划痕判有。分散点列、深裂口、枝条和阴影不能代替划痕证据。病斑与浅痕可以共存，分别记录。</p>
+    <p>若关键区遮挡、过曝、模糊或仍有争议，仅在难判项选待复核，注明疑点，交小组讨论。</p>
+  </details>
+  <details>
+    <summary>如何保存和交回</summary>
+    <p>仅本人在一个浏览器标签中操作。网页离线运行，移动文件或更换浏览器前请备份进度。刷新后若进度丢失，用相同批次、相同成员的 JSON 恢复。</p>
+    <p>未见参考才能做独立判断。已参与原判、见过同伴或 AI 的意见，或拿不准时请申请改派。若锁定后发现误填，请告知 B 另行登记。</p>
+    <p>每张完成裁决或登记改派后，导出提交 JSON 并私交 B。进度备份不能替代提交。原记录按原样保留，改派和待复核均需后续处理。</p>
+  </details>
 </aside>
 </div>
-</section>
-<details open><summary>判读要点 · 待小组确认</summary>
-<p>阶段按当前可见果皮判断。均匀转色或正常皮孔本身不算病斑。可信的局部异常小斑或斑簇支持初发，明显扩散、融合、凹陷或腐烂支持发病。无可信病斑且可见范围足够时判健康。</p>
-<p>划痕单独记录。细长浅表、周边无明显组织破坏才支持划痕。分离黑点连成的走向、反光、枝条或深裂口不能单独作为依据。遮挡、模糊或性质难辨时仅将相应项记为待复核。</p>
-</details>
-<p class="note">补标与待复核按成员另放在“待补或重判”目录。补齐前不要把带有他人判断的清单发给补标者。</p>
+<footer class="row spread note"><span id="batch"></span><span>仅限组内使用 · 文件不会自动上传</span></footer>
+<dialog id="reassignDialog" aria-labelledby="dialogTitle">
+  <h2 id="dialogTitle">确认申请改派</h2>
+  <p>本张将跳过独立判读，不会展示原判。登记后不可自行撤回。</p>
+  <label for="reassignReason" class="caption">改派原因</label>
+  <textarea id="reassignReason" rows="3" maxlength="2000" placeholder="请说明参与情况、已见参考或无法确认的原因。"></textarea>
+  <div class="row spread"><button id="cancel">取消</button><button id="confirmReassign" class="primary">确认改派</button></div>
+</dialog>
 </main>
 <script>
-const {stats,cases} = /*DATA*/;
+"use strict";
+const {batch,reviewer,cases} = /*DATA*/;
 const el = id => document.getElementById(id);
-const put = (id,value) => el(id).textContent = value;
-const joint = stats.joint;
-put("lead", "首轮 " + stats.images + " 张，含缺标 " + joint.missing + " 张。两项均明确 " + joint.complete +
-    " 张，其中两项一致 " + joint.agree_both + " 张。明确分歧 " + joint.any_disagreement +
-    " 张，待复核 " + joint.pending + " 张，重叠 " + joint.disagree_pending + " 张，共需讨论 " + cases.length + " 张。");
-function metric(name,s) {
-  const card = document.createElement("article");
-  const labels = Object.keys(s.matrix);
-  const rate = s.rate == null ? "NA" : (s.rate*100).toFixed(2)+"%";
-  const k = s.kappa == null ? "NA" : s.kappa.toFixed(4);
-  const title = document.createElement("h2");
-  title.textContent = name + "一致率";
-  const score = document.createElement("strong");
-  score.textContent = rate;
-  const table = document.createElement("table");
-  card.append(title,score,"　"+s.agree+"/"+s.valid+"　κ = "+k,table);
-  const head = table.insertRow();
-  for (const text of ["主标 ↓ 复标 →",...labels]){
-    const cell = document.createElement("th");
-    cell.textContent = text;
-    head.append(cell);
+const put = (id,text) => { el(id).textContent=text; };
+const visible = (id,value) => { el(id).hidden=!value; };
+const notify = text => { put("notice",text); visible("notice",Boolean(text)); };
+const feedback = text => { put("feedback",text); visible("feedback",Boolean(text)); };
+const stamp = () => new Date().toISOString();
+const schema = "b1-review-v1";
+const storageKey = JSON.stringify([schema,batch,reviewer]);
+const labels = {stage:["健康期","初发期","发病期","待复核"],scratch:["无","有","待复核"]};
+const closed = r => Boolean(r.final || r.seen===true);
+const formValue = name => document.querySelector("input[name="+name+"]:checked")?.value || "";
+const pending = r => r.final && [r.final.stage,r.final.scratch].includes("待复核");
+let rows=cases.map(c=>({id:c.id})), pos=0, snapshot=null, unsaved=false;
+let conflict=false, storageError=false;
+function requireValid(ok,message="文件内容不完整或字段无效。"){
+  if(!ok) throw new Error(message);
+}
+requireValid(["A","B","C","D"].includes(reviewer) && batch && cases.length>0 &&
+  new Set(cases.map(c=>c.id)).size===cases.length,"任务包错误，请联系 B。");
+put("batch","批次 "+batch);
+put("member","复核员 "+reviewer);
+put("pledge","我是复核员 "+reviewer+"。我未参与这张的原判，也未看过同伴、AI 或其他参考判断。");
+for(const [name,values] of Object.entries(labels)){
+  for(const value of values){
+    const label=document.createElement("label"), radio=document.createElement("input"), text=document.createElement("span");
+    radio.type="radio"; radio.name=name; radio.value=value; text.textContent=value;
+    label.append(radio,text);
+    el(name).append(label);
   }
-  for(const a of labels){
-    const row = table.insertRow();
-    row.insertCell().textContent = a;
-    for(const b of labels){
-      const cell = row.insertCell();
-      cell.textContent = s.matrix[a][b];
-      if(s.matrix[a][b]) cell.className = a===b ? "same" : "diff";
+}
+
+// Validate the complete assignment before restoring anything. Never take paths or votes from imports.
+const validTime = t => typeof t==="string" && Number.isFinite(Date.parse(t)) &&
+  new Date(t).toISOString()===t;
+const nonempty = s => typeof s==="string" && s.trim().length>0 && s.length<=2000;
+function keys(obj,allowed){
+  requireValid(obj && typeof obj==="object" && !Array.isArray(obj) &&
+    Object.keys(obj).every(key=>allowed.includes(key)));
+}
+function checkVote(v,earliest,end){
+  keys(v,["stage","scratch","reason","at"]);
+  requireValid(labels.stage.includes(v.stage) && labels.scratch.includes(v.scratch) &&
+    nonempty(v.reason) && validTime(v.at) && earliest<=v.at && v.at<=end);
+}
+function parseFile(raw){
+  const doc=JSON.parse(raw);
+  keys(doc,["schema","batch","reviewer","kind","rows","exported_at","current"]);
+  requireValid(doc.schema===schema && doc.batch===batch && doc.reviewer===reviewer,
+    "文件与当前批次或复核人不符。");
+  const progress=doc.kind==="progress";
+  requireValid((progress || doc.kind==="submission") && validTime(doc.exported_at));
+  requireValid(Array.isArray(doc.rows) && doc.rows.length===cases.length,"文件与分配清单数量不符。");
+  doc.rows.forEach((r,i)=>{
+    requireValid(r?.id===cases[i].id,"照片编号或顺序与本批次不符。");
+    if(r.seen===true){
+      keys(r,["id","seen","reassign_reason","at"]);
+      requireValid(nonempty(r.reassign_reason) && validTime(r.at) && r.at<=doc.exported_at);
+      return;
     }
+    if(r.first){
+      keys(r,["id","seen","first","revealed_at","final","draft"]);
+      requireValid(r.seen===false);
+      checkVote(r.first,"",doc.exported_at);
+      if("revealed_at" in r){
+        requireValid(validTime(r.revealed_at) && r.first.at<=r.revealed_at && r.revealed_at<=doc.exported_at);
+      }
+      if("final" in r){
+        requireValid(Boolean(r.revealed_at));
+        checkVote(r.final,r.revealed_at,doc.exported_at);
+      }
+    }else keys(r,["id","draft"]);
+    requireValid(progress || closed(r),"提交文件中存在未处理的照片。");
+    if("draft" in r){
+      const d=r.draft;
+      keys(d,["unseen","stage","scratch","reason"]);
+      requireValid(progress && !r.final && (!r.first || r.revealed_at) && typeof d.unseen==="boolean" &&
+        (d.stage==="" || labels.stage.includes(d.stage)) && (d.scratch==="" || labels.scratch.includes(d.scratch)) &&
+        typeof d.reason==="string" && d.reason.length<=2000);
+    }
+  });
+  return doc;
+}
+function serialize(kind){
+  const doc={schema,batch,reviewer,kind,exported_at:stamp(),rows};
+  if(kind==="progress") doc.current=cases[pos].id;
+  return JSON.stringify(doc);
+}
+function sameVote(a,b){
+  return !a || (b && ["stage","scratch","reason","at"].every(k=>a[k]===b[k]));
+}
+function canReplace(before,after){
+  if(before.seen===true) return after.seen===true && before.at===after.at && before.reassign_reason===after.reassign_reason;
+  return sameVote(before.first,after.first) && sameVote(before.final,after.final) &&
+    (!before.revealed_at || before.revealed_at===after.revealed_at);
+}
+function restore(doc){
+  requireValid(rows.every((r,i)=>canReplace(r,doc.rows[i])),
+    "禁止回退或覆盖已锁定的判断、查看记录、改派和裁决。请使用本人的最新备份。");
+  rows=doc.rows;
+  pos=rows.findIndex(r=>r.id===doc.current);
+  if(pos<0) pos=Math.max(0,rows.findIndex(r=>!closed(r)));
+}
+function blockConflict(){
+  conflict=true;
+  notify("本批次进度已在其他窗口更改。已暂停编辑，请先备份当前进度再重新打开，避免覆盖。");
+  render();
+}
+function storageWarning(){
+  storageError=true;
+  el("saveState").classList.add("alert");
+  put("saveState","本机保存不可用，请备份进度");
+}
+function save(){
+  unsaved=true;
+  if(conflict || storageError) return;
+  try{
+    if(localStorage.getItem(storageKey)!==snapshot){blockConflict();return;}
+    const raw=serialize("progress");
+    localStorage.setItem(storageKey,raw);
+    snapshot=raw;
+    unsaved=false;
+    put("saveState","已保存到本机");
+  }catch{storageWarning();}
+}
+window.addEventListener("storage",e=>{
+  if(!storageError && (e.key===storageKey || e.key===null) && e.newValue!==snapshot) blockConflict();
+});
+window.addEventListener("beforeunload",e=>{
+  if(unsaved){e.preventDefault();e.returnValue="";}
+});
+el("restore").onclick=()=>el("importFile").click();
+el("importFile").onchange=async e=>{
+  const file=e.target.files[0];
+  e.target.value="";
+  if(!file || conflict) return;
+  try{
+    requireValid(file.size<=4*1024*1024,"文件过大，请选择本工作台导出的 JSON。");
+    const doc=parseFile(await file.text());
+    if(conflict || !confirm("导入本人同批次记录？未锁定的草稿将以所选文件为准。")) return;
+    restore(doc);
+    notify("");
+    save();
+    navigate(pos);
+  }catch(error){notify("导入失败。"+error.message);}
+};
+function download(kind){
+  if(kind==="submission" && (conflict || !rows.every(closed))) return;
+  const raw=serialize(kind);
+  try{parseFile(raw);}catch{notify("数据或时间顺序异常，请校对系统时钟并联系 B。");return;}
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(new Blob([raw],{type:"application/json"}));
+  a.download="B1_"+reviewer+"_"+kind+"_"+Date.now()+".json";
+  a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+  if(!conflict) notify(kind==="submission" ? "已请求导出提交 JSON。请核对下载文件并私交 B。" : "已请求备份，请确认文件已下载。备份只用于恢复进度。");
+}
+el("backup").onclick=()=>download("progress");
+el("submit").onclick=()=>download("submission");
+
+// Keep the two decisions separate. Reference values are decoded only for a locked and disclosed record.
+function getVotes(c){
+  const bytes=Uint8Array.from(atob(c.votes),ch=>ch.charCodeAt(0));
+  const votes=JSON.parse(new TextDecoder().decode(bytes));
+  requireValid(Array.isArray(votes) && votes.length===2 && votes.every(v=>
+    Array.isArray(v) && v.length===2 && labels.stage.includes(v[0]) && labels.scratch.includes(v[1])));
+  return votes;
+}
+const rowState = r=>r.seen===true ? "改派" : pending(r) ? "待讨论" : r.final ? "已裁决" :
+  r.revealed_at ? "裁决中" : r.first ? "已锁定" : r.draft ? "草稿" : "未开始";
+function progressBar(){
+  const count=rows.filter(closed).length, reassigned=rows.filter(r=>r.seen===true).length;
+  put("status","已处理 "+count+" / "+rows.length);
+  el("progress").max=rows.length; el("progress").value=count;
+  put("counts","已明确 "+(count-reassigned-rows.filter(pending).length)+"　待讨论 "+rows.filter(pending).length+"　改派 "+reassigned);
+  el("submit").disabled=conflict || count!==rows.length;
+  el("restore").disabled=conflict;
+  el("nextOpen").disabled=!rows.some((r,i)=>i!==pos && !closed(r));
+  rows.forEach((r,i)=>{el("pick").options[i].text=(i+1)+" · "+r.id+" · "+rowState(r);});
+}
+const valueText=v=>v.stage+"　·　划痕"+(v.scratch==="待复核"?"待复核":"判"+v.scratch);
+function render(){
+  const r=rows[pos], locked=Boolean(r.first), disclosed=Boolean(r.revealed_at), done=closed(r);
+  const editable=(!locked || disclosed) && !done && !conflict;
+  progressBar();
+  feedback("");
+  el("pick").selectedIndex=pos;
+  put("number",(pos+1)+" / "+rows.length);
+  el("prev").disabled=pos===0;
+  el("next").disabled=pos===rows.length-1;
+  document.querySelectorAll("ol li").forEach((item,i)=>item.classList.toggle("on",
+    r.seen!==true && i<=(disclosed?2:locked?1:0)));
+  put("heading",r.seen===true?"已登记改派":pending(r)?"已记录待讨论项":done?"裁决已保存":
+      disclosed?"核对两项并裁决":locked?"独立判断已锁定":"独立判断");
+  put("intro",r.seen===true?"本张未作为独立判断，交由 B 另行分配。":done?
+      (rows.every(closed)?"本批已处理完毕，请导出提交 JSON 并私交 B。":"已锁定，原始记录保留。"):
+      disclosed?"两项均需重新选择。无法确定的单项请保留待复核。":
+      locked?"下方仅显示你自己的记录。":"先看当前原图。两项分别判断，描述可见证据。");
+  visible("locked",locked);
+  put("firstValue",locked?valueText(r.first):"");
+  put("firstReason",r.first?.reason || "");
+  visible("waiting",locked && !disclosed && !conflict);
+  visible("ref",disclosed);
+  const cells=el("ref").querySelectorAll("td");
+  cells.forEach(cell=>cell.textContent="");
+  if(disclosed){
+    try{getVotes(cases[pos]).flat().forEach((v,i)=>cells[i].textContent=v);}
+    catch{feedback("原记录损坏，暂停本张裁决。请联系 B 重新获取任务包。");}
   }
-  el("metrics").append(card);
+  visible("result",done);
+  put("resultTitle",r.seen===true?"改派原因":"本次裁决");
+  put("finalValue",r.final?valueText(r.final):"");
+  put("finalReason",r.final?.reason || r.reassign_reason || "");
+  put("when",done?"复核员 "+reviewer+" · "+new Date(r.at || r.final.at).toLocaleString("zh-CN"):"");
+  visible("entry",editable && el("feedback").hidden);
+  visible("eligibility",!locked);
+  visible("lock",!locked);
+  visible("finish",disclosed);
+  visible("advance",done && !rows.every(closed));
+  put("reasonTitle",locked?"裁决依据":"独立判断依据");
+  el("reason").placeholder=locked?"分别说明阶段和划痕的证据，仍有疑问请写明原因。":"描述位置、形态、周围组织和可见范围。";
+  el("reason").value=r.draft?.reason || "";
+  el("unseen").checked=r.draft?.unseen || false;
+  for(const input of document.querySelectorAll(".choices input")) input.checked=r.draft?.[input.name]===input.value;
 }
-metric("病害阶段",stats.stage);
-metric("浅层划痕",stats.scratch);
-const groups = new Map([["全部需讨论",cases],["含明确分歧",cases.filter(c=>c.diff)],
-  ["含待复核",cases.filter(c=>c.pending)],["健康期与发病期",cases.filter(c=>c.severe)]]);
-for(const name of new Set(cases.map(c=>c.group))) groups.set(name,cases.filter(c=>c.group===name));
-for(const [name,list] of groups) if(list.length) el("filter").add(new Option(name+" · "+list.length,name));
-let filtered, pos;
-function show(i){
+function formFields(){
+  return {stage:formValue("stage"),scratch:formValue("scratch"),reason:el("reason").value};
+}
+el("entry").addEventListener("input",()=>{
+  const r=rows[pos];
+  if(conflict || closed(r) || (r.first && !r.revealed_at)) return;
+  r.draft={...formFields(),unseen:el("unseen").checked};
+  feedback("");
+  progressBar();
+  save();
+});
+function decide(isFinal){
+  const r=rows[pos], v=formFields();
+  if(conflict || closed(r) || Boolean(r.first)!==isFinal || (isFinal && !r.revealed_at)) return;
+  if(!isFinal && !el("unseen").checked) return feedback("请先确认未见参考。如不能确认，请申请改派。");
+  if(!loaded) return feedback("请先确认高清照片已正常加载。");
+  if(!v.stage || !v.scratch || !v.reason.trim()) return feedback("请分别选择阶段和划痕，并填写依据。");
+  v.reason=v.reason.trim();
+  v.at=stamp();
+  if(isFinal && v.at<r.revealed_at) return feedback("系统时间早于查看时间，请先校对时钟。");
+  delete r.draft;
+  if(isFinal) r.final=v;
+  else {r.seen=false; r.first=v;}
+  save();
+  render();
+}
+el("lock").onclick=()=>decide(false);
+el("finish").onclick=()=>decide(true);
+el("reveal").onclick=()=>{
+  const r=rows[pos];
+  if(conflict || !r.first || r.revealed_at) return;
+  try{getVotes(cases[pos]);}catch{return feedback("原记录无法读取，请联系 B。");}
+  const at=stamp();
+  if(at<r.first.at) return feedback("系统时间早于独立判断，请先校对时钟。");
+  r.revealed_at=at;
+  save();
+  render();
+};
+el("reassign").onclick=()=>{
+  el("reassignReason").value="";
+  el("reassignDialog").showModal();
+};
+el("cancel").onclick=()=>el("reassignDialog").close();
+el("confirmReassign").onclick=()=>{
+  const r=rows[pos], reason=el("reassignReason");
+  if(conflict || closed(r) || r.first) return;
+  if(!reason.value.trim()){reason.focus();return;}
+  rows[pos]={id:r.id,seen:true,reassign_reason:reason.value.trim(),at:stamp()};
+  el("reassignDialog").close();
+  save();
+  render();
+};
+
+// Pan and zoom in original image pixels. Clamp pan so the entire image cannot be dragged out of view.
+const frame=el("frame"), image=el("photo"), pointers=new Map();
+let loaded=false, scale=1, x=0, y=0;
+const clamp=(v,min,max)=>Math.max(min,Math.min(v,max));
+const fitScale=()=>Math.min(frame.clientWidth/image.naturalWidth,frame.clientHeight/image.naturalHeight,1);
+function paint(){
+  const dx=frame.clientWidth-image.naturalWidth*scale, dy=frame.clientHeight-image.naturalHeight*scale;
+  x=dx>=0 ? dx/2 : clamp(x,dx,0);
+  y=dy>=0 ? dy/2 : clamp(y,dy,0);
+  image.style.transform="translate("+x+"px,"+y+"px) scale("+scale+")";
+  put("zoom",Math.round(scale*100)+"%");
+}
+function zoom(next,cx=frame.clientWidth/2,cy=frame.clientHeight/2){
+  if(!loaded) return;
+  const previous=scale;
+  scale=clamp(next,fitScale(),4);
+  x=cx-(cx-x)*scale/previous;
+  y=cy-(cy-y)*scale/previous;
+  paint();
+}
+function fit(){
+  if(!loaded) return;
+  scale=fitScale(); paint();
+}
+el("fit").onclick=fit;
+el("actual").onclick=()=>zoom(1);
+el("zoomIn").onclick=()=>zoom(scale*1.45);
+el("zoomOut").onclick=()=>zoom(scale/1.45);
+function point(e){
+  const bounds=frame.getBoundingClientRect();
+  return [e.clientX-bounds.left,e.clientY-bounds.top];
+}
+frame.onwheel=e=>{
+  if(!loaded || e.metaKey || e.ctrlKey) return;
+  e.preventDefault();
+  zoom(scale*(e.deltaY<0 ? 1.15 : 1/1.15),...point(e));
+};
+frame.ondblclick=e=>scale>fitScale()+.01 ? fit() : zoom(1,...point(e));
+frame.onpointerdown=e=>{
+  if(!loaded || pointers.size>=2 || e.button!==0) return;
+  frame.setPointerCapture(e.pointerId);
+  pointers.set(e.pointerId,point(e));
+};
+frame.onpointermove=e=>{
+  if(!loaded || !pointers.has(e.pointerId)) return;
+  const a=pointers.get(e.pointerId), b=point(e);
+  pointers.set(e.pointerId,b);
+  if(pointers.size===1){x+=b[0]-a[0];y+=b[1]-a[1];paint();return;}
+  const other=[...pointers.values()].find(p=>p!==b);
+  const distance=p=>Math.hypot(p[0]-other[0],p[1]-other[1]);
+  if(distance(a)>1) zoom(scale*distance(b)/distance(a),...other);
+};
+frame.onlostpointercapture=frame.onpointercancel=frame.onpointerup=e=>pointers.delete(e.pointerId);
+frame.onkeydown=e=>{
+  if(e.key==="+" || e.key==="=") zoom(scale*1.45);
+  else if(e.key==="-") zoom(scale/1.45);
+  else if(e.key==="0") fit();
+  else if(e.key.startsWith("Arrow") && loaded){
+    e.preventDefault();
+    x+=(Number(e.key==="ArrowLeft")-Number(e.key==="ArrowRight"))*80;
+    y+=(Number(e.key==="ArrowUp")-Number(e.key==="ArrowDown"))*80;
+    paint();
+  }
+};
+new ResizeObserver(fit).observe(frame);
+function navigate(i){
+  if(i<0 || i>=cases.length) return;
   pos=i;
-  const c=filtered[i];
-  el("pick").selectedIndex=i;
-  el("votes").open=false;
-  el("prev").disabled=i===0;
-  el("next").disabled=i===filtered.length-1;
-  put("position",(i+1)+" / "+filtered.length);
-  put("id",c.fruit+"　·　第 "+Number(c.week.slice(-2))+" 周");
-  put("tag",c.group+(c.severe?" · 阶段跨两级":""));
-  put("first","主标 "+c.pair[0]+"　"+c.votes[0][0]+"　划痕 "+c.votes[0][1]);
-  put("second","复标 "+c.pair[1]+"　"+c.votes[1][0]+"　划痕 "+c.votes[1][1]);
-  el("original").href=el("photo").src=c.path;
+  render();
+  loaded=false;
+  pointers.clear();
+  visible("photo",false);
+  put("zoom","—");
+  put("resolution","");
+  put("imageState","加载原图…");
+  image.onload=()=>{
+    loaded=true;
+    put("imageState","");
+    put("resolution",image.naturalWidth+" × "+image.naturalHeight+" 像素　滚轮或双指缩放，拖动查看细节");
+    visible("photo",true);
+    fit();
+  };
+  image.onerror=()=>{
+    loaded=false;
+    visible("photo",false);
+    put("imageState","无法读取照片。请完整解压任务包，保持图片文件夹与网页的相对位置。");
+  };
+  el("full").href=image.src=cases[pos].path;
 }
-function selectGroup(){
-  filtered=groups.get(el("filter").value);
-  el("pick").replaceChildren();
-  filtered.forEach((c,i)=>el("pick").add(new Option((i+1)+"　"+c.fruit+" / "+c.week,i)));
-  show(0);
-}
-el("filter").onchange=selectGroup;
-el("pick").onchange=()=>show(el("pick").selectedIndex);
-el("prev").onclick=()=>show(pos-1);
-el("next").onclick=()=>show(pos+1);
-if(cases.length) selectGroup();
-else el("queue").hidden=true;
+el("prev").onclick=()=>navigate(pos-1);
+el("next").onclick=()=>navigate(pos+1);
+el("pick").onchange=e=>navigate(e.target.selectedIndex);
+el("nextOpen").onclick=el("advance").onclick=()=>{
+  for(let d=1;d<rows.length;d++){
+    const i=(pos+d)%rows.length;
+    if(!closed(rows[i])){navigate(i);return;}
+  }
+};
+for(const c of cases) el("pick").add(new Option(c.id,c.id));
+try{snapshot=localStorage.getItem(storageKey);}
+catch{storageWarning();}
+if(snapshot){
+  try{restore(parseFile(snapshot));put("saveState","已恢复本机记录");}
+  catch{
+    storageWarning();
+    notify("本机记录损坏或与分配表不符。请先恢复本人备份，避免重复查看参考。");
+  }
+}else if(!storageError) put("saveState","本机自动保存");
+navigate(pos);
 </script>
+</body>
 </html>
