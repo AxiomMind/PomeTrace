@@ -78,9 +78,10 @@ def check_windows():
         scale = data.fit(train, held_fold=fold)
         a = [r for r in train if r["fold"] != fold]
         b = [r for r in test if r["fold"] == fold]
-        x, missing = data.batch(a + b, scale=scale)
-        if x.shape != (len(a) + len(b), 3, 4) or not np.isfinite(x).all() or missing.any():
-            raise ValueError("冻结版三周窗口出现异常")
+        for part in (a, b):
+            x, missing = data.batch(part, scale=scale, held_fold=fold)
+            if x.shape != (len(part), 3, 4) or not np.isfinite(x).all() or missing.any():
+                raise ValueError("冻结版三周窗口出现异常")
         folds.append(dict(fold=fold, train=len(a), test=len(b), scale_keys=scale.n_keys))
     ids = sorted({r["fruit_id"] for r in read("local/history_01_10.jsonl")})
     windows = [dict(fruit_id=k, origin="week_10", history=["week_08", "week_09", "week_10"])

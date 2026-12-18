@@ -35,12 +35,13 @@ class HistoryTests(unittest.TestCase):
         return WeatherHistory(self.source, cutoff=cutoff)
 
     def test_missing_order_and_readonly(self):
-        x, mask = self.data.batch([window(), window("7_1", fold=1)])
+        x, mask = self.data.batch([window(), window(end=4)])
         self.assertEqual(x.shape, (2, 3, 4))
         self.assertEqual(x.dtype, np.float32)
         np.testing.assert_equal(x[0, 0], [10, 50, 0, 300])
         np.testing.assert_equal(mask, np.isnan(x))
-        self.assertTrue(mask[0, 1, 1] and mask[1, 1:].all())
+        self.assertTrue(mask[0, 1, 1] and mask[1, 0, 1])
+        self.assertEqual(mask.sum(), 2)
         x[:] = 0
         self.assertEqual(self.data.batch([window()])[0][0, 0, 0], 10)
 
@@ -58,12 +59,100 @@ class HistoryTests(unittest.TestCase):
         scale = self.data.fit([window(), window(end=4), window("7_1", fold=1)], held_fold=1)
         self.assertEqual(scale.n_keys, 4)
         np.testing.assert_equal(scale.mean, [25, 50, 0, 300])
-        x, mask = self.data.batch([window()], scale=scale)
+        x, mask = self.data.batch([window()], scale=scale, held_fold=1)
         np.testing.assert_allclose(x[0, :, 0], np.array([-15, -5, 5])/np.std([10,20,30,40]))
         self.assertTrue(mask[0, 1, 1] and np.isnan(x[0, 1, 1]))
         self.assertEqual(x[0, 0, 2], 0)
         with self.assertRaises(ValueError):
-            self.load(6).batch([window()], scale=scale)
+            self.load(6).batch([window()], scale=scale, held_fold=1)
+
+    def test_wrong_scale_for_test_fold(self):
+        self.rows.extend(example("7_1", w, 1000) for w in range(2, 5))
+        data = self.load(cutoff=4)
+        train = [window(), window("7_1", fold=1)]
+        test = [window("7_1", end=4, fold=1)]
+        right = data.fit(train, held_fold=1)
+        wrong = data.fit(train, held_fold=2)
+        expected, _ = data.batch(test, scale=right, held_fold=1)
+        np.testing.assert_equal(data.batch(test, scale=right)[0], expected)
+        for batch in (test, [window()] + test):
+            with self.assertRaisesRegex(ValueError, "标准化参数.*留出折"):
+                data.batch(batch, scale=wrong)
+        with self.assertRaisesRegex(ValueError, "窗口与留出折"):
+            data.batch(test, scale=wrong, held_fold=2)
+
+    def test_training_minibatch_requires_unambiguous_fold(self):
+        scale = self.data.fit([window()], held_fold=1)
+        with self.assertRaisesRegex(ValueError, "指定留出折"):
+            self.data.batch([window()], scale=scale, held_fold=2)
+        with self.assertRaisesRegex(ValueError, "显式传入 held_fold"):
+            self.data.batch([window()], scale=scale)
+        with self.assertRaisesRegex(ValueError, "窗口与留出折"):
+            self.data.batch([window("7_1", fold=1)], scale=scale, held_fold=1)
+
+    def test_full_training_split_infers_held_fold(self):
+        train = [window()]
+        for tree, fold in [(9, 2), (8, 3), (5, 5)]:
+            fruit = f"{tree}_1"
+            self.rows.extend(example(fruit, w, w) for w in range(1, 4))
+            train.append(window(fruit, fold=fold))
+        data = self.load()
+        scale = data.fit(train, held_fold=1)
+        expected, _ = data.batch(train, scale=scale, held_fold=1)
+        np.testing.assert_equal(data.batch(iter(train), scale=scale)[0], expected)
+        with self.assertRaisesRegex(ValueError, "标准化参数.*留出折"):
+            data.batch(train, scale=data.fit(train, held_fold=2))
+
+    def test_invalid_fold_and_tree_metadata(self):
+        for invalid in (True, 1.0, 0, 6, "1"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                self.data.fit([window()], held_fold=invalid)
+        for row in (window(fold=2), window(fold=4.0), dict(window(), tree=7)):
+            with self.assertRaises(ValueError):
+                self.data.batch([row])
+            with self.assertRaises(ValueError):
+                self.data.fit([row], held_fold=1)
+
+    def test_unknown_fruit_in_fit_and_batch(self):
+        self.rows.append(example("1_99999", 11, 20))
+        data = self.load()
+        for fruit in ("1_99999", "7_99"):
+            row = window(fruit, fold=4 if fruit.startswith("1_") else 1)
+            with self.assertRaisesRegex(ValueError, f"未知果实编号 {fruit}"):
+                data.batch([window(), row])
+            with self.assertRaisesRegex(ValueError, f"未知果实编号 {fruit}"):
+                data.fit([window(), row], held_fold=1)
+
+    def test_bad_fruit_format(self):
+        for fruit in ("01_1", "1_01", "1_0", "11_1", "1_1 ", "1_x", None, 1):
+            with self.subTest(fruit=fruit), self.assertRaisesRegex(ValueError, "非法果实编号"):
+                self.data.batch([window(fruit)])
+        self.rows.append(example("01_1", 1, 20))
+        with self.assertRaisesRegex(ValueError, "非法果实编号"):
+            self.load()
+
+    def test_missing_weather_key_in_fit_and_batch(self):
+        incomplete = window("7_1", fold=1)
+        with self.assertRaisesRegex(ValueError, "气象主键缺失.*7_1.*week_02"):
+            self.data.batch([incomplete])
+        with self.assertRaisesRegex(ValueError, "气象主键缺失.*7_1.*week_02"):
+            self.data.fit([window(), incomplete], held_fold=2)
+
+    def test_missing_key_in_scaled_batch(self):
+        self.rows.extend(example("7_1", w, 1000) for w in (2, 4))
+        data = self.load(cutoff=4)
+        scale = data.fit([window()], held_fold=1)
+        with self.assertRaisesRegex(ValueError, "气象主键缺失.*week_03"):
+            data.batch([window("7_1", end=4, fold=1)], scale=scale, held_fold=1)
+
+    def test_missing_primary_key_field(self):
+        for field in ("fruit_id", "week"):
+            row = self.rows[0].copy()
+            del row[field]
+            self.rows.append(row)
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                self.load()
+            self.rows.pop()
 
     def test_bad_fit(self):
         for rows in [[], [window(fold=2)], [window(end=10)], [window("7_1", fold=1)]]:
