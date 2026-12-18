@@ -119,6 +119,7 @@ def main(argv=None, *, root=ROOT):
         sub.add_argument("--dinov3", type=Path, required=True)
         sub.add_argument("--weights", type=Path, required=sub is run)
     run.add_argument("--image-size", type=int, default=1024)
+    run.add_argument("--batch", help="在 local/runs/A1 下隔离同一批预热和正式运行")
     run.add_argument("--smoke", action="store_true", help="只跑一张训练树图像，记录耗时和显存")
     args = parser.parse_args(argv)
     if args.step == "assets":
@@ -156,7 +157,12 @@ def main(argv=None, *, root=ROOT):
         return Insid3Backend(args.insid3, args.dinov3, args.weights, args.image_size)
 
     command = ["python", "-m", "src.vision.a1", *(sys.argv[1:] if argv is None else argv)]
-    saved = run_fold(plan, out, args.data, root / "local/runs/A1", args.fold, backend,
+    runs = root / "local/runs/A1"
+    if args.batch:
+        if not re.fullmatch(r"[a-zA-Z0-9_-]+", args.batch):
+            parser.error("--batch 必须为单个目录名")
+        runs = runs / args.batch
+    saved = run_fold(plan, out, args.data, runs, args.fold, backend,
                      commit=_commit(root), command=command, smoke=args.smoke)
     print("完成", saved / "run.json")
 

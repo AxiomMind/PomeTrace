@@ -1,5 +1,6 @@
 """A1 离线适配层。无需安装 PyTorch 或提供真实数据。"""
 import json
+import hashlib
 import sys
 import unittest
 from contextlib import nullcontext
@@ -34,6 +35,19 @@ class Insid3Checks(unittest.TestCase):
     def test_missing_weights_do_not_trigger_download(self):
         with self.assertRaises(FileNotFoundError):
             backend.Insid3Backend(self.root, self.root, self.weights)
+
+    def test_checkpoint_digest_on_python_310(self):
+        from src.vision.plan import sha256
+
+        payload = b"A1 input" * 200000 + b"end"
+        self.weights.write_bytes(payload)
+        expected = hashlib.sha256(payload).hexdigest()
+        with (patch.object(hashlib, "file_digest", None, create=True),
+              patch.object(backend, "WEIGHT_PREFIX", expected[:8]),
+              patch.object(backend, "_source_sha",
+                           side_effect=[backend.INSID3_SHA, backend.DINOV3_SHA])):
+            self.assertEqual(sha256(self.weights), expected)
+            self.assertEqual(backend.check_assets(self.root, self.root, self.weights), expected)
 
     def test_unknown_sources_fail_before_import_or_gpu_access(self):
         self.weights.write_bytes(b"test")

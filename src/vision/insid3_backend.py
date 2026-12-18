@@ -10,6 +10,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from .plan import sha256
+
 WEIGHT_PREFIX = "8aa4cbdd"
 INSID3_COMMIT = "0c165a10cf52ab91f335883d06260de86854adbe"
 DINOV3_COMMIT = "6876159a11b4df116f30f667f8c9888617df0751"
@@ -49,8 +51,7 @@ def check_assets(insid3_dir: Path, dinov3_dir: Path, weights: Path | None = None
     """离线校验源码，并在提供本地权重时返回完整散列，不加载模型或 GPU。"""
     sha = None
     if weights is not None:
-        with weights.open("rb") as source:
-            sha = hashlib.file_digest(source, "sha256").hexdigest()
+        sha = sha256(weights)
         if not sha.startswith(WEIGHT_PREFIX):
             raise ValueError(f"需要 DINOv3 ViT-L/16 LVD-1689M 权重，SHA-256 前缀应为 {WEIGHT_PREFIX}")
     if _source_sha(insid3_dir, ("models", "utils")) != INSID3_SHA:

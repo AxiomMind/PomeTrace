@@ -15,8 +15,12 @@ TAGS = ("远景", "遮挡", "转色", "高光")
 
 
 def sha256(path):
+    # Python 3.10 没有 hashlib.file_digest。分块读取也适用于大型权重文件。
+    digest = hashlib.sha256()
     with path.open("rb") as f:
-        return hashlib.file_digest(f, "sha256").hexdigest()
+        for block in iter(lambda: f.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
 
 
 def read_json(path):
