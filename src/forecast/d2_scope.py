@@ -13,7 +13,9 @@ def unique(pairs):
 
 
 def development_keys(policies, fold, cutoff):
-    if len(policies) < 2 or (fold is not None and not 1 <= fold <= 5) or not 1 <= cutoff <= 10:
+    policies = tuple(policies or ())
+    if (len(policies) != 2 or type(cutoff) is not int or not 1 <= cutoff <= 10
+            or (fold is not None and (type(fold) is not int or not 1 <= fold <= 5))):
         raise ValueError("Two different policy versions and valid fold/cutoff required")
     protocol = ROOT / "protocol"
     groups = json.loads((protocol/"folds.json").read_bytes())
@@ -24,7 +26,10 @@ def development_keys(policies, fold, cutoff):
     versions = set()
     for path, pin in policies:
         doc = json.loads(verified(Path(path),pin), object_pairs_hook=unique)
-        if doc["groups"] != groups or doc["version"] != "B1-holdout-v1":
+        if (not isinstance(doc, dict) or set(doc) != {"groups", "version", "allowed"}
+                or doc["groups"] != groups or doc["version"] != "B1-holdout-v1"
+                or any(type(t) is not int for group in doc["groups"] for t in group)
+                or not isinstance(doc["allowed"], dict)):
             raise ValueError("Incorrect split or policy")
         keys = set()
         for fid, weeks in doc["allowed"].items():
@@ -70,12 +75,14 @@ def check_bundle(root, policies):
 def approved_rows(data, rows, *, training):
     """Global development intersection. split_fold separately enforces held trees."""
     from .protocol import history_keys
-    meta = json.loads((data/"manifest.json").read_bytes())
+    meta = json.loads((data/"manifest.json").read_bytes(), object_pairs_hook=unique)
     if (meta.get("training_allowed") is not True or meta.get("synthetic_bank") is not False
             or meta.get("policies_confirmed") is not True or meta.get("reviewed") is not True
             or meta.get("fold_isolation_checked") is not True or meta["version"] != data.name):
         raise ValueError("Missing reviewed real inputs or policy approval")
     pins = meta["policies"]
+    if set(pins) != {"original.json","candidate.json"}:
+        raise ValueError("Exactly two policy pins required")
     keys = development_keys([(data/name,pins[name]) for name in ("original.json","candidate.json")],
                             None,10)
     def allowed(r):
