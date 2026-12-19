@@ -43,13 +43,13 @@ class D2(unittest.TestCase):
         path = folder / "1_1__week_05.npz"
         xy = np.arange(6).reshape(3,2)
         values = dict(fruit_id="1_1", week="week_05", origin="week_06", held_fold=1,
-                      version="r1", support_max_week=5, normal_max_week=6, keep=[True,False,True],
+                      version="r1", support_max_week=5, normal_max_week=5, keep=[True,False,True],
                       patch=np.zeros((3,1024)), xy=xy, residual_xy=xy, residual=np.ones((3,1)))
         def load(**overrides):
             np.savez(path, **dict(values, **overrides))
             return load_frame(self.p, 1, week(6), "1_1", week(5), True, "r1")
         self.assertEqual(load().shape, (2,1025))
-        for change in [dict(residual_xy=xy[::-1]), dict(normal_max_week=7), dict(support_max_week=7),
+        for change in [dict(residual_xy=xy[::-1]), dict(normal_max_week=6), dict(support_max_week=7),
                        dict(held_fold=3), dict(version="old"), dict(keep=[False]*3)]:
             with self.assertRaises(ValueError):
                 load(**change)

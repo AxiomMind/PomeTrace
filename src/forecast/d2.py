@@ -10,6 +10,8 @@ import numpy as np
 import torch
 
 from src.weather.history import WeatherHistory
+from .d2_scope import approved_rows
+from .d2_a2 import A2Fold
 from .d2_data import Windows, fixtures, read_labels
 from .d2_train import VARIANTS, atomic_save, predict, save_json, train
 from .evaluation import fit_week_only, persistence, score_horizons, week_only
@@ -30,7 +32,7 @@ def config(args, data):
                ("train_joint", "test_joint", "labels_template", "targets_11_14")]
     inputs += sorted(Path(__file__).parent.glob("*.py")) + [ROOT / "src/weather/history.py"]
     if data:
-        inputs += [data / "train.jsonl", data / "manifest.json"]
+        inputs += [data / "train.jsonl", data / "manifest.json", data/"original.json", data/"candidate.json"]
     return dict(mode=args.mode, version=args.version, device=args.device, epochs=args.epochs,
                 batch=args.batch, lr=args.lr, folds=args.folds, seeds=args.seeds,
                 variants=args.variants, limit=args.limit, torch=str(torch.__version__),
@@ -48,17 +50,24 @@ def save_probs(path, rows, prob):
 def fit(args):
     out = BASE / "runs" / args.run
     data = BASE / "inputs" / args.version if args.mode == "real" else None
+    if args.version == "b2-interface-only":
+        raise ValueError("Interface-only B2 bundle cannot be trained")
     if data:
         meta = json.loads((data / "manifest.json").read_text(encoding="utf8"))
         if (meta["version"] != args.version or meta.get("fold_isolation_checked") is not True
                 or meta.get("reviewed") is not True or args.limit):
             raise ValueError("Real runs require reviewed fold-local inputs and no smoke limit")
+        if meta.get("layout", "legacy") not in ("legacy", "a2"):
+            raise ValueError("Unknown feature layout")
         labels = read_labels(data / "train.jsonl")
     dev = torch.device(args.device)
     if dev.type == "cuda" and not (torch.cuda.is_available() and torch.cuda.is_bf16_supported()):
         raise RuntimeError("This run requires a BF16 GPU")
     torch.set_num_threads(2)
     _, train_rows, test_rows, _ = load_protocol()
+    if data:
+        train_rows = approved_rows(data,train_rows,training=True)
+        test_rows = approved_rows(data,test_rows,training=False)
     weather = WeatherHistory()
     cfg = config(args, data)
     out.mkdir(parents=True, exist_ok=args.resume)
@@ -70,9 +79,31 @@ def fit(args):
         save_json(lock, cfg)
     if (out / "predictions.json").exists():
         raise FileExistsError("Predictions already frozen. Use score or a new run ID.")
-    started = time.monotonic()
+    elapsed = 0.
     files = {}
+    files_added = False
     for fold in args.folds:
+        marker = out / f"fold{fold}" / "complete.json"
+        if marker.exists():
+            done = json.loads(marker.read_text())
+            expected = {f"fold{fold}/seed{s}/{v}.npz" for s in args.seeds for v in args.variants}
+            if (done["config"] != digest(lock) or set(done["files"]) != expected
+                    or any(digest(out / p) != h for p,h in done["files"].items())):
+                raise ValueError("Completed fold changed")
+            elapsed += done["seconds"]
+            files.update(done["files"])
+            print("Verified completed fold", fold, flush=True)
+            continue
+        if args.next_fold and files_added:
+            print("Paused before fold", fold, flush=True)
+            return
+        start = time.monotonic()
+        source = data
+        if data and meta.get("layout") == "a2":
+            entry = meta["folds"][str(fold)]
+            use_b = bool({"defects","full"}.intersection(args.variants))
+            source = A2Fold(data / f"fold_{fold}", fold, entry["index_sha256"],
+                            b2_sha=entry["b2_sha256"] if use_b else None)
         tr, te = split_fold(train_rows, test_rows, fold)
         if args.limit:
             tr, te = tr[:args.limit], te[:args.limit]
@@ -93,7 +124,7 @@ def fit(args):
             for name in VARIANTS:
                 if name not in args.variants and not (name == "last" and "persistence" in args.variants):
                     continue
-                common = (fold, seed, name, data, args.version)
+                common = (fold, seed, name, source, args.version)
                 training = Windows(tr, wx, *common, labels=labels)
                 held = Windows(te, wy, *common)
                 model = train(training, folder / name, dev, epochs=args.epochs,
@@ -103,8 +134,18 @@ def fit(args):
                     record(name, prob)
                 if name == "last" and "persistence" in args.variants:
                     record("persistence", persistence(current))
+                del model, training, held
                 print(args.mode, fold, seed, name, len(tr), len(te), flush=True)
-    runtime = dict(seconds=time.monotonic()-started, peak_mib=(
+        del source
+        if dev.type == "cuda":
+            torch.cuda.empty_cache()
+        subset = {p:h for p,h in files.items() if p.startswith(f"fold{fold}/")}
+        seconds = time.monotonic()-start
+        elapsed += seconds
+        save_json(marker, dict(config=digest(lock), files=subset, seconds=seconds))
+        files_added = True
+        print("Completed fold", fold, flush=True)
+    runtime = dict(seconds=elapsed, peak_mib=(
         torch.cuda.max_memory_allocated()/2**20 if dev.type == "cuda" else None))
     save_json(out / "predictions.json", dict(config=digest(lock), files=files, runtime=runtime))
     print("Frozen", len(files), runtime)
@@ -122,6 +163,7 @@ def score(run):
         raise ValueError("Inputs, code or frozen predictions changed")
     _, _, test, _ = load_protocol()
     if cfg["mode"] == "real":
+        test = approved_rows(BASE/"inputs"/cfg["version"],test,training=False)
         truth_path = BASE / "inputs" / cfg["version"] / "outer.jsonl"
         truth, _ = read_labels(truth_path, scoring=True)
         truth_id = digest(truth_path)
@@ -165,6 +207,7 @@ def main():
     cli.add_argument("--seeds", nargs="+", type=int, choices=SEEDS, default=[17])
     cli.add_argument("--variants", nargs="+", choices=ALL, default=list(ALL))
     cli.add_argument("--limit", type=int, default=0)
+    cli.add_argument("--next-fold", action="store_true", help="Finish one pending fold and pause")
     cli.add_argument("--resume", action="store_true")
     args = cli.parse_args()
     if not all(re.fullmatch("[A-Za-z0-9_-]+", v) for v in (args.run, args.version)):

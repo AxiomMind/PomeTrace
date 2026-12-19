@@ -30,6 +30,8 @@ def save_json(path, data):
 
 
 def train(dataset, folder, device, *, epochs, batch_size, lr, lock, resume, until=None):
+    if dataset.version == "b2-interface-only":
+        raise ValueError("Synthetic B2 handoff is for interface checks only")
     variant, seed = dataset.variant, dataset.seed
     if variant not in VARIANTS or epochs < 1 or batch_size < 1 or lr <= 0:
         raise ValueError("Invalid experiment settings")
@@ -49,6 +51,7 @@ def train(dataset, folder, device, *, epochs, batch_size, lr, lock, resume, unti
         model.load_state_dict(state["model"])
         optimizer.load_state_dict(state["optimizer"])
         log = state["log"]
+        save_json(folder / "loss.json", log)
     for epoch in range(len(log), epochs if until is None else min(epochs, until)):
         # All stochastic operations are reseeded at the epoch boundary.
         torch.manual_seed(seed + epoch)
@@ -74,7 +77,8 @@ def train(dataset, folder, device, *, epochs, batch_size, lr, lock, resume, unti
         state = dict(identity=identity, log=log, model=model.state_dict(),
                      optimizer=optimizer.state_dict())
         atomic_save(path, lambda f: torch.save(state, f))
-    save_json(folder / "loss.json", log)
+        save_json(folder / "loss.json", log)
+        print(folder.name, "epoch", epoch+1, "loss", round(log[-1]["loss"],6), flush=True)
     return model
 
 

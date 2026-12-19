@@ -5,6 +5,7 @@ import hashlib
 import numpy as np
 import torch
 
+from .d2_a2 import A2Fold
 from .protocol import history_keys, read_rows, target_matrix, week
 
 
@@ -52,6 +53,10 @@ def permute_weather(rows, met, seed):
 
 def load_frame(root, fold, origin, fid, w, residual, version):
     """One NPZ per image and origin. The A/B producer joins by patch coordinates."""
+    if isinstance(root, A2Fold):
+        if fold != root.fold:
+            raise ValueError("Wrong fold")
+        return root.frame(origin, fid, w, residual)
     if root is None:
         rng = np.random.default_rng(stable_seed("image", fid, w))
         x = rng.standard_normal((4, 1024), dtype=np.float32)
@@ -62,7 +67,7 @@ def load_frame(root, fold, origin, fid, w, residual, version):
         expected = dict(held_fold=fold, origin=origin, fruit_id=fid, week=w, version=version)
         if any(z[k].item() != v for k, v in expected.items()):
             raise ValueError(f"Cache identity mismatch: {file.name}")
-        limit = int(origin[-2:])
+        limit = int(w[-2:])
         if not 1 <= z["support_max_week"].item() <= limit or w > origin:
             raise ValueError("Future support or image")
         x, keep, xy = z["patch"], z["keep"], z["xy"]
