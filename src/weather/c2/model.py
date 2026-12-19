@@ -10,6 +10,12 @@ from .data import design
 
 def inputs(p, x):
     # Zero columns have independent, prior-only coefficients; omit them from output.
+    if p.empty or p.tree.nunique() > 10 or p.fruit.nunique() > 20:
+        raise ValueError("超出试标模型的树或果实容量")
+    if not p.stage.isin([0, 1, 2]).all() or not p.stage_lag.isin([0, 1, 2]).all():
+        raise ValueError("阶段编码错误，不能截断为整数")
+    if p.fruit.isna().any() or p.tree.isna().any() or (p.groupby("fruit").tree.nunique() != 1).any():
+        raise ValueError("果实与树必须严格嵌套")
     return dict(X=np.pad(x, ((0, 0), (0, 4-x.shape[1]))),
                 ti=np.unique(p.tree, return_inverse=True)[1].astype("int32"),
                 fi=np.unique(p.fruit, return_inverse=True)[1].astype("int32"),
@@ -59,12 +65,12 @@ def fit(compiled, p, factor, spec, *, draws, tune, seed):
     samples["beta"] = np.asarray(post["beta"])[..., :len(cols)]
     samples["z_tree"] = np.asarray(post["z_tree"])[..., :p.tree.nunique()]
     samples["z_fruit"] = np.asarray(post["z_fruit"])[..., :p.fruit.nunique()]
+    samples["cut1"] = samples["mid"] - samples["half"]
+    samples["cut2"] = samples["mid"] + samples["half"]
     diag = diagnostics(samples, int(np.asarray(trace.sample_stats["diverging"]).sum()))
     values = {name: samples["beta"][..., i].ravel() for i, name in enumerate(cols)}
-    for k in ("sd_tree", "sd_fruit"):
+    for k in ("sd_tree", "sd_fruit", "cut1", "cut2"):
         values[k] = samples[k].ravel()
-    values["cut1"] = (samples["mid"] - samples["half"]).ravel()
-    values["cut2"] = (samples["mid"] + samples["half"]).ravel()
     stats = {k: np.quantile(v, [.025, .5, .975]).tolist() for k, v in values.items()}
     return dict(spec=spec, factor=factor, seed=seed, pairs=len(p), weeks=p.week.nunique(),
                 trees=p.tree.nunique(), fruits=p.fruit.nunique(), design=checks,

@@ -7,7 +7,8 @@ from importlib.metadata import version
 
 import numpy as np
 
-from .data import FIELDS, ROOT, consecutive, describe, panel_for, pilot_weather, simulate
+from .data import (FIELDS, ROOT, Unidentifiable, consecutive, describe, panel_for,
+                   pilot_weather, simulate)
 from .model import compile_model, fit
 
 
@@ -23,9 +24,21 @@ def jobs(pairs):
                 yield f"{factor}_{spec}", p, factor, spec, factor
         for spec in (3, 4, 5):
             yield f"{factor}_{spec}", p, factor, spec, baseline[keys]
-    yield "complete", panel_for(pairs, "temp", complete=True), "temp", 5, "temp"
-    for t in range(1, 15):
-        yield f"omit_{t:02}", panel_for(pairs, "temp", omit=t), "temp", 5, "temp"
+    for factor in FIELDS:
+        yield f"{factor}_complete", panel_for(pairs, factor, complete=True), factor, 5, None
+        for t in range(1, 15):
+            yield f"{factor}_omit_{t:02}", panel_for(pairs, factor, omit=t), factor, 5, None
+
+
+def estimate(compiled, p, factor, spec, seed, tune, draws):
+    result, values = fit(compiled, p, factor, spec, draws=draws, tune=tune, seed=seed)
+    result.update(draws=draws, tune=tune)
+    if not result["diagnostic"]["passed"]:
+        first = result
+        result, values = fit(compiled, p, factor, spec, draws=3*draws,
+                             tune=2*tune, seed=seed+1000)
+        result.update(draws=3*draws, tune=2*tune, initial=first)
+    return result, values
 
 
 def run(out, seed, tune, draws):
@@ -37,18 +50,19 @@ def run(out, seed, tune, draws):
                   **{k: version(k) for k in ("numpy", "pandas", "scipy", "pymc", "arviz",
                                              "pytensor", "nutpie", "matplotlib", "numba")}},
                   n_rows=len(frame), masked=int(frame.stage.isna().sum()), n_pairs=len(pairs),
-                  description=describe(frame, pairs), models={})
+                  description=describe(frame, pairs), models={}, unavailable={})
     print("模拟标签 · 编译三阶段有序回归", flush=True)
     compiled = compile_model(pairs)
     for i, (name, p, factor, spec, reference) in enumerate(jobs(pairs)):
-        result, values = fit(compiled, p, factor, spec, draws=draws, tune=tune, seed=seed+i)
-        result.update(draws=draws, tune=tune)
-        if not result["diagnostic"]["passed"]:
-            # Prespecified single extension for the final run. Keep both sets of diagnostics.
-            first = result
-            result, values = fit(compiled, p, factor, spec, draws=3*draws,
-                                 tune=2*tune, seed=seed+1000+i)
-            result.update(draws=3*draws, tune=2*tune, initial=first)
+        try:
+            result, values = estimate(compiled, p, factor, spec, seed+i, tune, draws)
+        except Unidentifiable as exc:
+            if reference is not None:
+                raise
+            report["unavailable"][name] = dict(reason=str(exc), pairs=len(p),
+                                               weeks=p.week.nunique(), fruits=p.fruit.nunique())
+            print(name, "NA", exc, flush=True)
+            continue
         result["baseline_group"] = reference
         exposure = factor+"_lag" if spec == 4 else factor
         if spec >= 3:
@@ -57,13 +71,17 @@ def run(out, seed, tune, draws):
         if name in ("temp_3", "temp_4", "temp_5"):
             np.savez_compressed(out / (name+".npz"), **values)
         print(name, len(p), result["diagnostic"], flush=True)
+    failed = [k for k,v in report["models"].items() if not v["diagnostic"]["passed"]]
+    report["failed"] = failed
     (out/"summary.json").write_text(json.dumps(report, indent=2, ensure_ascii=False,
                                                 allow_nan=False), encoding="utf-8")
+    if failed:
+        raise RuntimeError("加长采样后诊断仍未通过，已保存记录并停止出图 " + ", ".join(failed))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--out", default="c2_simulation", help="new folder name under local/")
+    parser.add_argument("--out", default="c2_verified", help="new folder name under local/")
     parser.add_argument("--seed", type=int, default=17)
     parser.add_argument("--tune", type=int, default=800)
     parser.add_argument("--draws", type=int, default=1200)

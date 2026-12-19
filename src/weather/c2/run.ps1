@@ -1,7 +1,7 @@
 param(
     [Parameter(Mandatory=$true)][string]$EnvironmentDir,
     [ValidateSet('setup','check','run','plots')][string]$Action='check',
-    [string]$Out='c2_simulation'
+    [string]$Out='c2_verified'
 )
 $ErrorActionPreference = 'Stop'
 $dir = [IO.Path]::GetFullPath($EnvironmentDir)
