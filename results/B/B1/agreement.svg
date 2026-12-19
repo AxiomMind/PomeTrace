@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="506" viewBox="0 0 1120 506" role="img" aria-labelledby="heading" font-family="Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif">
+  <title id="heading">首轮主标与复标的一致性</title>
+  <rect x="0" y="0" width="1120" height="506" fill="#ffffff" rx="0" />
+  <text x="44" y="56" font-size="32" fill="#18332f" font-weight="700" text-anchor="start">首轮主标与复标的一致性</text>
+  <text x="44" y="94" font-size="19" fill="#47625b" font-weight="400" text-anchor="start">共 280 张照片。每项只纳入双方判断明确的照片，κ 使用未加权 Cohen’s κ。</text>
+  <rect x="870" y="36" width="25" height="19" fill="#12634f" rx="4" />
+  <text x="907" y="53" font-size="19" fill="#18332f" font-weight="600" text-anchor="start">一致</text>
+  <rect x="982" y="36" width="25" height="19" fill="#ffdbb5" rx="4" />
+  <text x="1019" y="53" font-size="19" fill="#18332f" font-weight="600" text-anchor="start">分歧</text>
+  <rect x="44" y="117" width="1032" height="1" fill="#d5dfda" rx="0" />
+  <rect x="0" y="441" width="1120" height="65" fill="#eff5f1" rx="0" />
+  <text x="44" y="480" font-size="19" fill="#47625b" font-weight="400" text-anchor="start">统计包含辅助判读及来源未确认的记录。无可确认的双人独立配对，独立一致率为 NA。</text>
+  <text x="44" y="171" font-size="24" fill="#18332f" font-weight="600" text-anchor="start">病害阶段</text>
+  <text x="44" y="217" font-size="37" fill="#12634f" font-weight="700" text-anchor="start">63.90%</text>
+  <text x="44" y="252" font-size="21" fill="#47625b" font-weight="400" text-anchor="start">κ = 0.4276</text>
+  <rect x="248" y="149" width="828" height="59" fill="#edf1ef" rx="0" />
+  <rect x="248" y="149" width="529.083" height="59" fill="#12634f" rx="0" />
+  <text x="512.542" y="187" font-size="24" fill="#ffffff" font-weight="700" text-anchor="middle">177 张</text>
+  <rect x="777.083" y="149" width="298.917" height="59" fill="#ffdbb5" rx="0" />
+  <text x="926.542" y="187" font-size="24" fill="#793410" font-weight="700" text-anchor="middle">100 张</text>
+  <text x="248" y="248" font-size="19" fill="#47625b" font-weight="400" text-anchor="start">有效 277 / 280 张（98.93%）</text>
+  <text x="550" y="248" font-size="19" fill="#47625b" font-weight="400" text-anchor="start">缺标 0 张　待复核 3 张</text>
+  <text x="1076" y="248" font-size="19" fill="#47625b" font-weight="400" text-anchor="end">期望一致率 36.93%</text>
+  <text x="44" y="323" font-size="24" fill="#18332f" font-weight="600" text-anchor="start">浅层划痕</text>
+  <text x="44" y="369" font-size="37" fill="#12634f" font-weight="700" text-anchor="start">61.79%</text>
+  <text x="44" y="404" font-size="21" fill="#47625b" font-weight="400" text-anchor="start">κ = 0.2221</text>
+  <rect x="248" y="301" width="828" height="59" fill="#edf1ef" rx="0" />
+  <rect x="248" y="301" width="511.586" height="59" fill="#12634f" rx="0" />
+  <text x="503.793" y="339" font-size="24" fill="#ffffff" font-weight="700" text-anchor="middle">173 张</text>
+  <rect x="759.586" y="301" width="316.414" height="59" fill="#ffdbb5" rx="0" />
+  <text x="917.793" y="339" font-size="24" fill="#793410" font-weight="700" text-anchor="middle">107 张</text>
+  <text x="248" y="400" font-size="19" fill="#47625b" font-weight="400" text-anchor="start">有效 280 / 280 张（100.00%）</text>
+  <text x="550" y="400" font-size="19" fill="#47625b" font-weight="400" text-anchor="start">缺标 0 张　待复核 0 张</text>
+  <text x="1076" y="400" font-size="19" fill="#47625b" font-weight="400" text-anchor="end">期望一致率 50.87%</text>
+  <rect x="44" y="276" width="1032" height="1" fill="#d5dfda" rx="0" />
+</svg>
