@@ -1,6 +1,6 @@
 {
   "task": "B2",
-  "commit": "bdb3b59aa9caef923221466b8fc9424de32af260",
+  "commit": "76fd75ced657c970c4251dd6b03f2c65ebdc80f7",
   "command": "python -m src.defects.selfcheck --out local/synthetic && python -m src.defects.bridge --input local/a2 --pins local/pins.json --out local/bridge && python src/defects/check_bridge.py --bundle local/bridge --d2 ../PomeTrace-D2 && python -m unittest discover -s src/defects -p 'test_*.py' && python tools/check.py && python tools/test_seed.py",
   "environment": "Python 3.11.18, NumPy 2.4.6, PyTorch 2.16.0 CPU. A2 v2 frozen inputs, no encoder weights loaded.",
   "split": "F1 / W10, A2 v2. Excluded two entire reserved fruits. No approved training or scoring labels. Five-fold checks use only synthetic vectors.",
@@ -34,7 +34,10 @@
       ],
       "synthetic_bank": true,
       "training_allowed": false,
-      "labels_used": false
+      "labels_used": false,
+      "a1_reconstructed": true,
+      "geometry_checked": true,
+      "weight_digest_declaration_checked": true
     },
     "algebra": {
       "synthetic": true,
@@ -123,7 +126,14 @@
       "masked_residual_zero": true,
       "frame_mismatches": 0
     },
-    "formal_samples": 0
+    "formal_samples": 0,
+    "revalidation": {
+      "unit_tests": 20,
+      "synthetic_runs": 15,
+      "unchanged_npz_files": 15,
+      "unchanged_npz_arrays": 201,
+      "full_frozen_a1_verified": false
+    }
   },
-  "limitations": "Synthetic normal bank, interface checks only. Two single-frame histories cannot enter the D2 three-frame reader. No disease or scratch performance estimates."
+  "limitations": "Synthetic normal bank, interface checks only. Two single-frame histories cannot enter the D2 three-frame reader. No disease or scratch performance estimates. A1 uses a pinned reconstructed plan for this historical interface check. A must verify the full frozen manifest. Only weight digest declarations were checked."
 }
