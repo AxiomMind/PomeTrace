@@ -13,7 +13,7 @@ from zipfile import ZIP_STORED, ZipFile
 
 from src.defects.adjudicate import batch_id
 from src.defects.pilot import LABELS, MEMBERS, ROLES, render, status, summarize
-from src.defects.provenance import key
+from src.defects.provenance import key, protocol, unique_fields, viewed_keys
 
 
 def read(path):
@@ -48,20 +48,20 @@ def category(states):
     return prefix + "、".join(parts)
 
 
-def exclusions(rows, sources, extra):
+def exclusions(rows, sources, extra, *, plan=None):
     """原判双方、文件级历史和组内另报的参考记录均不得参与此次独立重判。"""
     blocked = {key(r): {r["owner"], r["co_review"]} for r in rows}
     if set(sources) != set(MEMBERS):
         raise ValueError("分派需要同批四人来源文件")
+    lookup = protocol(plan)
     for member, source in sources.items():
         meta = source["metadata"]
         if meta["member"] != member:
             raise ValueError("来源成员错位")
-        for field in ("ai_viewed", "peer_viewed"):
-            for value in meta.get(field, []):
-                token = tuple(value.split("@"))
-                if token in blocked:
-                    blocked[token].add(member)
+        for seen in viewed_keys(meta, lookup).values():
+            # 合法的非试标键也须先通过完整协议校验。
+            for token in seen.intersection(blocked):
+                blocked[token].add(member)
     for r in rows:
         for side, (name, _) in ROLES.items():
             if r[side] and r["provenance"][side]["sha256"] != sources[r[name]]["sha256"]:
@@ -122,8 +122,8 @@ def prepare(pilot, index_path, data, out, *, seed=17, extra=(), plan=None, archi
     stats = summarize(rows, plan)
     if stats["joint"]["missing"]:
         raise ValueError("先补齐双方初始记录，不能把缺标当成待复核")
-    sources = json.loads(pilot.with_name("sources.json").read_bytes())
-    blocked = exclusions(rows, sources, extra)
+    sources = json.loads(pilot.with_name("sources.json").read_bytes(), object_pairs_hook=unique_fields)
+    blocked = exclusions(rows, sources, extra, plan=plan)
     images = read(index_path)
     index = {key(r): r for r in images}
     if len(index) != len(images):

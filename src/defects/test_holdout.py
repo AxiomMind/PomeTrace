@@ -69,17 +69,53 @@ class HoldoutTest(unittest.TestCase):
         allowed = {fid: list(h.WEEKS[:10]) for fid in (f, g)}
         raw = h.encode(dict(version=h.VERSION, allowed=allowed, groups=GROUPS))
         with TemporaryDirectory() as tmp:
+            protocol = Path(tmp) / "protocol"
+            protocol.mkdir()
+            (protocol / "folds.json").write_bytes(h.encode(GROUPS))
             path = Path(tmp) / "policy.json"
             path.write_bytes(raw)
             pin = h.digest(raw)
-            keys = h.training_keys(path, pin, held_fold=1, cutoff=5)
+            keys = h.training_keys(path, pin, root=tmp, held_fold=1, cutoff=5)
             self.assertEqual(keys, {(g, w) for w in h.WEEKS[:5]})
             for fold, cutoff in ((0, 6), (6, 6), (2, 11), (1, 0)):
                 with self.assertRaises(ValueError):
-                    h.training_keys(path, pin, held_fold=fold, cutoff=cutoff)
+                    h.training_keys(path, pin, root=tmp, held_fold=fold, cutoff=cutoff)
             path.write_bytes(raw + b" ")
             with self.assertRaises(ValueError):
-                h.training_keys(path, pin, held_fold=1, cutoff=5)
+                h.training_keys(path, pin, root=tmp, held_fold=1, cutoff=5)
+
+    def test_pinned_but_old_folds_are_rejected(self):
+        with TemporaryDirectory() as tmp:
+            protocol = Path(tmp) / "protocol"
+            protocol.mkdir()
+            (protocol / "folds.json").write_bytes(h.encode(GROUPS))
+            raw = h.encode(dict(version=h.VERSION, allowed={"1_901": list(h.WEEKS[:5])},
+                                groups=[GROUPS[1], GROUPS[0], *GROUPS[2:]]))
+            path = Path(tmp) / "old.json"
+            path.write_bytes(raw)
+            with self.assertRaisesRegex(ValueError, "当前协议"):
+                h.training_keys(path, h.digest(raw), root=tmp, held_fold=1, cutoff=5)
+
+    def test_transition_never_restores_old_or_new_reservations(self):
+        with TemporaryDirectory() as tmp:
+            def make(name, allowed, groups=GROUPS):
+                path = Path(tmp) / name
+                raw = h.encode(dict(version=h.VERSION, groups=groups, allowed=allowed))
+                path.write_bytes(raw)
+                return path, h.digest(raw)
+            week = list(h.WEEKS[:5])
+            old = make("original", {"1_901": week, "3_901": week[:3]})
+            new = make("candidate", {"1_902": week, "1_903": week, "3_901": week[1:]})
+            valid = {(f, w) for f in weeks_fixture() for w in h.WEEKS}
+            expected = h.encode(dict(version=h.VERSION, groups=GROUPS, allowed={"3_901": week[1:3]}))
+            self.assertEqual(h.intersection(iter([new, old]), GROUPS, valid, set()), expected)
+            stale = make("stale", {"3_901": week}, GROUPS[::-1])
+            for versions in ([], [old], [old, old], [old, stale], [old, (new[0], old[1])],
+                             [old, make("unknown", {"9_999": week})]):
+                with self.assertRaises(ValueError):
+                    h.intersection(versions, GROUPS, valid, set())
+            with self.assertRaises(ValueError):
+                h.intersection([old, new], GROUPS, valid, {"1_903"})
 
     def test_windows_mask_targets_before_standardization(self):
         f, g = "1_901", "3_904"

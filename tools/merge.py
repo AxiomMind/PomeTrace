@@ -28,7 +28,7 @@ def merge(files, out, plan=None):
     lookup = protocol(plan)
     entries, sources, origins = {}, {}, {}
     for path in files:
-        records, source = read_export(path)
+        records, source, history = read_export(path, lookup, with_history=True)
         member = source["metadata"]["member"]
         if member in sources:
             raise ValueError(f"成员 {member} 重复，请只提交一份原始导出")
@@ -38,7 +38,7 @@ def merge(files, out, plan=None):
             if k not in lookup or member not in lookup[k] or (member, k) in entries:
                 raise ValueError(f"协议外主键、分工或重复项错误 {member} {k}")
             check_record(record, member, "主标" if lookup[k][0] == member else "复标")
-            origins[member, k] = evidence(record, source)
+            origins[member, k] = evidence(record, source, history)
             entries[member, k] = record
 
     rows = []

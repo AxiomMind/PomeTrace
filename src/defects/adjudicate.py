@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import json
 import re
+import unicodedata
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
@@ -62,7 +63,7 @@ def check_manifest(manifest, pilot, plan=None):
     sources = decode(pilot.with_name("sources.json").read_bytes())
     dispatch = decode(manifest.with_name("dispatch.json").read_bytes())
     require(dispatch["batch"] == data["batch"], "分发记录批次不符")
-    blocked = exclusions(rows, sources, dispatch["extra_exclusions"])
+    blocked = exclusions(rows, sources, dispatch["extra_exclusions"], plan=plan)
     by_member = {m: [] for m in MEMBERS}
     ids = set()
     root = manifest.parent.resolve()
@@ -130,15 +131,47 @@ def check_submission(doc, batch, by_member):
 
 
 def evidence(text):
-    """忽略工作台的来源前缀，仅检测明显占位，不能自动认定证据充分。"""
-    return re.sub(r"^\s*\[AI辅助[^\]]*\]\s*", "", text).strip()
+    """去掉工作台来源前缀，原文只读。"""
+    clean = unicodedata.normalize("NFKC", text)
+    clean = "".join(c for c in clean if unicodedata.category(c) != "Cf")
+    return re.sub(r"^(?:\s*[\[【](?:AI辅助|AI初判|AI参考|同伴参考|对照他人标注)[^\]】]*[\]】])+",
+                  "", clean, flags=re.I).strip()
 
 
 def placeholder(text):
-    value = evidence(text)
-    return not any(c.isalpha() for c in value) or value in {
-        "健康", "健康期", "初发", "初发期", "发病", "发病期", "有", "无", "待复核"
-    }
+    letters = "".join(c for c in evidence(text) if c.isalpha())
+    return not letters or bool(re.fullmatch(
+        r"(?:病害阶段|阶段|机械划痕|浅层划痕|划痕|健康期?|初发期?|发病期?|待复核|有|无|"
+        r"暂无|待填|待补|无依据|同上|占位|test|待讨论|待定)+", letters, re.I))
+
+
+def require_evidence(text):
+    reason(text)
+    require(not placeholder(text), "补件须记录可见依据，不能只填数字或标签")
+
+
+def scratch_focus(submissions, rows):
+    """按首轮 A 判有、另一人判无筛键。第三人的原交卷不受后续补件影响。"""
+    counts = dict(total=0, by_role={"primary": 0, "secondary": 0},
+                  after_review={"有": 0, "无": 0}, pending=0, missing=0, reassign=0)
+    for row in rows:
+        for member, side, other in (("owner", "primary", "secondary"),
+                                    ("co_review", "secondary", "primary")):
+            if (row[member] != "A" or row[side].get("scratch") != "有"
+                    or row[other].get("scratch") != "无"):
+                continue
+            counts["total"] += 1
+            counts["by_role"][side] += 1
+            record = submissions.get(key(row))
+            if record is None:
+                counts["missing"] += 1
+            elif record["seen"]:
+                counts["reassign"] += 1
+            elif record["final"]["scratch"] == "待复核":
+                counts["pending"] += 1
+            else:
+                counts["after_review"][record["final"]["scratch"]] += 1
+    return counts
 
 
 def receipt_metrics(submissions, rows):
@@ -152,6 +185,7 @@ def receipt_metrics(submissions, rows):
         changes["both"] += len(changed) == 2
         changes["any"] += bool(changed)
     summary = dict(votes=len(votes), changes={k: changes[k] for k in (*LABELS, "both", "any")})
+    summary["previous_scratch_disagreement_subset"] = scratch_focus(submissions, rows)
     for phase in ("first", "final"):
         reasons = [r[phase]["reason"] for _, r in votes]
         summary[phase] = dict(
@@ -198,6 +232,7 @@ def check_resolutions(doc, data, submissions, files):
                     "改派复核员已参与原判、见过参考或未声明独立")
             revealed = timestamp(item["revealed_at"])
             require(earliest <= vote(item["first"]) <= revealed, "改派首判或展开时间错误")
+            require_evidence(item["first"]["reason"])
             earliest = revealed
             needed = list(LABELS)
         else:
@@ -207,8 +242,7 @@ def check_resolutions(doc, data, submissions, files):
         decision = item["decision"]
         fields(decision, "at reason " + " ".join(needed))
         require(all(decision[f] in LABELS[f] for f in needed), "补充裁决只接受待定项的明确取值")
-        reason(decision["reason"])
-        require(not placeholder(decision["reason"]), "补件须记录可见依据，不能只填数字或标签")
+        require_evidence(decision["reason"])
         require(timestamp(decision["at"]) >= earliest, "补充裁决时间早于原提交或展开时间")
         accepted[k] = item
     return accepted

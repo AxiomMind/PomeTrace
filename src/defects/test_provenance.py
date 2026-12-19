@@ -77,11 +77,55 @@ class SourceTest(unittest.TestCase):
         self.assertEqual(kinds["unknown"], 551)
         self.assertEqual(classify({"source": "manual"}, {}), "unknown")
 
+    def test_document_and_row_claims_are_checked_together(self):
+        files = {}
+        for m in "ABCD":
+            records = [r[side] for r in self.rows for field, side in
+                       (("owner", "primary"), ("co_review", "secondary")) if r[field] == m]
+            files[m] = self.save(dict(member=m, rows=records, source="independent_manual"), m + ".json")
+        base = json.loads(files["A"].read_bytes())
+        conflicts = [dict(kind="ai_assisted"), dict(record_type="peer_referenced"),
+                     dict(source_type="unknown"), dict(first_independent=False), dict(first_independent=None)]
+        for i, field in enumerate(conflicts):
+            for level in ("file", "record"):
+                doc = dict(base)
+                if level == "file":
+                    doc.update(field)
+                else:
+                    doc["rows"] = [dict(r, **field) for r in base["rows"]]
+                out = self.root / f"{level}-{i}"
+                self.save(doc, "A.json")
+                with redirect_stdout(StringIO()):
+                    merge(files.values(), out, self.plan)
+                pilot = [json.loads(line) for line in (out / "pilot.jsonl").read_bytes().splitlines()]
+                stats = summarize(pilot, self.plan)
+                self.assertEqual(stats["independent"]["pairs"], 140)
+                if i in (0, 1):
+                    self.assertEqual(stats["provenance"]["kinds"][next(iter(field.values()))], 140)
+        for field in ("source", "source_type", "kind", "record_type"):
+            self.assertEqual(classify({field: "independent_manual"}, {}), "independent_manual")
+        self.assertEqual(classify({"source": "independent_manual"}, {"kind": "peer_referenced"}),
+                         "peer_referenced")
+
+    def test_invalid_viewed_keys_stop_collection(self):
+        valid = "mock0@week_01"
+        for field in ("ai_viewed", "peer_viewed"):
+            for tokens in ([valid + " "], ["wrong@week_01"], ["mock0@week_15"], [valid, valid],
+                           ["mock0"], [valid + "@1"], [None], [1], valid, False, None):
+                file = self.save(dict(member="A", rows=[], **{field: tokens}))
+                with self.subTest(field=field, tokens=tokens), self.assertRaisesRegex(ValueError, "查看历史"):
+                    merge([file], self.root / "bad", self.plan)
+        self.assertFalse((self.root / "bad").exists())
+        file.write_text('{"member":"A","rows":[],"ai_viewed":["bad"],"ai_viewed":[]}', encoding="utf8")
+        with self.assertRaisesRegex(ValueError, "重复 JSON"):
+            merge([file], self.root / "bad", self.plan)
+
     def test_reject_derived_file_or_repackaged_row(self):
         row = self.rows[0]["primary"]
         for marker in (dict(source="人工与两份 AI 逐项合并"), dict(source_type="ai_consensus"),
                        dict(source="final_adjudication"), dict(source="最终裁决"), dict(source="AI-2"),
-                       dict(source="Codex AI 初判，未经人工审定"), dict(schema="b1-review-v1")):
+                       dict(source="Codex AI 初判，未经人工审定"), dict(kind="AI初判"),
+                       dict(record_type="ＡＩ初判"), dict(schema="b1-review-v1")):
             for export in (dict(member="A", rows=[row], **marker),
                            dict(member="A", rows=[dict(row, **marker)])):
                 with self.subTest(marker=marker), self.assertRaises(ValueError):

@@ -9,7 +9,7 @@ from copy import deepcopy
 from io import StringIO
 from pathlib import Path
 
-from src.defects.adjudicate import batch_id, check_submission, collect, decode
+from src.defects.adjudicate import batch_id, check_submission, collect, decode, scratch_focus
 from src.defects.review import prepare
 from src.defects.test_pilot import fixture, plan_for
 from tools.merge import merge
@@ -201,10 +201,32 @@ class ReturnTest(unittest.TestCase):
     def test_supplement_requires_evidence(self):
         doc = self.create_supplement()
         self.submit("ABCD")
-        for text in ("1", "初发期", "…", "[AI辅助] 1"):
+        for text in ("1", "初发期", "…", "[AI辅助] 1", "无。", "初发期，无", "划痕：有，阶段：健康期",
+                     "【AI辅助】[同伴参考] 初 发 期 / 无", "发\u200b病期，无", "１２（３）"):
+            invalid = deepcopy(doc)
+            invalid["rows"][0]["first"]["reason"] = text
+            with self.subTest(text=text), self.assertRaisesRegex(ValueError, "可见依据"):
+                self.apply_supplement(invalid)
             doc["rows"][1]["decision"]["reason"] = text
             with self.assertRaisesRegex(ValueError, "可见依据"):
                 self.apply_supplement(doc)
+
+        self.assertFalse((self.root / "out").exists())
+
+    def test_scratch_subset_includes_both_roles_and_distinguishes_missing(self):
+        rows, records = [], {}
+        for n, outcome in enumerate(("有", "无", "待复核", None, "改派", "无")):
+            fid, w = "1_99", f"week_{n+1:02d}"
+            a, b = ("有", "无") if n % 2 == 0 else ("无", "有")
+            rows.append(dict(fruit_id=fid, week=w, owner="B" if n % 2 else "A",
+                             co_review="A" if n % 2 else "D", primary={"scratch": a},
+                             secondary={"scratch": b}))
+            if outcome:
+                records[fid, w] = dict(seen=outcome == "改派", final={"scratch": outcome})
+        rows[-1]["primary"]["scratch"] = "有"
+        self.assertEqual(scratch_focus(records, rows), dict(
+            total=5, by_role={"primary": 3, "secondary": 2}, after_review={"有": 1, "无": 1},
+            pending=1, missing=1, reassign=1))
 
     def test_invalid_returns(self):
         data = self.submissions["A"]

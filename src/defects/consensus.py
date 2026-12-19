@@ -4,7 +4,8 @@ import json
 from collections import Counter
 from pathlib import Path
 
-from .provenance import LABELS, check_original, key, protocol
+from .provenance import (LABELS, check_original, check_underived, declarations,
+                         key, marker, prediction, protocol, unique_fields)
 
 
 def assignments(plan=None):
@@ -32,6 +33,32 @@ def index(data, roles):
     return items
 
 
+def ai_identity(data):
+    """拒绝派生物和无法区分的来源。来源声明不能证明两次预测真正独立。"""
+    check_underived(data)
+    declarations_seen = declarations(data)
+    if not any(prediction(v) for v in declarations_seen):
+        raise ValueError("AI 文件缺少明确预测声明")
+    for row in data["rows"]:
+        check_underived(row)
+        declarations_seen.extend(declarations(row))
+    if any(v in ("independentmanual", "人工独立", "manual", "aiassisted",
+                 "ai辅助", "peerreferenced", "同伴参考", "aiandpeer") for v in declarations_seen):
+        raise ValueError("AI 原件缺少明确预测声明或混入人工来源")
+    # 支持早期带有具体来源的 AI 初判文件和新版显式 ai_id。
+    identity = marker(data.get("ai_id", data.get("source", "")))
+    if identity in ("", "ai", "ai初判", "ai预测", "aiprediction", "aionly"):
+        raise ValueError("请核实 AI 来源并提供可区分的 ai_id")
+    return identity
+
+
+def same_predictions(left, right, keys):
+    """按人工所覆盖的任务比较判断与备注，拦截改名、重排、另加元数据的复制件。"""
+    def vote(row):
+        return row["stage"], row["scratch"], str(row.get("note", "")).strip()
+    return all(vote(left[k]) == vote(right[k]) for k in keys)
+
+
 def combine(human, ai1, ai2, roles):
     check_original(human)
     for row in human["rows"]:
@@ -39,6 +66,8 @@ def combine(human, ai1, ai2, roles):
     h, left, right = (index(data, roles) for data in (human, ai1, ai2))
     if not h.keys() <= left.keys() & right.keys():
         raise ValueError("人工记录未被两份 AI 文件完整覆盖")
+    if ai_identity(ai1) == ai_identity(ai2) or same_predictions(left, right, h):
+        raise ValueError("两份 AI 来源相同或判读内容重复，请核实独立原件")
     audit = []
     counts = {field: Counter() for field in LABELS}
     changed = Counter()
@@ -88,7 +117,8 @@ def main():
     if args.ai1.samefile(args.ai2) or any(args.human.samefile(ai) for ai in (args.ai1, args.ai2)):
         cli.error("人工与两份 AI 判读不能指向同一文件")
     roles = assignments()
-    inputs = [json.loads(p.read_text(encoding="utf-8-sig")) for p in (args.human, args.ai1, args.ai2)]
+    inputs = [json.loads(p.read_text(encoding="utf-8-sig"), object_pairs_hook=unique_fields)
+              for p in (args.human, args.ai1, args.ai2)]
     output, audit, summary = combine(*inputs, roles)
     args.out.mkdir(parents=True, exist_ok=False)
     metadata = {name: {k: v for k, v in data.items() if k != "rows"}

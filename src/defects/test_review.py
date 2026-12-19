@@ -97,6 +97,21 @@ class ReviewTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 prepare(pilot, index, root, root / "test", plan=plan, extra=[dict(extra[0], week="week_13X")])
 
+    def test_viewer_on_unassigned_photo_remains_excluded(self):
+        rows = fixture()[:1]
+        plan = plan_for(rows) + [dict(fruit_id="outside", week="week_02", owner="A", co_review=None)]
+        sources = {m: dict(metadata=dict(member=m), sha256=m) for m in "ABCD"}
+        rows[0]["provenance"] = dict(primary=dict(sha256="A"), secondary=dict(sha256="B"))
+        sources["C"]["metadata"]["ai_viewed"] = ["mock0@week_01 "]
+        sources["D"]["metadata"]["peer_viewed"] = ["mock0@week_01", "outside@week_02"]
+        with self.assertRaisesRegex(ValueError, "查看历史"):
+            exclusions(rows, sources, [], plan=plan)
+        sources["C"]["metadata"]["ai_viewed"] = ["mock0@week_01"]
+        blocked = exclusions(rows, sources, [], plan=plan)
+        self.assertEqual(blocked, {("mock0", "week_01"): set("ABCD")})
+        with self.assertRaisesRegex(ValueError, "找不到"):
+            assign(blocked, blocked, 17)
+
     def test_incomplete_sources(self):
         with self.assertRaises(ValueError):
             exclusions([], {}, [])

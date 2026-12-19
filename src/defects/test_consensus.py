@@ -11,13 +11,20 @@ def sample(stage="健康期", scratch="无"):
     return dict(member="B", rows=[row])
 
 
+def ai(number, **labels):
+    data = sample(**labels)
+    data["source"] = f"AI-{number}"
+    data["rows"][0]["note"] = f"来自合成来源 {number} 的独立观察"
+    return data
+
+
 class ConsensusTest(TestCase):
     roles = {("sample", "week_01"): "主标", ("review", "week_02"): "复标"}
 
     def test_all_votes(self):
         for field, labels in LABELS.items():
             for h, a, b in product((*labels, "待复核"), repeat=3):
-                inputs = [sample(**{field: value}) for value in (h, a, b)]
+                inputs = [sample(**{field: h}), ai(1, **{field: a}), ai(2, **{field: b})]
                 before = deepcopy(inputs)
                 out, audit, stats = combine(*inputs, self.roles)
                 expected = a if a == b else h
@@ -28,7 +35,7 @@ class ConsensusTest(TestCase):
                 self.assertEqual(inputs, before)
 
     def test_independent_fields_and_missing_human(self):
-        a, b = sample("初发期", "有"), sample("初发期", "待复核")
+        a, b = ai(1, stage="初发期", scratch="有"), ai(2, stage="初发期", scratch="待复核")
         extra = dict(sample()["rows"][0], fruit_id="review", week="week_02", role="复标")
         a["rows"].insert(0, extra)
         b["rows"].append(extra)
@@ -40,19 +47,39 @@ class ConsensusTest(TestCase):
         self.assertNotIn("原始备注", str(stats))
 
     def test_change_both_once(self):
-        out, _, stats = combine(sample(), sample("待复核", "有"), sample("待复核", "有"), self.roles)
+        out, _, stats = combine(sample(), ai(1, stage="待复核", scratch="有"),
+                                ai(2, stage="待复核", scratch="有"), self.roles)
         self.assertEqual((out["rows"][0]["stage"], out["rows"][0]["scratch"]), ("待复核", "有"))
         self.assertEqual(stats["changed_images"], 1)
         self.assertEqual(stats["changed_both"], 1)
 
     def test_protection_survives_repackaging(self):
-        out, audit, _ = combine(sample(), sample(), sample(), self.roles)
+        out, audit, _ = combine(sample(), ai(1), ai(2), self.roles)
         self.assertEqual(out["source_type"], "ai_consensus")
         self.assertEqual(out["rows"][0]["source_type"], "ai_consensus")
         self.assertEqual(audit[0]["human"], sample()["rows"][0])
         for data in (out, dict(member="B", rows=out["rows"]), dict(sample(), source="AI-2")):
             with self.assertRaises(ValueError):
-                combine(data, sample(), sample(), self.roles)
+                combine(data, ai(1), ai(2), self.roles)
+
+    def test_reject_duplicate_or_derived_predictions(self):
+        first = ai(1, stage="发病期")
+        second = ai(2, stage="发病期")
+        output, _, _ = combine(sample(), first, second, self.roles)
+        derived = dict(second, rows=output["rows"])
+        for bad in (first, deepcopy(first), dict(first, source="AI-2"), dict(second, source="AI_1"),
+                    output, derived, dict(second, kind="AI共识"), sample(),
+                    dict(second, record_type="final_adjudication")):
+            with self.subTest(source=bad.get("source")), self.assertRaises(ValueError):
+                combine(sample(), first, bad, self.roles)
+
+    def test_explicit_and_legacy_ai_sources(self):
+        first = dict(ai(1), source="Codex AI初判，未经人工审定")
+        second = dict(ai(2), source="ai_prediction", ai_id="model-other")
+        _, _, stats = combine(sample(), first, second, self.roles)
+        self.assertEqual(stats["images"], 1)
+        with self.assertRaises(ValueError):
+            combine(sample(), first, dict(second, ai_id=""), self.roles)
 
     def test_invalid_input(self):
         for field, value in (("fruit_id", "unknown"), ("role", "复标"), ("scratch", None), ("stage", "未知")):

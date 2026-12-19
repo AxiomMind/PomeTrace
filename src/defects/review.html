@@ -71,8 +71,8 @@ dialog::backdrop{background:#152e276e}dialog p,dialog textarea{margin:12px 0}
     <span class="tag" id="member"></span>
   </div>
   <div class="row tools">
-    <button id="restore">导入进度</button><input id="importFile" type="file" accept=".json,application/json" hidden>
-    <button id="backup">备份进度</button>
+    <button id="restore" disabled>导入进度</button><input id="importFile" type="file" accept=".json,application/json" hidden>
+    <button id="backup" disabled>备份进度</button>
     <button id="submit" class="primary" disabled>导出提交 JSON</button>
   </div>
 </header>
@@ -105,7 +105,7 @@ dialog::backdrop{background:#152e276e}dialog p,dialog textarea{margin:12px 0}
   <h2 id="heading"></h2><p id="intro" class="note"></p>
   <section id="locked" hidden><h3>已锁定的独立判断</h3><b id="firstValue"></b><p id="firstReason" class="note"></p></section>
   <div id="waiting" hidden>
-    <p>展开后会保存查看时间，之后不能重做独立判断。</p>
+    <p>本机保存查看时间后才会展开原判。不能重做独立判断。</p>
     <button id="reveal" class="primary wide">展开原判，开始裁决</button>
   </div>
   <table id="ref" hidden>
@@ -113,7 +113,7 @@ dialog::backdrop{background:#152e276e}dialog p,dialog textarea{margin:12px 0}
     <tbody><tr><th>主标</th><td></td><td></td></tr><tr><th>复标</th><td></td><td></td></tr></tbody>
   </table>
   <section id="result" hidden><h3 id="resultTitle"></h3><b id="finalValue"></b><p id="finalReason" class="note"></p><small id="when"></small></section>
-  <div id="entry">
+  <div id="entry" hidden>
     <div id="eligibility">
       <label class="check"><input id="unseen" type="checkbox"><span id="pledge"></span></label>
       <button id="reassign">参与过、看过或无法确认，申请改派</button>
@@ -136,7 +136,7 @@ dialog::backdrop{background:#152e276e}dialog p,dialog textarea{margin:12px 0}
   </details>
   <details>
     <summary>如何保存和交回</summary>
-    <p>仅本人在一个浏览器标签中操作。网页离线运行，移动文件或更换浏览器前请备份进度。刷新后若进度丢失，用相同批次、相同成员的 JSON 恢复。</p>
+    <p>请在支持网页锁和本机存储的新版浏览器中打开，仅本人在一个标签页操作。网页离线运行，移动文件或更换浏览器前请备份进度。刷新后若进度丢失，用相同批次、相同成员的 JSON 恢复。</p>
     <p>未见参考才能做独立判断。已参与原判、见过同伴或 AI 的意见，或拿不准时请申请改派。若锁定后发现误填，请告知 B 另行登记。</p>
     <p>每张完成裁决或登记改派后，导出提交 JSON 并私交 B。进度备份不能替代提交。原记录按原样保留，改派和待复核均需后续处理。</p>
   </details>
@@ -167,7 +167,7 @@ const closed = r => Boolean(r.final || r.seen===true);
 const formValue = name => document.querySelector("input[name="+name+"]:checked")?.value || "";
 const pending = r => r.final && [r.final.stage,r.final.scratch].includes("待复核");
 let rows=cases.map(c=>({id:c.id})), pos=0, snapshot=null, unsaved=false;
-let conflict=false, storageError=false;
+let paused=true, releaseLock=null;
 function requireValid(ok,message="文件内容不完整或字段无效。"){
   if(!ok) throw new Error(message);
 }
@@ -188,7 +188,16 @@ for(const [name,values] of Object.entries(labels)){
 // Validate the complete assignment before restoring anything. Never take paths or votes from imports.
 const validTime = t => typeof t==="string" && Number.isFinite(Date.parse(t)) &&
   new Date(t).toISOString()===t;
-const nonempty = s => typeof s==="string" && s.trim().length>0 && s.length<=2000;
+// Legacy records need visible text. New entries also need evidence beyond a label or number.
+const nonempty = s => typeof s==="string" && s.length<=2000 &&
+  !/\p{Cs}/u.test(s) && /[^\p{C}\p{Z}]/u.test(s);
+function hasEvidence(s){
+  if(!nonempty(s)) return false;
+  const words=s.normalize("NFKC").replace(/[\p{C}\p{Z}]/gu,"")
+    .replace(/^(?:[【\[](?:AI辅助|AI初判|AI参考|同伴参考|对照他人标注)[^】\]]*[】\]])+/iu,"")
+    .replace(/[^\p{L}]/gu,"");
+  return words.length>0 && !/^(?:病害阶段|阶段|机械划痕|浅层划痕|划痕|健康期?|初发期?|发病期?|待复核|有|无|暂无|待填|待补|无依据|同上|占位|test|待讨论|待定)+$/iu.test(words);
+}
 function keys(obj,allowed){
   requireValid(obj && typeof obj==="object" && !Array.isArray(obj) &&
     Object.keys(obj).every(key=>allowed.includes(key)));
@@ -231,14 +240,14 @@ function parseFile(raw){
       keys(d,["unseen","stage","scratch","reason"]);
       requireValid(progress && !r.final && (!r.first || r.revealed_at) && typeof d.unseen==="boolean" &&
         (d.stage==="" || labels.stage.includes(d.stage)) && (d.scratch==="" || labels.scratch.includes(d.scratch)) &&
-        typeof d.reason==="string" && d.reason.length<=2000);
+        (d.reason==="" || nonempty(d.reason)));
     }
   });
   return doc;
 }
-function serialize(kind){
-  const doc={schema,batch,reviewer,kind,exported_at:stamp(),rows};
-  if(kind==="progress") doc.current=cases[pos].id;
+function serialize(kind,records=rows,index=pos){
+  const doc={schema,batch,reviewer,kind,exported_at:stamp(),rows:records};
+  if(kind==="progress") doc.current=cases[index].id;
   return JSON.stringify(doc);
 }
 function sameVote(a,b){
@@ -249,37 +258,49 @@ function canReplace(before,after){
   return sameVote(before.first,after.first) && sameVote(before.final,after.final) &&
     (!before.revealed_at || before.revealed_at===after.revealed_at);
 }
-function restore(doc){
+function restoreIndex(doc){
   requireValid(rows.every((r,i)=>canReplace(r,doc.rows[i])),
     "禁止回退或覆盖已锁定的判断、查看记录、改派和裁决。请使用本人的最新备份。");
-  rows=doc.rows;
-  pos=rows.findIndex(r=>r.id===doc.current);
-  if(pos<0) pos=Math.max(0,rows.findIndex(r=>!closed(r)));
+  const i=doc.rows.findIndex(r=>r.id===doc.current);
+  return i<0 ? Math.max(0,doc.rows.findIndex(r=>!closed(r))) : i;
 }
-function blockConflict(){
-  conflict=true;
-  notify("本批次进度已在其他窗口更改。已暂停编辑，请先备份当前进度再重新打开，避免覆盖。");
+function pause(message){
+  paused=true;
+  if(el("reassignDialog").open) el("reassignDialog").close();
+  el("saveState").classList.add("alert");
+  put("saveState","编辑已暂停");
+  notify(message+" 已隐藏参考。请勿清空本机记录，关闭多余窗口，恢复存储后重新打开并核对最新进度。");
   render();
 }
-function storageWarning(){
-  storageError=true;
-  el("saveState").classList.add("alert");
-  put("saveState","本机保存不可用，请备份进度");
-}
-function save(){
-  unsaved=true;
-  if(conflict || storageError) return;
+const storageWarning=()=>pause("本机记录读写失败，操作未确认。");
+const blockConflict=()=>pause("其他窗口占用本批任务或已更改进度。");
+
+// A single active writer per batch/reviewer, including imports. The snapshot guard
+// also detects edits by old workbenches that do not participate in Web Locks.
+function save(records,index=pos){
+  if(paused) return false;
+  const raw=serialize("progress",records,index);
+  try{parseFile(raw);}
+  catch{notify("记录内容或时间顺序异常，操作未保存。请核对输入和系统时钟。");return false;}
   try{
-    if(localStorage.getItem(storageKey)!==snapshot){blockConflict();return;}
-    const raw=serialize("progress");
+    if(localStorage.getItem(storageKey)!==snapshot){blockConflict();return false;}
     localStorage.setItem(storageKey,raw);
-    snapshot=raw;
-    unsaved=false;
-    put("saveState","已保存到本机");
-  }catch{storageWarning();}
+    if(localStorage.getItem(storageKey)!==raw){blockConflict();return false;}
+  }catch{storageWarning();return false;}
+  snapshot=raw;
+  rows=records;
+  pos=index;
+  unsaved=false;
+  put("saveState","已保存到本机");
+  return true;
+}
+function saveRow(next){
+  const records=rows.slice();
+  records[pos]=next;
+  if(save(records)) render();
 }
 window.addEventListener("storage",e=>{
-  if(!storageError && (e.key===storageKey || e.key===null) && e.newValue!==snapshot) blockConflict();
+  if(!paused && (e.key===storageKey || e.key===null) && e.newValue!==snapshot) blockConflict();
 });
 window.addEventListener("beforeunload",e=>{
   if(unsaved){e.preventDefault();e.returnValue="";}
@@ -288,19 +309,22 @@ el("restore").onclick=()=>el("importFile").click();
 el("importFile").onchange=async e=>{
   const file=e.target.files[0];
   e.target.value="";
-  if(!file || conflict) return;
+  if(!file || paused) return;
   try{
     requireValid(file.size<=4*1024*1024,"文件过大，请选择本工作台导出的 JSON。");
     const doc=parseFile(await file.text());
-    if(conflict || !confirm("导入本人同批次记录？未锁定的草稿将以所选文件为准。")) return;
-    restore(doc);
+    if(paused || !confirm("导入本人同批次记录？未锁定的草稿将以所选文件为准。")) return;
+    if(!save(doc.rows,restoreIndex(doc))) return;
     notify("");
-    save();
     navigate(pos);
   }catch(error){notify("导入失败。"+error.message);}
 };
 function download(kind){
-  if(kind==="submission" && (conflict || !rows.every(closed))) return;
+  if(kind==="submission"){
+    if(paused || !rows.every(closed)) return;
+    try{if(localStorage.getItem(storageKey)!==snapshot) return blockConflict();}
+    catch{return storageWarning();}
+  }
   const raw=serialize(kind);
   try{parseFile(raw);}catch{notify("数据或时间顺序异常，请校对系统时钟并联系 B。");return;}
   const a=document.createElement("a");
@@ -308,7 +332,7 @@ function download(kind){
   a.download="B1_"+reviewer+"_"+kind+"_"+Date.now()+".json";
   a.click();
   setTimeout(()=>URL.revokeObjectURL(a.href),30000);
-  if(!conflict) notify(kind==="submission" ? "已请求导出提交 JSON。请核对下载文件并私交 B。" : "已请求备份，请确认文件已下载。备份只用于恢复进度。");
+  if(!paused) notify(kind==="submission" ? "已请求导出提交 JSON。请核对下载文件并私交 B。" : "已请求备份，请确认文件已下载。备份只用于恢复进度。");
 }
 el("backup").onclick=()=>download("progress");
 el("submit").onclick=()=>download("submission");
@@ -328,15 +352,15 @@ function progressBar(){
   put("status","已处理 "+count+" / "+rows.length);
   el("progress").max=rows.length; el("progress").value=count;
   put("counts","已明确 "+(count-reassigned-rows.filter(pending).length)+"　待讨论 "+rows.filter(pending).length+"　改派 "+reassigned);
-  el("submit").disabled=conflict || count!==rows.length;
-  el("restore").disabled=conflict;
+  el("submit").disabled=paused || count!==rows.length;
+  el("restore").disabled=paused;
   el("nextOpen").disabled=!rows.some((r,i)=>i!==pos && !closed(r));
   rows.forEach((r,i)=>{el("pick").options[i].text=(i+1)+" · "+r.id+" · "+rowState(r);});
 }
 const valueText=v=>v.stage+"　·　划痕"+(v.scratch==="待复核"?"待复核":"判"+v.scratch);
 function render(){
   const r=rows[pos], locked=Boolean(r.first), disclosed=Boolean(r.revealed_at), done=closed(r);
-  const editable=(!locked || disclosed) && !done && !conflict;
+  const editable=(!locked || disclosed) && !done && !paused;
   progressBar();
   feedback("");
   el("pick").selectedIndex=pos;
@@ -354,11 +378,11 @@ function render(){
   visible("locked",locked);
   put("firstValue",locked?valueText(r.first):"");
   put("firstReason",r.first?.reason || "");
-  visible("waiting",locked && !disclosed && !conflict);
-  visible("ref",disclosed);
+  visible("waiting",locked && !disclosed && !paused);
+  visible("ref",disclosed && !paused);
   const cells=el("ref").querySelectorAll("td");
   cells.forEach(cell=>cell.textContent="");
-  if(disclosed){
+  if(disclosed && !paused){
     try{getVotes(cases[pos]).flat().forEach((v,i)=>cells[i].textContent=v);}
     catch{feedback("原记录损坏，暂停本张裁决。请联系 B 重新获取任务包。");}
   }
@@ -383,52 +407,55 @@ function formFields(){
 }
 el("entry").addEventListener("input",()=>{
   const r=rows[pos];
-  if(conflict || closed(r) || (r.first && !r.revealed_at)) return;
+  if(paused || closed(r) || (r.first && !r.revealed_at)) return;
+  // Draft text remains available for backup if storage fails. It cannot lock a vote.
   r.draft={...formFields(),unseen:el("unseen").checked};
+  if(!nonempty(r.draft.reason)) r.draft.reason="";
+  unsaved=true;
   feedback("");
   progressBar();
-  save();
+  save(rows);
 });
 function decide(isFinal){
   const r=rows[pos], v=formFields();
-  if(conflict || closed(r) || Boolean(r.first)!==isFinal || (isFinal && !r.revealed_at)) return;
+  if(paused || closed(r) || Boolean(r.first)!==isFinal || (isFinal && !r.revealed_at)) return;
   if(!isFinal && !el("unseen").checked) return feedback("请先确认未见参考。如不能确认，请申请改派。");
   if(!loaded) return feedback("请先确认高清照片已正常加载。");
-  if(!v.stage || !v.scratch || !v.reason.trim()) return feedback("请分别选择阶段和划痕，并填写依据。");
+  if(!v.stage || !v.scratch) return feedback("请分别选择阶段和划痕。");
+  if(!hasEvidence(v.reason)) return feedback("请说明可见证据，不能只填数字、符号或标签。");
   v.reason=v.reason.trim();
   v.at=stamp();
   if(isFinal && v.at<r.revealed_at) return feedback("系统时间早于查看时间，请先校对时钟。");
-  delete r.draft;
-  if(isFinal) r.final=v;
-  else {r.seen=false; r.first=v;}
-  save();
-  render();
+  const next={...r,seen:false,[isFinal?"final":"first"]:v};
+  delete next.draft;
+  saveRow(next);
 }
 el("lock").onclick=()=>decide(false);
 el("finish").onclick=()=>decide(true);
 el("reveal").onclick=()=>{
   const r=rows[pos];
-  if(conflict || !r.first || r.revealed_at) return;
-  try{getVotes(cases[pos]);}catch{return feedback("原记录无法读取，请联系 B。");}
+  if(paused || !r.first || r.revealed_at) return;
   const at=stamp();
   if(at<r.first.at) return feedback("系统时间早于独立判断，请先校对时钟。");
-  r.revealed_at=at;
-  save();
-  render();
+  saveRow({...r,revealed_at:at});
 };
 el("reassign").onclick=()=>{
+  if(paused || closed(rows[pos]) || rows[pos].first) return;
   el("reassignReason").value="";
   el("reassignDialog").showModal();
 };
 el("cancel").onclick=()=>el("reassignDialog").close();
 el("confirmReassign").onclick=()=>{
   const r=rows[pos], reason=el("reassignReason");
-  if(conflict || closed(r) || r.first) return;
-  if(!reason.value.trim()){reason.focus();return;}
-  rows[pos]={id:r.id,seen:true,reassign_reason:reason.value.trim(),at:stamp()};
+  if(paused || closed(r) || r.first) return;
+  if(!hasEvidence(reason.value)){
+    reason.setCustomValidity("请说明改派原因，不能只填数字、符号或标签。");
+    reason.reportValidity();
+    reason.setCustomValidity("");
+    return;
+  }
   el("reassignDialog").close();
-  save();
-  render();
+  saveRow({id:r.id,seen:true,reassign_reason:reason.value.trim(),at:stamp()});
 };
 
 // Pan and zoom in original image pixels. Clamp pan so the entire image cannot be dragged out of view.
@@ -530,16 +557,38 @@ el("nextOpen").onclick=el("advance").onclick=()=>{
   }
 };
 for(const c of cases) el("pick").add(new Option(c.id,c.id));
-try{snapshot=localStorage.getItem(storageKey);}
-catch{storageWarning();}
-if(snapshot){
-  try{restore(parseFile(snapshot));put("saveState","已恢复本机记录");}
-  catch{
-    storageWarning();
-    notify("本机记录损坏或与分配表不符。请先恢复本人备份，避免重复查看参考。");
-  }
-}else if(!storageError) put("saveState","本机自动保存");
-navigate(pos);
+async function startSession(){
+  if(!navigator.locks) return pause("此浏览器不支持网页锁，请改用新版 Chrome 或 Edge 并恢复最新备份。");
+  try{
+    await navigator.locks.request(storageKey,{ifAvailable:true},async lock=>{
+      if(!lock) return blockConflict();
+      try{snapshot=localStorage.getItem(storageKey);}
+      catch{return storageWarning();}
+      if(snapshot!==null){
+        try{
+          const doc=parseFile(snapshot);
+          pos=restoreIndex(doc);
+          rows=doc.rows;
+        }catch{
+          return pause("本机记录损坏或与任务不符。请联系 B 核对原件和最新备份。");
+        }
+      }
+      paused=false;
+      el("backup").disabled=false;
+      put("saveState",snapshot===null?"本机自动保存":"已恢复本机记录");
+      navigate(pos);
+      await new Promise(resolve=>{releaseLock=resolve;});
+    });
+  }catch{storageWarning();}
+}
+window.addEventListener("pagehide",()=>{
+  paused=true;
+  visible("ref",false);
+  if(releaseLock) releaseLock();
+});
+// A page restored from back-forward cache must reacquire the lock and reload current records.
+window.addEventListener("pageshow",e=>{if(e.persisted) location.reload();});
+startSession();
 </script>
 </body>
 </html>

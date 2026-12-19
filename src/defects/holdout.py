@@ -7,6 +7,10 @@ import re
 from collections import Counter, defaultdict
 from pathlib import Path
 
+from .provenance import viewed_keys
+
+ROOT = Path(__file__).resolve().parents[2]
+
 SEED = 17
 WEEKS = tuple(f"week_{i:02d}" for i in range(1, 15))
 VERSION = "B1-holdout-v1"
@@ -31,7 +35,9 @@ def tree(fid):
 
 
 def folds(groups):
-    require(len(groups) == 5 and all(len(pair) == 2 for pair in groups)
+    require(isinstance(groups, list) and len(groups) == 5
+            and all(isinstance(pair, list) and len(pair) == 2
+                    and all(type(t) is int for t in pair) for pair in groups)
             and sorted(sum(groups, [])) == list(range(1, 11)), "树折错误")
     return {t: i for i, pair in enumerate(groups, 1) for t in pair}
 
@@ -45,11 +51,8 @@ def exposures(exports, keys):
             k = row["fruit_id"], row["week"]
             require(k in keys and k not in seen, "历史导出含重复或协议外的键")
             seen.add(k)
-        for field in ("ai_viewed", "peer_viewed"):
-            for entry in document.get(field, []):
-                k = tuple(entry.split("@"))
-                require(k in keys, "查看历史不在协议内")
-                seen.add(k)
+        for recorded in viewed_keys(document, keys).values():
+            seen.update(recorded)
         touched.update(fid for fid, _ in seen)
     return touched
 
@@ -104,23 +107,89 @@ def select(weeks, excluded, groups, seed=SEED):
     return chosen
 
 
-def training_keys(path, expected_sha256, *, held_fold, cutoff):
-    """按独立确认的摘要读取许可集合。只开放本折非留出树及截止周内的图。"""
+def unique(pairs):
+    result = dict(pairs)
+    require(len(result) == len(pairs), "许可或协议存在重复字段")
+    return result
+
+
+def read_policy(path, pin, groups):
     raw = Path(path).read_bytes()
-    require(digest(raw) == expected_sha256, "白名单版本不匹配")
-    policy = json.loads(raw)
-    require(policy["version"] == VERSION, "白名单格式不符")
-    by_tree = folds(policy["groups"])
+    require(digest(raw) == pin, "白名单版本不匹配")
+    policy = json.loads(raw, object_pairs_hook=unique)
+    require(isinstance(policy, dict) and policy.keys() == {"version", "allowed", "groups"}
+            and policy["version"] == VERSION and isinstance(policy["allowed"], dict),
+            "白名单格式不符")
+    require(folds(policy["groups"]) == folds(groups), "白名单与当前协议树折不一致")
+    keys = set()
+    for fid, weeks in policy["allowed"].items():
+        tree(fid)
+        require(isinstance(weeks, list) and weeks and all(w in WEEKS[:10] for w in weeks)
+                and len(set(weeks)) == len(weeks), "白名单含越界或重复周次")
+        keys.update((fid, w) for w in weeks)
+    require(keys, "许可为空")
+    return frozenset(keys)
+
+
+def training_keys(path, expected_sha256, *, held_fold, cutoff, root=ROOT):
+    """读取已核准的许可或过渡期交集。以当前协议核对树折，不能只信旧表的折号。"""
+    groups = json.loads((Path(root) / "protocol/folds.json").read_bytes(), object_pairs_hook=unique)
+    keys = read_policy(path, expected_sha256, groups)
+    by_tree = folds(groups)
     require(type(held_fold) is int and 1 <= held_fold <= 5
             and type(cutoff) is int and 1 <= cutoff <= 10, "留出折或截止周越界")
-    permitted = set()
-    for fid, weeks in policy["allowed"].items():
-        require(weeks and len(set(weeks)) == len(weeks) and set(weeks) <= set(WEEKS[:10]),
-                "白名单含越界或重复周次")
-        if by_tree[tree(fid)] != held_fold:
-            permitted.update((fid, w) for w in weeks if w in WEEKS[:cutoff])
+    permitted = {(fid, w) for fid, w in keys if by_tree[tree(fid)] != held_fold and w in WEEKS[:cutoff]}
     require(permitted, "本折无可用图片")
     return permitted
+
+
+def intersection(policies, groups, valid, excluded):
+    """任一版排除整果时，其全部周次都不能恢复。若部分周次不同，仅保留共同周。"""
+    versions = set()
+    for path, pin in policies:
+        keys = read_policy(path, pin, groups)
+        require(keys <= valid and not any(fid in excluded for fid, _ in keys),
+                "许可含协议外果周、试标、A1 或预测目标")
+        require(keys not in versions, "许可内容重复")
+        versions.add(keys)
+    require(len(versions) >= 2, "过渡期至少需要两份独立核对的不同许可")
+    common = frozenset.intersection(*versions)
+    require(common, "许可交集为空")
+    allowed = defaultdict(list)
+    for fid, week in sorted(common):
+        allowed[fid].append(week)
+    return encode(dict(version=VERSION, groups=groups, allowed=dict(allowed)))
+
+
+def transition(root, policies, a1_plan, a1_sha256):
+    """只核对键、版本和分工。补报接触时，不重抽旧名单，不读取图片。"""
+    base = Path(root) / "protocol"
+    groups = json.loads((base / "folds.json").read_bytes(), object_pairs_hook=unique)
+    folds(groups)
+    valid, excluded = set(), set()
+    for line in (base / "labels_template.jsonl").read_bytes().splitlines():
+        row = json.loads(line, object_pairs_hook=unique)
+        k = row["fruit_id"], row["week"]
+        tree(k[0])
+        require(k not in valid and k[1] in WEEKS, "重复或无效协议键")
+        valid.add(k)
+        if row["co_review"] is not None:
+            excluded.add(k[0])
+    for line in (base / "targets_11_14.jsonl").read_bytes().splitlines():
+        row = json.loads(line, object_pairs_hook=unique)
+        require(row["week"] in WEEKS[10:], "预测周次有误")
+        excluded.add(row["fruit_id"])
+    raw = Path(a1_plan).read_bytes()
+    require(digest(raw) == a1_sha256, "A1 计划摘要不符")
+    excluded.update(vision_ids(json.loads(raw, object_pairs_hook=unique), valid, groups))
+    versions = tuple(policies)
+    body = intersection(versions, groups, valid, excluded)
+    allowed = json.loads(body)["allowed"]
+    counts = dict(fruits=len(allowed), keys=sum(map(len, allowed.values())))
+    audit = dict(training_allowed=False, stage="intersection_only", counts=counts,
+                 a1_plan_sha256=a1_sha256, policy_sha256=sorted(pin for _, pin in versions),
+                 intersection_sha256=digest(body))
+    return {"train_allowlist.json": body, "intersection.json": encode(audit)}
 
 
 def training_windows(rows, permitted):
@@ -238,14 +307,25 @@ def build(root, inbox, history, a1_plan, data):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--inbox", type=Path, required=True)
-    parser.add_argument("--history", type=Path, nargs="+", required=True)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--inbox", type=Path, help="首次抽样与历史复建专用")
+    source.add_argument("--policy", nargs=2, action="append", metavar=("PATH", "SHA256"),
+                        help="过渡期重复传入原版和候选版，单独核对摘要后生成交集")
+    parser.add_argument("--a1-sha256", help="交集模式下独立确认的 A1 计划摘要")
+    parser.add_argument("--history", type=Path, nargs="+")
     parser.add_argument("--a1-plan", type=Path, required=True)
     parser.add_argument("--data", type=Path, default=Path("../data"))
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--check", action="store_true", help="与已冻结文件逐字节核对，不写入")
     args = parser.parse_args()
-    files = build(Path(__file__).resolve().parents[2], args.inbox, args.history, args.a1_plan, args.data)
+    if args.policy:
+        if args.history or not args.a1_sha256:
+            parser.error("交集模式需要 --a1-sha256，不得混用首次抽样的 --history")
+        files = transition(ROOT, args.policy, args.a1_plan, args.a1_sha256)
+    else:
+        if not args.history or args.a1_sha256:
+            parser.error("首次抽样需要 --history，过渡期请使用 --policy 模式")
+        files = build(ROOT, args.inbox, args.history, args.a1_plan, args.data)
     if not args.check:
         args.out.mkdir(mode=0o700, parents=True, exist_ok=False)
     for name, body in files.items():
@@ -255,7 +335,7 @@ def main():
         else:
             with path.open("xb") as f:
                 f.write(body)
-    print(json.loads(files["freeze.json"])["counts"])
+    print(json.loads(files["intersection.json" if args.policy else "freeze.json"])["counts"])
 
 
 if __name__ == "__main__":

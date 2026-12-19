@@ -9,7 +9,7 @@ if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from src.defects.provenance import (KINDS, LABELS, MEMBERS, ROLES, check_original,
-                                    check_record, classify, key, protocol)
+                                    check_record, key, protocol, reclassify)
 
 TITLES = {"stage": "病害阶段", "scratch": "浅层划痕"}
 
@@ -39,7 +39,7 @@ def validate(rows, plan=None):
             info = provenance.get(side, {})
             if not isinstance(info, dict) or info.get("member", member) != member:
                 raise ValueError("原件成员与分工不一致")
-            kind = classify(record, info)
+            kind = reclassify(record, info)
             if info.get("kind", kind) != kind:
                 raise ValueError("来源分类与原始证据不一致")
             if "sha256" in info and digests.setdefault(member, info["sha256"]) != info["sha256"]:
@@ -93,7 +93,7 @@ def summarize(rows, plan=None):
         eligible = True
         for side, (member, _) in ROLES.items():
             info = row.get("provenance", {}).get(side, {})
-            kind = classify(row[side], info)
+            kind = reclassify(row[side], info)
             if row[side]:
                 kinds[kind] += 1
                 for flag in flags:
