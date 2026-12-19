@@ -12,6 +12,27 @@ from src.forecast.d2_a2 import A2Fold, ROOT, join_b2
 
 
 class Handoff(unittest.TestCase):
+    def test_exact_policy_pair(self):
+        from src.forecast.d2_scope import development_keys
+        from src.forecast.protocol import read_rows
+        groups = json.loads((ROOT/"protocol/folds.json").read_bytes())
+        ids = sorted({r["fruit_id"] for r in read_rows(ROOT/"protocol/labels_template.jsonl")
+                      if r["co_review"] is None and r["week"] == "week_01"})
+        with tempfile.TemporaryDirectory() as tmp:
+            policies = []
+            for i in (1, 2, 3):
+                p = Path(tmp)/str(i)
+                raw = json.dumps(dict(version="B1-holdout-v1",groups=groups,
+                                      allowed={f:["week_01"] for f in ids[:i]})).encode()
+                p.write_bytes(raw)
+                policies.append((p,hashlib.sha256(raw).hexdigest()))
+            expected = {(ids[0],"week_01")}
+            self.assertEqual(development_keys(iter(policies[:2]), None, 10),expected)
+            self.assertEqual(development_keys(policies[1::-1], None, 10),expected)
+            for bad in ([], policies[:1], policies[:1]*2, policies):
+                with self.assertRaises(ValueError):
+                    development_keys(bad, None, 10)
+
     def test_b2_identity_order_and_cutoff(self):
         keep = np.array([[True, False], [True, True]])
         xy = np.zeros((3, 2))
