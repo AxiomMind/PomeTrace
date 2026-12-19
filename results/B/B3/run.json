@@ -1,0 +1,15 @@
+{
+  "task": "B3",
+  "commit": "ec88b168081576981d1a6525544ee9b342f50b88",
+  "command": "python -m unittest discover -s src/defects -p \"test_*.py\"",
+  "environment": "Python 3.11.18, openpyxl 3.1.5, CPU, no weights",
+  "split": "仅合成测试，计数用例每折 1 个虚构果周。没有真实标签或折外预测。",
+  "seed": 0,
+  "metrics": {
+    "unit_tests": 11,
+    "passed": 11,
+    "real_samples": 0,
+    "final_workbook_created": false
+  },
+  "limitations": "只核对计数和交接格式。真实精确率、召回、F1、单纯划痕误报率、混合样本漏检率及消融差异均待授权数据。"
+}

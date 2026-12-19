@@ -1,0 +1,196 @@
+"""B3 offline comparison and gated task-4 workbook delivery. No training."""
+import argparse
+import hashlib
+import json
+import re
+from io import BytesIO
+from pathlib import Path
+
+from openpyxl import Workbook, load_workbook
+
+VARIANTS = ("no_residual", "no_scratch", "full")
+STAGES = ("健康期", "初发期", "发病期")
+COLUMNS = ("周数", "果实编号")
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def unique(pairs):
+    obj = dict(pairs)
+    require(len(pairs) == len(obj), "JSON 字段重复")
+    return obj
+
+
+def key(row):
+    fruit, week = row["fruit_id"], row["week"]
+    require(isinstance(fruit, str) and re.fullmatch(r"(10|[1-9])_[1-9]\d*", fruit, re.ASCII)
+            and isinstance(week, str) and re.fullmatch(r"week_(0[1-9]|1[0-4])", week),
+            "果实或周次格式错误")
+    return fruit, week
+
+
+def index(rows):
+    table = {}
+    for row in rows:
+        k = key(row)
+        require(k not in table, "重复果周")
+        table[k] = row
+    require(table, "空样本范围")
+    return table
+
+
+def score(pairs, has_scratch):
+    """Pairs contain adjudicated truth and one variant's predictions for identical keys."""
+    def ratio(n, d):
+        return dict(numerator=n, denominator=d, value=n / d if d else None)
+
+    pure = [p for y, p in pairs if y["scratch"] and y["stage"] == 0]
+    mixed = [p for y, p in pairs if y["scratch"] and y["stage"] > 0]
+    early = [p for y, p in pairs if y["stage"] == 1]
+    out = dict(n=len(pairs), disease_fp_on_pure=ratio(sum(p["stage"] > 0 for p in pure), len(pure)),
+               disease_miss_on_mixed=ratio(sum(p["stage"] == 0 for p in mixed), len(mixed)),
+               early_recall=ratio(sum(p["stage"] == 1 for p in early), len(early)))
+    if not has_scratch:
+        return dict(out, scratch=None)
+    tp = sum(y["scratch"] == p["scratch"] == 1 for y, p in pairs)
+    fp = sum(y["scratch"] < p["scratch"] for y, p in pairs)
+    fn = sum(y["scratch"] > p["scratch"] for y, p in pairs)
+    out["scratch"] = dict(
+        tp=tp, fp=fp, fn=fn, tn=len(pairs)-tp-fp-fn,
+        precision=ratio(tp, tp + fp), recall=ratio(tp, tp + fn),
+        f1=ratio(2*tp, 2*tp + fp + fn),
+        miss_on_mixed=ratio(sum(p["scratch"] == 0 for p in mixed), len(mixed)),
+        either_missed_on_mixed=ratio(sum(not p["scratch"] or not p["stage"] for p in mixed), len(mixed)))
+    return out
+
+
+def validate_keys(table, allowed, groups):
+    require(table.keys() <= allowed, "协议外果周")
+    for (fid, _), r in table.items():
+        f = r["fold"]
+        require(type(f) is int and 1 <= f <= len(groups) and int(fid.split("_")[0]) in groups[f-1],
+                "果树与留出折不符")
+        require(type(r["stage"]) is int and r["stage"] in range(3), "病害阶段未定或非法")
+
+
+def compare(truth, predictions, allowed, groups):
+    require(set(predictions) == set(VARIANTS), "必须提供三组消融")
+    target = index(truth)
+    validate_keys(target, allowed, groups)
+    for r in target.values():
+        require(r.get("reviewed") is True and r.get("evaluation_allowed") is True
+                and type(r["scratch"]) is int and r["scratch"] in (0, 1),
+                "评估真值缺失或未经审定授权")
+    result = {}
+    for name in VARIANTS:
+        pred = index(predictions[name])
+        require(pred.keys() == target.keys(), "预测与审定集合不完全相同")
+        validate_keys(pred, allowed, groups)
+        active = name != "no_scratch"
+        for row in pred.values():
+            value = row["scratch"]
+            if active:
+                require(type(value) is int and value in (0, 1), "缺划痕输出或值非法")
+            else:
+                require(value is None, "无划痕监督组须显式以 null 标记无划痕输出")
+        pairs = [(r, pred[k]) for k, r in target.items()]
+        result[name] = dict(pooled=score(pairs, active), by_fold={
+            str(f): score([(y, p) for y, p in pairs if y["fold"] == f], active)
+            for f in range(1, len(groups)+1)})
+    return result
+
+
+def build_workbook(rows, allowed, stage_file=None):
+    table = index(rows)
+    require(table.keys() == allowed, "提交前需覆盖全部可读果周，缺失不能视作阴性")
+    for r in table.values():
+        require(type(r["scratch"]) is int and r["scratch"] in (0, 1), "非明确划痕结果")
+    positives = {k for k, r in table.items() if r["scratch"]}
+    mixed = None
+    if stage_file is not None:
+        book = load_workbook(stage_file, read_only=True, data_only=False)
+        try:
+            require(len(book.worksheets) == 1, "任务一须为单表")
+            it = book.active.values
+            require(next(it, None) == COLUMNS + ("果实阶段",), "任务一表头错误")
+            stages = index(dict(week=w, fruit_id=f, stage=s) for w, f, s in it)
+            require(stages.keys() == allowed and all(r["stage"] in STAGES for r in stages.values()),
+                    "任务一范围或阶段错误")
+            mixed = sum(stages[k]["stage"] != STAGES[0] for k in positives)
+        finally:
+            book.close()
+    book = Workbook()
+    ws = book.active
+    ws.title = "result4"
+    ws.append(COLUMNS)
+    for fruit, week in sorted(positives, key=lambda k: (k[1], *map(int, k[0].split("_")))):
+        ws.append((week, fruit))
+    ws.column_dimensions["A"].width = 14
+    ws.column_dimensions["B"].width = 16
+    stream = BytesIO()
+    book.save(stream)
+    stream.seek(0)
+    check = load_workbook(stream, read_only=True, data_only=False)
+    try:
+        output = list(check.active.values)
+        require(output[0] == COLUMNS and len(output) == len(positives)+1
+                and {(f, w) for w, f in output[1:]} == positives, "工作簿回读异常")
+    finally:
+        check.close()
+    return stream.getvalue(), dict(covered=len(table), positive=len(positives), mixed_with_a3=mixed)
+
+
+def run(root, document, pin, *, deliver=False, stage_file=None):
+    protocol = root / "protocol"
+    raw = document.read_bytes()
+    require(hashlib.sha256(raw).hexdigest() == pin, "输入版本不符")
+    data = json.loads(raw, object_pairs_hook=unique)
+    require(data.get("schema") == "b3-v1" and data.get("approved") is True
+            and data.get("synthetic") is False, "仅限经核准的正式输入")
+    require(data["purpose"] == ("delivery" if deliver else "evaluation"), "用途不符")
+    payload = (protocol / "labels_template.jsonl").read_bytes()
+    require(hashlib.sha256(payload).hexdigest() == data["protocol_sha256"], "协议摘要不符")
+    allowed = set(index(json.loads(line, object_pairs_hook=unique) for line in payload.splitlines()))
+    require(len(allowed) == 2656, "冻结协议应含 2656 个唯一可读果周")
+    if not deliver:
+        require(stage_file is None, "评估不读取交付表")
+        group_bytes = (protocol / "folds.json").read_bytes()
+        require(hashlib.sha256(group_bytes).hexdigest() == data["folds_sha256"], "分折摘要不符")
+        groups = json.loads(group_bytes)
+        require(len(groups) == 5 and all(len(g) == 2 for g in groups)
+                and sorted(sum(groups, [])) == list(range(1, 11)), "五折分组异常")
+        return compare(data["truth"], data["predictions"], allowed, groups)
+    require(stage_file is not None, "交付须提供 A 的任务一原表交叉核对")
+    recovered = data.get("recovered", [])
+    require(isinstance(recovered, list), "恢复清单必须为数组")
+    if recovered:
+        issues = (protocol / "issues.jsonl").read_bytes()
+        require(hashlib.sha256(issues).hexdigest() == data["issues_sha256"], "异常记录版本不符")
+        failures = {key(r) for r in (json.loads(line, object_pairs_hook=unique)
+                    for line in issues.splitlines()) if r["issue"].startswith("解码失败")}
+        extra = set(index(recovered))
+        require(extra.isdisjoint(allowed) and extra <= failures, "恢复范围含非解码失败键")
+        allowed.update(extra)
+    stage_raw = stage_file.read_bytes()
+    require(hashlib.sha256(stage_raw).hexdigest() == data["result1_sha256"], "任务一版本不符")
+    result, info = build_workbook(data["rows"], allowed, BytesIO(stage_raw))
+    out = root / "final"
+    require(not out.is_symlink(), "交付目录异常")
+    out.mkdir(mode=0o700, exist_ok=True)
+    with (out / "result4.xlsx").open("xb") as stream:
+        stream.write(result)
+    return dict(info, sha256=hashlib.sha256(result).hexdigest())
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--input", type=Path, required=True)
+    parser.add_argument("--sha256", required=True)
+    parser.add_argument("--deliver", action="store_true")
+    parser.add_argument("--result1", type=Path)
+    args = parser.parse_args()
+    print(json.dumps(run(Path(__file__).resolve().parents[2], args.input, args.sha256,
+                         deliver=args.deliver, stage_file=args.result1), indent=2, allow_nan=False))
