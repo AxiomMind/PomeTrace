@@ -117,14 +117,18 @@ def _check_items(plan, frozen, groups, excluded):
         raise ValueError("试跑须为八棵训练树的六组三周图和两张截止周图")
 
 
-def load_plan(path, data, frozen_path, groups_path):
+def load_plan(path, data, frozen_path, groups_path, *, policies):
     """仅复验私有小清单、20 张查询图、A1 冻结文件和五折划分。"""
+    from .a2_allowlist import load_scope
+
     plan = read_json(path)
     if (plan["frozen_sha256"] != sha256(frozen_path)
             or plan["groups_sha256"] != _groups_sha(groups_path)):
         raise ValueError("A1 冻结文件或五折协议已变化")
     frozen, groups = read_json(frozen_path), read_json(groups_path)
     _check_items(plan, frozen, groups, _check_protocol(frozen, groups))
+    scope = load_scope(groups_path.parent.parent, policies, fold=plan["fold"], cutoff=plan["cutoff"])
+    scope.check_plan(plan)
     for row in plan["items"]:
         if sha256(_image(data, row)) != row["image_sha256"]:
             raise ValueError("抽样图像与清单摘要不符")
@@ -150,7 +154,7 @@ def _rows(path, cutoff):
                 yield row
 
 
-def _select(root, data, frozen_path, groups_path, fold, cutoff, seed):
+def _select(root, data, frozen_path, groups_path, fold, cutoff, seed, scope):
     _settings(fold, cutoff, seed)
     frozen, groups = read_json(frozen_path), read_json(groups_path)
     a1_fruits = _check_protocol(frozen, groups)
@@ -170,6 +174,8 @@ def _select(root, data, frozen_path, groups_path, fold, cutoff, seed):
         tree, w = _tree(fruit), _week(week)
         counts[tree] += 1
         if tree in trees and fruit not in excluded and w >= cutoff - 2:
+            if (fruit, week) not in scope.permitted:
+                continue
             if (fruit, week) not in known or w in pool[tree][fruit]:
                 raise ValueError("候选图像重复或缺少标注模板条目")
             pool[tree][fruit][w] = row
@@ -193,14 +199,19 @@ def _select(root, data, frozen_path, groups_path, fold, cutoff, seed):
             items.append(dict(fruit_id=fruit, week=row["week"], path=row["path"],
                               image_sha256=sha256(_image(data, row))))
     plan = dict(fold=fold, cutoff=cutoff, seed=seed, items=items, stats=stats,
+                allowlist_sha256=scope.digest,
                 pilot_fruit_ids=sorted(pilot), target_fruit_ids=sorted(targets),
                 frozen_sha256=sha256(frozen_path), groups_sha256=_groups_sha(groups_path))
     _check_items(plan, frozen, groups, a1_fruits)
+    scope.check_plan(plan)
     return plan
 
 
 def main(argv=None, *, root=ROOT):
+    from .a2_allowlist import add_policy_args, load_scope
+
     parser = argparse.ArgumentParser(description=__doc__)
+    add_policy_args(parser)
     parser.add_argument("--data", type=Path, default=root.parent / "data")
     parser.add_argument("--out", type=Path, default=root / "local/a2-input/pilot.json")
     parser.add_argument("--fold", type=int, default=1)
@@ -210,7 +221,8 @@ def main(argv=None, *, root=ROOT):
     if not args.out.resolve().is_relative_to((root / "local").resolve()):
         parser.error("私有试跑清单请保存在 local 下")
     frozen_path, groups_path = root / "local/a1/frozen.json", root / "protocol/folds.json"
-    plan = _select(root, args.data, frozen_path, groups_path, args.fold, args.cutoff, args.seed)
+    scope = load_scope(root, args.policy, fold=args.fold, cutoff=args.cutoff)
+    plan = _select(root, args.data, frozen_path, groups_path, args.fold, args.cutoff, args.seed, scope)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     new_json(args.out, plan)
     print(json.dumps(plan["stats"]))

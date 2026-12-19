@@ -80,7 +80,7 @@ def _check_views(data):
 class FeatureStore:
     """一个实例只读取一个已知配置。load 保留全部格点，history 只打包有效点。"""
 
-    def __init__(self, root, *, fold, cutoff, config_sha256):
+    def __init__(self, root, *, fold, cutoff, config_sha256, scope=None, index_sha256=None):
         self.root = Path(root).resolve()
         self.fold, self.cutoff = fold, cutoff
         if (type(fold) is not int or not 1 <= fold <= 5 or
@@ -93,7 +93,10 @@ class FeatureStore:
                 or sorted(t for g in groups for t in g) != list(range(1, 11))):
             raise ValueError("需要十树五折协议")
         self._held = set(groups[fold - 1])
-        index = json.loads(self._path("index.json").read_text(encoding="utf-8"))
+        raw = self._path("index.json").read_bytes()
+        if index_sha256 is not None and hashlib.sha256(raw).hexdigest() != index_sha256:
+            raise ValueError("缓存索引摘要不匹配")
+        index = json.loads(raw)
         if (not isinstance(index, dict) or
                 any(type(index.get(k)) is not int or index[k] != v
                     for k, v in (("schema", 1), ("fold", fold), ("cutoff", cutoff))) or
@@ -104,6 +107,12 @@ class FeatureStore:
             raise ValueError("缓存版本、折号、截止周、权重或配置摘要不匹配")
         self.config_sha256 = config_sha256
         self.config = index["config"]
+        if scope is None and ("allowlist_sha256" in self.config or "frozen_sha256" in self.config):
+            raise ValueError("本缓存必须提供开发许可")
+        if self.config.get("revision") == "visual-v2" and index_sha256 is None:
+            raise ValueError("历史交接批次需要独立核对索引摘要")
+        if scope is not None:
+            scope.check_config(fold, cutoff, index["groups_sha256"], self.config)
         self.entries = index.get("entries")
         if not isinstance(self.entries, list):
             raise ValueError("缓存索引缺少 entries 列表")
@@ -111,6 +120,13 @@ class FeatureStore:
         self._files = {}
         for entry in self.entries:
             self._register(entry)
+        self._permitted = None
+        if scope is not None:
+            self.entries = [e for e in self.entries if scope.accepts(e)]
+            if not self.entries:
+                raise ValueError("本批次没有许可内的就绪特征")
+            self._permitted = frozenset((r["fruit_id"], r["week"]) for r in self.entries)
+            self._files = {f"{w}__{f}": self._files[f"{w}__{f}"] for f, w in self._permitted}
 
     def _path(self, name):
         path = self.root / name
@@ -159,6 +175,8 @@ class FeatureStore:
         t = _number(week)
         if t > self.cutoff:
             raise ValueError("读取周次超过缓存截止周")
+        if self._permitted is not None and (fruit_id, f"week_{t:02d}") not in self._permitted:
+            raise ValueError("果周不在本批获准的就绪特征内")
         key = f"week_{t:02d}__{fruit_id}"
         digest = self._files[key]
         if digest is None:
@@ -194,6 +212,8 @@ class FeatureStore:
         k = 0
         for b, fruit in enumerate(fruits):
             self._check_role(fruit, role)
+            if self._permitted is not None and not any(f == fruit for f, _ in self._permitted):
+                raise ValueError("该果实无获准的就绪特征")
             for t, week in enumerate(range(self.cutoff - 2, self.cutoff + 1)):
                 if week < 1 or self._files.get(f"week_{week:02d}__{fruit}") is None:
                     continue

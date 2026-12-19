@@ -11,6 +11,7 @@ from PIL import Image, ImageDraw
 
 from .a1 import ROOT, _commit, _image
 from .a2_cache import config_digest
+from .a2_allowlist import add_policy_args
 from .a2_plan import load_plan, support_keys
 from .a2_views import main_component, make_views
 from .insid3_backend import Insid3Backend, WEIGHT_SHA256, INSID3_COMMIT, DINOV3_COMMIT
@@ -24,6 +25,7 @@ def utc():
 
 def config(plan, commit):
     return dict(commit=commit, frozen_sha256=plan["frozen_sha256"], groups_sha256=plan["groups_sha256"],
+                allowlist_sha256=plan["allowlist_sha256"],
                 insid3_commit=INSID3_COMMIT, dinov3_commit=DINOV3_COMMIT,
                 segmentation_size=1024, support_policy="training_tree_other_fruit_through_query_week",
                 component="largest_8_connected", background_rgb=[124, 116, 104],
@@ -127,11 +129,11 @@ def process(engine, image, refs):
                            boxes=boxes, global_cls=cls, image_hw=np.array(main.shape, dtype=np.int32)), stats
 
 
-def extract(plan_path, data, deps):
+def extract(plan_path, data, deps, *, policies):
     import torch
     commit = _commit(ROOT)
     frozen_path = ROOT / "local/a1/frozen.json"
-    plan, frozen = load_plan(plan_path, data, frozen_path, ROOT / "protocol/folds.json")
+    plan, frozen = load_plan(plan_path, data, frozen_path, ROOT / "protocol/folds.json", policies=policies)
     if len(plan["items"]) != 20:
         raise ValueError("小批量固定为 20 张")
     if (not torch.cuda.is_available() or torch.cuda.device_count() != 1
@@ -209,8 +211,9 @@ def extract(plan_path, data, deps):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    add_policy_args(parser)
     parser.add_argument("--plan", type=Path, default=ROOT / "local/a2-input/pilot.json")
     parser.add_argument("--data", type=Path, default=ROOT.parent / "data")
     parser.add_argument("--deps", type=Path, default=ROOT / "local/a1-deps")
     args = parser.parse_args()
-    extract(args.plan, args.data, args.deps)
+    extract(args.plan, args.data, args.deps, policies=args.policy)

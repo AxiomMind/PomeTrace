@@ -71,6 +71,47 @@ class Cache(unittest.TestCase):
         with self.assertRaises(ValueError):
             store.load("7_8", "week_03", role="eval")
 
+    def scope(self):
+        from src.vision.a2_allowlist import DevelopmentScope
+        self.config["frozen_sha256"] = "1"*64
+        self.config["groups_sha256"] = self.index["groups_sha256"]
+        self.digest = self.index["config_sha256"] = config_digest(self.config)
+        return DevelopmentScope(fold=1, cutoff=3, groups_sha256=self.index["groups_sha256"],
+                                frozen_sha256="1"*64, digest="2"*64,
+                                permitted=frozenset({("1_2", "week_03")}),
+                                support=frozenset({("2_5", "week_01")}))
+
+    def test_scope_filters_before_io_and_preserves_missing_weeks(self):
+        scope = self.scope()
+        self.add()
+        for row in [self.add("1_2", "week_02"), self.add("2_6")]:
+            (self.root / row["path"]).unlink()
+        store = self.store(scope=scope)
+        self.assertEqual(len(store.entries), 1)
+        for fid, week in [("2_6", 3), ("1_2", 2)]:
+            with self.assertRaises(ValueError):
+                store.load(fid, week, role="train")
+        with self.assertRaises(ValueError):
+            store.history(["2_6"], 3, role="train")
+        history = store.history(["1_2"], 3, role="train")
+        self.assertEqual(history["history_valid"].tolist(), [[False, False, True]])
+
+    def test_scope_rejects_support_or_approval_drift(self):
+        from dataclasses import replace
+        scope = self.scope()
+        self.add()
+        for changes in [dict(fold=2), dict(cutoff=4), dict(support=frozenset()),
+                        dict(frozen_sha256="0"*64), dict(groups_sha256="0"*64),
+                        dict(permitted=frozenset())]:
+            with self.subTest(fields=list(changes)), self.assertRaises(ValueError):
+                self.store(scope=replace(scope, **changes))
+        self.config["allowlist_sha256"] = "3"*64
+        self.digest = self.index["config_sha256"] = config_digest(self.config)
+        with self.assertRaises(ValueError):
+            self.store()
+        with self.assertRaises(ValueError):
+            self.store(scope=scope)
+
     def test_no_future_holdout_or_self_support(self):
         row = self.add(week="week_02")
         for fruit, week in [("3_4", "week_01"), ("1_2", "week_01"),

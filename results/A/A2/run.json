@@ -175,9 +175,67 @@
       "synthetic_oof_rows": 480
     }
   },
+  "handoff_v2": {
+    "revision": "visual-v2",
+    "revision_code": "066b01856a3778e3aa0207170ac7072827f0d189",
+    "revision_script_sha256": "27f599e7e979fd4abcb9254973142ce14b728d0e1a861286997c1962751453e9",
+    "config_sha256": "66cb971436eb897216c53ee113b339b74ec0dffa6ef61ae5955c2d513b3ee8d8",
+    "historical_bundle_check": "python check_a2.py",
+    "scope": "Historical interface checks only. Full-bundle replay is paused after the overlap finding. Original pilot metrics remain unchanged.",
+    "fold": 1,
+    "cutoff": 10,
+    "images": 20,
+    "fruits": 8,
+    "valid_patches": 85831,
+    "mask_sources": {
+      "insid3_screened": {"images": 11, "valid_patches": 47774},
+      "ai_redraw_human_confirmed": {"images": 9, "valid_patches": 38057}
+    },
+    "batch_shape": [8, 3, 4581, 1024],
+    "frames_by_week": [6, 6, 8],
+    "complete_windows": 6,
+    "cutoff_only": 2,
+    "d_receipt": {
+      "source": "D team confirmation",
+      "images": 20,
+      "fruits": 8,
+      "valid_patches": 85831,
+      "checks_passed": ["three_week_history", "missing_week_mask", "real_weather_fusion", "four_week_output"]
+    },
+    "isolation": {
+      "b1_report_commit": "be44ef18db7e1c0c120e1f997d46d095adff152f",
+      "local_annotation_fruits": 1,
+      "blind_test_fruits": 1,
+      "excluded_images": 6,
+      "exclude_all_weeks_of_reserved_fruits": true,
+      "updated_allowlist_approved": false
+    },
+    "b2_to_d2": {
+      "b2_report_commit": "a4802c32ce39fdb9e738ec40f2bc342fa6eeb734",
+      "images": 14,
+      "fruits": 6,
+      "valid_patches": 59867,
+      "complete_windows": 4,
+      "last_frame_fruits": 6,
+      "synthetic_normal_bank": true,
+      "weather": "zero placeholder",
+      "frame_and_coordinate_mismatches": 0
+    },
+    "training_allowed": false,
+    "labels_used": false,
+    "performance_evaluated": false
+  },
+  "development_filter": {
+    "policy_version": "B1-holdout-v1",
+    "mode": "intersection of independently pinned original and candidate permissions",
+    "test": "python -m unittest discover -s tests -p test_a2_plan.py -b",
+    "synthetic_index": {"input_fruits": 8, "input_frames": 20, "output_fruits": 6, "output_frames": 14, "npz_reads": 0},
+    "real_allowlists_rechecked_by_a": false,
+    "training_allowed": false
+  },
   "limitations": [
     "Engineering run only. No disease labels, real holdout evaluation or full cache.",
-    "AI visual screening for interface use only. Mask quality and reviewed class labels are pending.",
+    "Initial AI screening was for interface use only. Human confirmation in v2 covers nine redrawn masks only. Quantitative mask validation and reviewed class labels remain pending.",
     "A fixed-mask background test cannot detect false foreground. Peak memory is torch.cuda.max_memory_allocated.",
     "Storage estimates count dense FP16 NPZ files only. Independent folds and forecast origins require separate caches.",
     "Meta's full original-file comparison is pending."

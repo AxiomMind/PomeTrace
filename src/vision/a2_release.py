@@ -10,6 +10,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 import numpy as np
 
 from .a2_cache import FeatureStore
+from .a2_allowlist import add_policy_args, load_scope
 from .a2_plan import ROOT, _groups_sha, support_keys
 from .plan import new_json, read_json, sha256
 
@@ -77,6 +78,16 @@ def review_index(run, index, rows, accept):
     return dict(index, entries=selected)
 
 
+def handoff_index(reviewed):
+    """B2 的时序接口要求每颗交接果有起点帧。保留原始槽位，缺少的历史周不前移。"""
+    ready = [r for r in reviewed["entries"] if r["status"] == "ready"]
+    end = f"week_{reviewed['cutoff']:02d}"
+    fruits = {r["fruit_id"] for r in ready if r["week"] == end}
+    if not fruits:
+        raise ValueError("没有通过质检的截止周帧，暂停时序交接")
+    return dict(reviewed, entries=[r for r in ready if r["fruit_id"] in fruits])
+
+
 def sample_sequence(ready, cutoff):
     for fruit in dict.fromkeys(e["fruit_id"] for e in ready):
         seq = sorted((e for e in ready if e["fruit_id"] == fruit), key=lambda e: e["week"])
@@ -124,7 +135,7 @@ def check_sources(run, index, plan, frozen):
             raise ValueError("候选顺序或支持清单与原计划不符")
 
 
-def release(folder, accept, device, plan_path, quality_sha256):
+def release(folder, accept, device, plan_path, quality_sha256, *, policies):
     from .a2_bridge import check_forward
 
     folder = folder.resolve()
@@ -133,6 +144,10 @@ def release(folder, accept, device, plan_path, quality_sha256):
         raise FileExistsError("保留既有交接版本，请另建版本复查")
     run = read_json(folder / "run.json")
     plan = read_json(plan_path)
+    scope = load_scope(ROOT, policies, fold=plan["fold"], cutoff=plan["cutoff"])
+    scope.check_plan(plan)
+    if run["config"].get("allowlist_sha256") != scope.digest:
+        raise ValueError("提取时的开发许可与本次不符")
     frozen = ROOT / "local/a1/frozen.json"
     digests = {k: sha256(folder / k) for k in
                ("candidates.json", "quality.jpg", "measurements.jsonl")}
@@ -147,6 +162,7 @@ def release(folder, accept, device, plan_path, quality_sha256):
     index = review_index(run, read_json(folder / "candidates.json"), rows, accept)
     check_sources(run, index, plan, read_json(frozen))
     index.update(groups_sha256=plan["groups_sha256"], plan_sha256=run["plan_sha256"])
+    index = handoff_index(index)
     report = summarize(rows, index, run["stats"])
     cfg = {key: index[key] for key in ("fold", "cutoff", "config_sha256")}
     with tempfile.TemporaryDirectory(dir=folder) as tmp:
@@ -154,11 +170,12 @@ def release(folder, accept, device, plan_path, quality_sha256):
         root = out / "handoff"
         root.mkdir(parents=True)
         new_json(root / "index.json", index)
-        store = FeatureStore(root, **cfg)
+        store = FeatureStore(root, **cfg, scope=scope)
         report.update(validate_batch(store, folder / "candidates", rows))
         report["forward"] = check_forward(store, device=device)
         ready = [e for e in store.entries if e["status"] == "ready"]
-        sample = sample_sequence(ready, store.cutoff) or ready[:1]
+        sample = sample_sequence(ready, store.cutoff) or [
+            next(r for r in ready if r["week"] == f"week_{store.cutoff:02d}")]
         archive = out / "sample.zip"
         with ZipFile(archive, "x", compression=ZIP_DEFLATED, compresslevel=2) as z:
             z.writestr("index.json", json.dumps(dict(index, entries=sample), indent=2))
@@ -167,7 +184,9 @@ def release(folder, accept, device, plan_path, quality_sha256):
         with ZipFile(archive) as z:
             if z.testzip() is not None:
                 raise ValueError("交接压缩包校验失败")
-        new_json(out / "review.json", dict(accepted=sorted(accept), sample_sha256=sha256(archive),
+        new_json(out / "review.json", dict(accepted=sorted(accept), released=[r["slot"] for r in ready],
+                                           index_sha256=sha256(root / "index.json"),
+                                           sample_sha256=sha256(archive),
                                            artifact_sha256=digests))
         report.update(sample_frames=len(sample), loop_seconds=run["loop_seconds"])
         new_json(out / "pilot_summary.json", report)
@@ -177,10 +196,11 @@ def release(folder, accept, device, plan_path, quality_sha256):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    add_policy_args(parser)
     parser.add_argument("folder", type=Path)
     parser.add_argument("--plan", type=Path, default=ROOT / "local/a2-input/pilot.json")
     parser.add_argument("--quality-sha256", required=True, help="已复看的质检图 SHA-256")
     parser.add_argument("--accept", type=int, nargs="+", required=True, help="质检图中确认可交接的序号")
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
     args = parser.parse_args()
-    release(args.folder, args.accept, args.device, args.plan, args.quality_sha256)
+    release(args.folder, args.accept, args.device, args.plan, args.quality_sha256, policies=args.policy)

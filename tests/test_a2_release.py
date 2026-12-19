@@ -36,6 +36,19 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             screen(self.entries, [1])
 
+    def test_handoff_contains_only_ready_rows_in_original_order(self):
+        from src.vision.a2_release import handoff_index
+        for i, row in enumerate(self.entries):
+            row.update(fruit_id="1_1" if i < 3 else "1_2", week=f"week_{8+i%3:02d}")
+        reviewed = dict(entries=screen(self.entries, [3, 1, 4]), fold=1, cutoff=10)
+        exported = handoff_index(reviewed)
+        self.assertEqual([e["slot"] for e in exported["entries"]], [1, 3])
+        self.assertTrue(all(e["status"] == "ready" for e in exported["entries"]))
+        self.assertEqual((len(reviewed["entries"]), reviewed["entries"][1]["status"]), (20, "review"))
+        self.assertEqual((exported["fold"], exported["cutoff"]), (1, 10))
+        with self.assertRaises(ValueError):
+            handoff_index(dict(reviewed, entries=screen(self.entries, [1, 4])))
+
     def test_bad_run_or_measurements_block_release(self):
         index = dict(entries=self.entries, schema=1, fold=1, cutoff=10,
                      config={}, config_sha256="x", weights_sha256="y")
