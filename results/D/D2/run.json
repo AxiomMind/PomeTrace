@@ -1,0 +1,26 @@
+{
+  "task": "D2",
+  "commit": "467c380c052d201d29fdafd9a9cea90774db1b67",
+  "summary_commit": "8f288f40d3023865d4ab890772abfab02c2cd0a7",
+  "command": "python -m src.forecast.d2 fit --run d2-smoke-v1 --device cuda --batch 64 --epochs 2 --folds 1 2 3 4 5 --seeds 17 29 43 && python -m src.forecast.d2 score --run d2-smoke-v1",
+  "environment": "RTX 4090 D, Python 3.10.8, PyTorch 2.7.1+cu126, NumPy 1.26.4, BF16 training, FP32 evaluation",
+  "split": "5 tree folds, 1296 candidate training origins, 183 backtest origins, cutoff week 10",
+  "seed": 17,
+  "seeds": [
+    17,
+    29,
+    43
+  ],
+  "mode": "smoke",
+  "metrics": {
+    "variants": 10,
+    "neural_checkpoints": 120,
+    "probability_files": 150,
+    "horizon_records": 600,
+    "valid_targets_per_seed_per_variant": 708,
+    "fit_seconds": 110.6744,
+    "peak_allocated_mib": 35.34765625,
+    "resume_max_parameter_delta": 0
+  },
+  "limitations": "Engineering tests with real historical weather and synthetic patches, residuals and labels. No accuracy claims. Awaiting A2, B2 and reviewed labels."
+}
