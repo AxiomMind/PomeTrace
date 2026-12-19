@@ -1,0 +1,112 @@
+"""Frozen full-model refit and independently verified result3 export."""
+import argparse
+import json
+import re
+import platform
+
+import numpy as np
+import torch
+
+from .d2 import BASE, ROOT, SEEDS, ALL, digest, score, save_probs
+from .d2_data import Windows, fixtures, read_labels
+from .d2_scope import approved_rows
+from .d2_train import train, predict, save_json
+from .protocol import load_protocol, read_rows, weather_index, weather_batches, week
+
+
+def refit(run):
+    folder = BASE/"runs"/run
+    cfg = json.loads((folder/"config.json").read_bytes())
+    if cfg["folds"] != list(range(1,6)) or cfg["seeds"] != list(SEEDS) or set(cfg["variants"]) != set(ALL):
+        raise ValueError("Require the complete D2 experiment")
+    score(run)
+    groups, rows, _, keys = load_protocol()
+    target = [dict(fruit_id=f,origin=week(10),history=[week(i) for i in (8,9,10)])
+              for f in sorted({r["fruit_id"] for r in keys})]
+    data = None
+    if cfg["mode"] == "real":
+        data = BASE/"inputs"/cfg["version"]
+        rows = approved_rows(data,rows,training=True)
+        meta = json.loads((data/"manifest.json").read_bytes())
+        if meta.get("refit_approved") is not True or meta.get("final_variant") != "full":
+            raise ValueError("Require locked full refit and reviewed fold_0 caches")
+        labels = read_labels(data/"train.jsonl")
+    else:
+        labels = fixtures(rows)
+    wx, wy = weather_batches(rows,target,weather_index(read_rows(ROOT/"local/weather_all.jsonl")))
+    lock = digest(folder/"config.json")
+    out = folder/"refit"
+    device = torch.device(cfg["device"])
+    torch.set_num_threads(2)
+    predictions, weights = [], {}
+    for seed in SEEDS:
+        path = out/str(seed)
+        args = (0,seed,"full",data,cfg["version"])
+        model = train(Windows(rows,wx,*args,labels=labels),path,device,epochs=cfg["epochs"],
+                      batch_size=cfg["batch"],lr=cfg["lr"],lock=lock,resume=True)
+        weights[str(seed)] = digest(path/"last.pt")
+        predictions.append(predict(model,Windows(target,wy,*args),cfg["batch"],device)[0])
+    save_probs(out/"forecast.npz",target,np.mean(predictions,axis=0))
+    save_json(out/"receipt.json",dict(config=lock,mode=cfg["mode"],weights=weights,
+              forecast=digest(out/"forecast.npz"),python=platform.python_version(),
+              torch=str(torch.__version__),cuda=torch.version.cuda,variant="full",windows=len(rows)))
+
+
+def export(run):
+    from openpyxl import Workbook, load_workbook
+    from openpyxl.styles import Font, PatternFill
+    folder = BASE/"runs"/run
+    out = folder/"refit"
+    cfg = json.loads((folder/"config.json").read_bytes())
+    receipt = json.loads((out/"receipt.json").read_bytes())
+    if (receipt["mode"] != cfg["mode"] or receipt["config"] != digest(folder/"config.json")
+            or digest(out/"forecast.npz") != receipt["forecast"]
+            or receipt["weights"] != {str(s):digest(out/str(s)/"last.pt") for s in SEEDS}):
+        raise ValueError("Changed run, forecast or weights")
+    real = cfg["mode"] == "real"
+    if real:
+        score(run)
+    keys = load_protocol()[3]
+    with np.load(out/"forecast.npz",allow_pickle=False) as z:
+        ids, p = z["fruit_id"].tolist(),z["prob"]
+        if (len(ids)!=17 or set(ids)!={k["fruit_id"] for k in keys}
+                or z["origin"].tolist()!=[week(10)]*17 or p.shape!=(17,4,3)
+                or not np.isfinite(p).all() or (p<0).any() or not np.allclose(p.sum(-1),1)):
+            raise ValueError("Invalid target predictions")
+    stages = ["健康期","初发期","发病期"]
+    rows = [("周数","果实编号","病害阶段")]
+    for k in keys:
+        i,j = ids.index(k["fruit_id"]),int(k["week"][-2:])-11
+        rows.append((k["week"],k["fruit_id"],stages[p[i,j].argmax()]))
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "四周预测" if real else "模拟测试禁止提交"
+    for row in rows:
+        sheet.append(row)
+    for cell in sheet[1]:
+        cell.font = Font(bold=True,color="FFFFFF")
+        cell.fill = PatternFill("solid",fgColor="14685F")
+    for col in "ABC":
+        sheet.column_dimensions[col].width = 18
+    sheet.freeze_panes = "A2"
+    dest = ROOT/"final/result3.xlsx" if real else out/"SIMULATED-result3.xlsx"
+    dest.parent.mkdir(exist_ok=True)
+    from io import BytesIO
+    buf = BytesIO()
+    book.save(buf)
+    buf.seek(0)
+    if list(load_workbook(buf).active.values) != rows:
+        raise ValueError("Workbook round trip failed")
+    with dest.open("xb") as f:
+        f.write(buf.getvalue())
+    print(dest,68,digest(dest))
+
+
+if __name__ == "__main__":
+    cli = argparse.ArgumentParser()
+    cli.add_argument("action",choices=["refit","export"])
+    cli.add_argument("--run",required=True)
+    a = cli.parse_args()
+    if not re.fullmatch("[A-Za-z0-9_-]+",a.run):
+        cli.error("Invalid run")
+    (refit if a.action=="refit" else export)(a.run)

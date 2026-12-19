@@ -13,7 +13,7 @@ cli.add_argument("--batch",default=2,type=int)
 cli.add_argument("--epochs",required=True,type=int)
 cli.add_argument("--resume",action="store_true")
 cli.add_argument("--next-fold",action="store_true")
-cli.add_argument("--finish",action="store_true",help="Score frozen predictions")
+cli.add_argument("--finish",action="store_true",help="Score frozen predictions, then refit")
 a = cli.parse_args()
 
 
@@ -28,5 +28,5 @@ if not a.finish:
         "--batch",str(a.batch),"--epochs",str(a.epochs),"--folds","1","2","3","4","5",
         "--seeds","17","29","43",*extra)
 else:
-    run("-m","src.forecast.d2","score")
+    run("-m","src.forecast.d3","refit")
     run("tools/d2_summary.py")
