@@ -81,3 +81,30 @@ if (!(Test-Path .\protocol\labels_template.jsonl)) { & $python tools/make_protoc
 也可在已配置环境中运行 `python -m src.weather.c2 --out c2_repeat`。每次使用新目录名。输出位于 `local/c2_repeat/`，包括 summary.json、三张图的 SVG 与 PNG，以及气温模型的后验样本。加长后仍未通过诊断的拟合进入 `failed`，程序保留结果并停止出图。用 `--plots-only` 重绘前会先核对后验样本和分位数，需使用本版输出。后验样本与逐条数据只留在本地。
 
 **下一阶段**需取得 B 的审定标签，核实来源、有效观察范围和隔离清单，再按协议实现并复查真实标签入口。当前命令只生成模拟阶段。正式统计需重新报告样本覆盖、缺测、敏感性和局限，不能直接沿用本页数值。
+
+## 独立复核与交接
+
+本轮复核对象为 `e9a95a9` 的模拟实验。核对范围包括原始天气、样本分母、模型配置、结果汇总和三张图。C2 仅做事后关联分析，不使用预测折。
+
+- 从附件 2 的 14 份工作簿重新读取试标果气象值。按果实、周、字段逐项核对 20 × 14 × 4 = 1,120 个单元格，含缺测位置，均与模型输入一致。
+- 另将模拟阶段排成果实 × 周矩阵，按相邻列重算各周有效分母和加重数。252 对中有 72 对加重。按上周为行、本周为列，健康期转移数为 49、40、5，初发期为 29、48、27，发病期为 8、14、32。各行分母分别为 94、104、54。
+- 复建全部 76 组设计并核对可估计模型的样本量、标准差、共线性和随机种子。逐项检查诊断阈值及区间顺序，另核算报告中四因子删周区间的尺度换算。26 项 C2 测试和 17 项气象历史接口测试通过，仓库检查和任务种子脚本测试通过。
+- 在独立输出目录重新运行全部 76 组配置。公开统计、采样配置和种子与运行记录完全一致，三份 SVG 与已提交图表逐字节相同。
+- 验证范围限于 20 颗试标果。当前模型上限为 10 棵树、20 颗果实。正式分析前须接入审定标签。扩大样本时还须调整层级容量，复查缺测编码、果实隔离和完整序列定义。
+
+在相同环境按上节命令生成 `local/c2_repeat` 后，可以在仓库根目录用以下命令核对全部公开统计和图。严格相等用于同环境复现，跨平台数值或字体差异需另行排查。
+
+```python
+import json
+from pathlib import Path
+
+public = Path("results/C/C2")
+repeat = Path("local/c2_repeat")
+record = json.loads((public / "run.json").read_text(encoding="utf-8"))
+actual = json.loads((repeat / "summary.json").read_text(encoding="utf-8"))
+for key, value in {**record["metrics"], **record["sampler"], "seed": record["seed"]}.items():
+    assert actual[key] == value, key
+for name in ("effects.svg", "stages.svg", "sensitivity.svg"):
+    assert (public / name).read_bytes() == (repeat / name).read_bytes(), name
+print("C2 复核通过")
+```
