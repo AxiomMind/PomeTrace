@@ -98,6 +98,10 @@ class Pilot(unittest.TestCase):
             with self.subTest(n=len(policies)), self.assertRaises(ValueError):
                 self.scope(policies=policies)
         self.assertFalse(self.out.exists())
+        path = self.root / "local/third.json"
+        new_json(path, dict(read_json(self.policies[0][0]), allowed={"8_6": ["week_08"]}))
+        with self.assertRaises(ValueError):
+            self.scope(policies=self.policies + [(path, sha256(path))])
 
     def test_intersection_by_week_whole_fruit_and_current_fold(self):
         allowed = read_json(self.policies[1][0])["allowed"]

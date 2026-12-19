@@ -230,7 +230,15 @@
     "mode": "intersection of independently pinned original and candidate permissions",
     "test": "python -m unittest discover -s tests -p test_a2_plan.py -b",
     "synthetic_index": {"input_fruits": 8, "input_frames": 20, "output_fruits": 6, "output_frames": 14, "npz_reads": 0},
-    "real_allowlists_rechecked_by_a": false,
+    "real_allowlists_rechecked_by_a": true,
+    "independent_policy_pins_confirmed": false,
+    "real_rescreen": {
+      "fold": 1, "cutoff": 10, "policy_fruits": [126, 125], "intersection_fruits": 125,
+      "intersection_keys": 1087, "frames": 14, "fruits": 6, "complete_windows": 4,
+      "valid_patches": 59867, "npz_verified": 14, "excluded_npz_reads": 0,
+      "b1_revision": "9eaf6b9", "b2_revision": "4e8ec5e", "matching_fold_cutoff_sets": 50
+    },
+    "fold_dry_run": {"cutoff": 10, "frames": [773, 909, 922, 915, 829], "frames_written": 0},
     "training_allowed": false
   },
   "limitations": [

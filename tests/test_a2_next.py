@@ -1,0 +1,106 @@
+import json
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from src.vision.a2_fold import cache_rows
+from src.vision.a2_labels import prepare, fit_reviewed
+from src.vision.plan import sha256
+
+
+class Next(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.keys = [("1_91", "week_03"), ("2_92", "week_03")]
+        self.scope = SimpleNamespace(permitted=set(self.keys), digest="a"*64, fold=1, cutoff=3)
+        self.rows = [dict(fruit_id=f, week=w, role="train", status="ready", is_pilot=False)
+                     for f, w in self.keys]
+
+    def run_cache(self, writer):
+        return cache_rows(self.root, self.scope, "c"*64, self.rows, writer, reserve=10)
+
+    def test_resume_verifies_bytes(self):
+        calls = []
+        def writer(row, file):
+            calls.append(row["fruit_id"])
+            file.write(b"data")
+            if len(calls) == 2:
+                raise RuntimeError
+            return {"status": "review"}
+        with self.assertRaises(RuntimeError):
+            self.run_cache(writer)
+        self.assertEqual(len(list(self.root.glob("*.npz"))), 1)
+        self.run_cache(writer)
+        self.run_cache(writer)
+        self.assertEqual(len(calls), 3)
+        next(self.root.glob("*.npz")).write_bytes(b"broken")
+        with self.assertRaises(ValueError):
+            self.run_cache(writer)
+
+    def test_space_and_scope_before_writes(self):
+        with patch("src.vision.a2_fold.shutil.disk_usage", return_value=SimpleNamespace(free=1)):
+            with self.assertRaises(OSError):
+                self.run_cache(None)
+        self.scope.permitted.clear()
+        with self.assertRaises(ValueError):
+            self.run_cache(None)
+
+    def test_labels(self):
+        f = self.root / "labels.json"
+        data = dict(schema="b1-final-v1", source="final_adjudication", training_allowed=True,
+                    rows=[dict(r, stage="初发期", scratch="无", source="final_adjudication")
+                          for r in self.rows])
+        def check():
+            f.write_text(json.dumps(data))
+            return prepare(f, sha256(f), self.scope, self.rows)
+        self.assertEqual([r["stage"] for r in check()], [1, 1])
+        data["training_allowed"] = False
+        with self.assertRaises(ValueError):
+            check()
+        data["training_allowed"] = True
+        data["rows"][0]["stage"] = "待复核"
+        self.assertEqual(check()[0]["stage"], -1)
+        data["rows"].append(data["rows"][0])
+        with self.assertRaises(ValueError):
+            check()
+        with self.assertRaises(ValueError):
+            prepare(f, "0"*64, self.scope, self.rows)
+
+    def test_adapter_separates_holdout_and_never_passes_truth(self):
+        file = self.root / "labels.json"
+        held = dict(self.rows[0], fruit_id="7_93", role="eval")
+        doc = dict(schema="b1-final-v1", source="final_adjudication", training_allowed=True,
+                   rows=[dict(self.rows[0], source="original_agreement", stage="健康期")])
+        file.write_text(json.dumps(doc))
+        store = SimpleNamespace(fold=1, cutoff=3, config={"groups_sha256": "x"}, entries=self.rows)
+        self.scope.check_config = lambda *args: None
+        groups = [[7, 3], [9, 4], [8, 2], [10, 1], [5, 6]]
+
+        def probe(rows, groups, **kwargs):
+            self.assertEqual([r["stage"] for r in rows], [0, -1, -1])
+            for r in rows:
+                self.assertNotIn("stage", kwargs["load_features"](r))
+
+        def run(keys):
+            fit_reviewed(file, sha256(file), self.scope, store, groups, evaluation_keys=keys,
+                         evaluation_entries=[held], read_evaluation=dict, method="A2-1", seed=17)
+
+        with patch("src.vision.a2_labels.fit_fold", side_effect=probe) as fit, \
+                patch("src.vision.a2_bridge.feature_reader", return_value=dict):
+            with self.assertRaises(ValueError):
+                run([])
+            run([("7_93", "week_03")])
+            fit.assert_called_once()
+
+    def test_resume_rejects_version_change(self):
+        def writer(row, file):
+            file.write(b"ok")
+            return {}
+        self.run_cache(writer)
+        self.scope.digest = "d"*64
+        with self.assertRaises(ValueError):
+            self.run_cache(writer)

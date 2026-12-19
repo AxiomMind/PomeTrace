@@ -116,7 +116,7 @@ def load_scope(root, policies, *, fold, cutoff):
         if keys in versions:
             raise ValueError("不能重复使用同一版许可")
         versions[keys] = pin
-    if len(versions) < 2:
+    if len(versions) != 2:
         raise ValueError("过渡期须同时提供原许可和候选许可")
     held = groups[fold - 1]
     common = frozenset.intersection(*versions)
