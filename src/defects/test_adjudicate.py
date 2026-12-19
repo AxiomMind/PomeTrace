@@ -179,6 +179,33 @@ class ReturnTest(unittest.TestCase):
             self.apply_supplement(doc)
         self.assertFalse((self.root / "out").exists())
 
+    def test_receipt_metrics_separate_sources_and_supplements(self):
+        doc = self.create_supplement()
+        self.submissions["A"]["rows"][2]["final"]["reason"] = "[AI辅助·测试] 1"
+        self.submit("ABCD")
+        doc["rows"][0]["submission_sha256"] = doc["rows"][1]["submission_sha256"] = hashlib.sha256(
+            (self.inbox / "A.json").read_bytes()).hexdigest()
+        self.collect("before")
+        self.apply_supplement(doc)
+        file = self.root / "out/review_metrics.json"
+        self.assertEqual(file.read_bytes(), (self.root / "before/review_metrics.json").read_bytes())
+        stats = decode(file.read_bytes())
+        self.assertEqual(stats["votes"], 175)
+        self.assertEqual(stats["final"]["numeric_only"], 1)
+        self.assertEqual(stats["final"]["ai_prefix"], 1)
+        self.assertEqual(stats["final"]["scratch"]["待复核"], 1)
+        self.assertEqual(stats["changes"]["both"], 175)
+        self.assertEqual(stats["stage_revised_from_agreement"], 172)
+        self.assertNotIn("fruit_id", file.read_text())
+
+    def test_supplement_requires_evidence(self):
+        doc = self.create_supplement()
+        self.submit("ABCD")
+        for text in ("1", "初发期", "…", "[AI辅助] 1"):
+            doc["rows"][1]["decision"]["reason"] = text
+            with self.assertRaisesRegex(ValueError, "可见依据"):
+                self.apply_supplement(doc)
+
     def test_invalid_returns(self):
         data = self.submissions["A"]
         def invalid(doc):

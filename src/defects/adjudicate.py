@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import json
 import re
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
@@ -128,6 +129,46 @@ def check_submission(doc, batch, by_member):
                     "首判、查看、裁决和提交的时间顺序错误")
 
 
+def evidence(text):
+    """忽略工作台的来源前缀，仅检测明显占位，不能自动认定证据充分。"""
+    return re.sub(r"^\s*\[AI辅助[^\]]*\]\s*", "", text).strip()
+
+
+def placeholder(text):
+    value = evidence(text)
+    return not any(c.isalpha() for c in value) or value in {
+        "健康", "健康期", "初发", "初发期", "发病", "发病期", "有", "无", "待复核"
+    }
+
+
+def receipt_metrics(submissions, rows):
+    """按原提交统计，补件不追改本次快照。只输出可汇总的计数。"""
+    original = {key(row): row for row in rows}
+    votes = [(k, v) for k, v in submissions.items() if not v["seen"]]
+    changes = Counter()
+    for k, vote_row in votes:
+        changed = [name for name in LABELS if vote_row["first"][name] != vote_row["final"][name]]
+        changes.update(changed)
+        changes["both"] += len(changed) == 2
+        changes["any"] += bool(changed)
+    summary = dict(votes=len(votes), changes={k: changes[k] for k in (*LABELS, "both", "any")})
+    for phase in ("first", "final"):
+        reasons = [r[phase]["reason"] for _, r in votes]
+        summary[phase] = dict(
+            numeric_only=sum(evidence(t).isdecimal() for t in reasons),
+            ai_prefix=sum(t.lstrip().startswith("[AI辅助") for t in reasons))
+        for field, choices in LABELS.items():
+            counts = Counter(r[phase][field] for _, r in votes)
+            summary[phase][field] = {v: counts[v] for v in (*choices, "待复核")}
+    # 两项分别裁决。统计首轮该字段一致、但复核者给出另一明确值的数量。
+    for field, choices in LABELS.items():
+        summary[field + "_revised_from_agreement"] = sum(
+            original[k]["primary"][field] == original[k]["secondary"][field] in choices
+            and r["final"][field] in choices and original[k]["primary"][field] != r["final"][field]
+            for k, r in votes)
+    return summary
+
+
 def check_resolutions(doc, data, submissions, files):
     """补件绑定真人原始提交，仅接收原裁决待定字段或已申请改派的整张图。"""
     fields(doc, "schema batch rows")
@@ -167,6 +208,7 @@ def check_resolutions(doc, data, submissions, files):
         fields(decision, "at reason " + " ".join(needed))
         require(all(decision[f] in LABELS[f] for f in needed), "补充裁决只接受待定项的明确取值")
         reason(decision["reason"])
+        require(not placeholder(decision["reason"]), "补件须记录可见依据，不能只填数字或标签")
         require(timestamp(decision["at"]) >= earliest, "补充裁决时间早于原提交或展开时间")
         accepted[k] = item
     return accepted
@@ -241,6 +283,7 @@ def collect(manifest, pilot, inbox, out, plan=None, *, resolutions=None):
         if supplements:
             result["resolutions_sha256"] = supplement_sha
         write(out / "final.json", result)
+    write(out / "review_metrics.json", receipt_metrics(submissions, rows))
     write(out / "status.json", state)
     return state
 

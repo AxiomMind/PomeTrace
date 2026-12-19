@@ -27,3 +27,9 @@ python -m src.defects.adjudicate local/B1_final/tasks/manifest.json local/B1_fin
 ```
 
 核对 `status.json` 中的 `supplemented` 和 `resolutions_sha256`。若尚有缺交、未决或改派，仍不生成 `final.json`。所有字段明确后，补件原文保存在对应行的 `resolution`，原交卷及改派理由保存在 `review`。这些裁决不计入首次独立一致性，文件默认未授权训练。补件和输出仅限组内使用。
+
+## 收齐后的核对
+
+每轮另存 review_metrics.json，只汇总尚未加补件的原交卷。改派请求不作投票。changes 分别记录初判到裁决的阶段变更、划痕变更、两项均变和去重并集，包括变为待复核的记录。revised_from_agreement 只统计首轮该字段两人有相同明确值、后续裁决给出另一明确值的情况。数字占位数仅在剥离已知 AI 前缀后计数，未标 AI 的记录也不能据此证明独立。
+
+原件通过格式校验仍可有依据缺口，按[统一规范](LABELING.md)另行补记。新增讨论裁决须有可见依据。未决数取 status.json，不能按依据问题数推算。即使已导出汇总，来源、证据、数据隔离和训练授权仍需组内核实。
