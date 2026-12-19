@@ -33,20 +33,29 @@ def auxiliary_targets(stage, scratch, *, observed, stage_reviewed, scratch_revie
     两个 reviewed 分别表示该字段已审定且准许监督。不得用已收件或初判代替审定。
     未审定、缺标、不可见均只屏蔽相应监督，不能将未知划痕当作无划痕。
     """
-    visible = np.asarray(observed)
+    # 缺失的可见性和审核标记不能授权使用对应标签。
+    visible = np.ma.asarray(observed).filled(False)
     if (visible.dtype != np.bool_ or visible.ndim != 2 or visible.shape[0] == 0
             or visible.shape[1] != 3):
         raise ValueError("observed must be a nonempty [B,3] boolean array")
 
     def mask(values, reviewed, name, maximum):
-        labels = np.asarray(values)
-        approved = np.asarray(reviewed)
+        if not isinstance(values, np.ndarray):
+            # 先查原始标量，以免 [[False, 1, 2]] 被自动提升成整数数组。
+            if not isinstance(values, (list, tuple)) or any(
+                not isinstance(row, (list, tuple, np.ndarray)) or np.ma.isMaskedArray(row)
+                or any(isinstance(v, (bool, np.bool_)) or not isinstance(v, (int, np.integer))
+                       for v in row) for row in values
+            ):
+                raise ValueError(f"{name} requires integer labels, not booleans")
+        labels = np.ma.asarray(values)
+        approved = np.ma.asarray(reviewed).filled(False)
         if approved.dtype != np.bool_ or approved.shape != visible.shape:
             raise ValueError(f"{name}_reviewed must match observed and be boolean")
         if (labels.shape != visible.shape or labels.dtype.kind not in "iu"
-                or (labels < -1).any() or (labels > maximum).any()):
+                or ((labels < -1) | (labels > maximum)).filled(False).any()):
             raise ValueError(f"{name} must have shape [B,3] and integer values -1..{maximum}")
-        return np.where(visible & approved, labels.astype(np.int64), -1)
+        return np.where(visible & approved, labels.astype(np.int64).filled(-1), -1)
 
     return AuxiliaryTargets(mask(stage, stage_reviewed, "stage", 2),
                             mask(scratch, scratch_reviewed, "scratch", 1))

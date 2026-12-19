@@ -36,6 +36,25 @@ class AuxiliaryTests(unittest.TestCase):
         t = auxiliary_targets(**self.inputs)
         self.assertTrue((t.stage == -1).all() and (t.scratch == -1).all())
 
+    def test_masks_are_field_local_and_never_authorize(self):
+        mask = [[True, False, False], [False, False, False]]
+        for field in ("stage", "scratch", "stage_reviewed", "scratch_reviewed", "observed"):
+            values = np.ma.array(self.inputs[field], mask=mask)
+            if field == "stage":
+                values = values.astype(np.uint8)
+            with self.subTest(field=field):
+                targets = auxiliary_targets(**dict(self.inputs, **{field: values}))
+                self.assertFalse(targets.hard_negative[0, 0])
+                self.assertEqual(targets.stage[0, 0], 0 if field.startswith("scratch") else -1)
+                self.assertEqual(targets.scratch[0, 0], 1 if field.startswith("stage") else -1)
+                self.assertTrue(targets.mixed[0, 1])
+
+    def test_mixed_boolean_labels_cannot_be_promoted(self):
+        for key in ("stage", "scratch"):
+            for value in (False, True, np.bool_(False)):
+                with self.subTest(field=key, value=value), self.assertRaises(ValueError):
+                    auxiliary_targets(**dict(self.inputs, **{key: [[value, 1, 0], [0, 1, 0]]}))
+
     def test_strict_shapes_types_and_ranges(self):
         for key, value in [
             ("stage", np.zeros((2, 1), int)), ("stage", np.full((2, 3), 3)),

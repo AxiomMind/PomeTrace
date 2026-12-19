@@ -1,4 +1,5 @@
 """只使用构造的图块与键，覆盖折、时间、标签、坐标和版本边界。"""
+from copy import deepcopy
 from dataclasses import replace
 import importlib.util
 from hashlib import sha256
@@ -10,7 +11,8 @@ import unittest
 import numpy as np
 
 from src.defects.subspace import NormalFrame, Scope, fingerprint, fit_normal
-from src.defects.bridge import d2_frame, pack_history, selected_entries, synthetic_space
+from src.defects.bridge import (WEIGHT_SHA256, d2_frame, pack_history, selected_entries,
+                                smoke, synthetic_space)
 
 
 class TestNormal(unittest.TestCase):
@@ -83,43 +85,18 @@ class TestNormal(unittest.TestCase):
         expected = residual(torch.from_numpy(x), (torch.from_numpy(space.mean), torch.from_numpy(space.axes)))
         np.testing.assert_allclose(actual, expected.numpy(), atol=1e-6)
 
-    def test_intersection_and_pins(self):
-        with TemporaryDirectory() as tmp:
-            folder = Path(tmp)
-            groups = [[7, 3], [9, 4], [8, 2], [10, 1], [5, 6]]
-            (folder / "folds.json").write_text(json.dumps(groups))
-            (folder / "targets_11_14.jsonl").write_text('{"fruit_id":"1_8"}')
-            def policy(path, ids):
-                data = dict(version="B1-holdout-v1", groups=groups,
-                            allowed={fid: ["week_02"] for fid in ids})
-                path.write_text(json.dumps(data))
-                return path, sha256(path.read_bytes()).hexdigest()
-            ids = ["3_1", "1_7", "1_8", "1_9", "1_2"]
-            (folder / "labels_template.jsonl").write_text("\n".join(
-                json.dumps(dict(fruit_id=f, week="week_02", co_review="B" if f == "1_9" else None))
-                for f in ids))
+    def test_normal_query_iterator(self):
+        for queries in (iter([]), iter(["2_1"]), "2_1"):
             with self.assertRaises(ValueError):
-                Scope.from_files(folder, iter([]), 1, 3, "test")
-            a = policy(folder / "a", ["3_1", "1_7", "1_2"])
-            b = policy(folder / "b", ["3_1", "1_7"])
-            self.assertEqual(Scope.from_files(folder, [a, b], 1, 3, "test").permitted, {("1_7", "week_02")})
-            for file in ((a[0], "bad"), policy(folder / "c", ids[:3]),
-                         policy(folder / "d", ["1_7", "1_9"])):
-                with self.assertRaises(ValueError):
-                    Scope.from_files(folder, [file], 1, 3, "test")
+                self.fit(query_fruits=queries)
+        self.assertEqual(self.fit().audit, self.fit(query_fruits=iter(["6_1"])).audit)
 
-    def test_index_excludes_before_loading(self):
-        row = dict(fruit_id="1_1", week="week_02", path="week_02__1_1.npz", role="train",
-                   status="ready", is_pilot=False, support=[dict(fruit_id="4_7", week="week_01")])
-        scope = replace(self.scope, config=fingerprint({}))
-        index = dict(entries=[row, dict(fruit_id="4_5", week="week_02")],
-                     config={}, fold=1, cutoff=6, config_sha256=scope.config)
-        self.assertEqual(selected_entries(index, scope), [row])
-        for updates in (dict(path="../x.npz"), dict(is_pilot=True), dict(status="review"),
-                        dict(support=[dict(fruit_id="1_1", week="week_01")]),
-                        dict(support=[dict(fruit_id="4_5", week="week_03")])):
-            with self.assertRaises(ValueError):
-                selected_entries(dict(index, entries=[dict(row, **updates)]), scope)
+    def test_constant_and_collinear_vectors(self):
+        direction = self.rows[0].patches[0].astype(np.float32)
+        for scale in (np.ones(12), np.arange(1, 13)):
+            flat = replace(self.rows[0], patches=direction * scale[:, None])
+            with self.assertRaisesRegex(ValueError, "有效变化"):
+                self.fit([flat], rank=1)
 
     def test_d2_coordinates_and_padding(self):
         scope = replace(self.scope, permitted=frozenset([("8_7", "week_04"), ("8_7", "week_06")]))
@@ -149,6 +126,170 @@ class TestNormal(unittest.TestCase):
         last["residual_xy"] = xy[::-1]
         with self.assertRaises(ValueError):
             pack_history(frames, ["8_7"], 6)
+
+
+class TestA2Cache(unittest.TestCase):
+    """完全合成的 A1 计划、两份白名单和一个 A2 帧，不依赖机器上的真实协议。"""
+
+    def write_json(self, name, value):
+        path = self.root / name
+        path.write_text(json.dumps(value))
+        return str(path), sha256(path.read_bytes()).hexdigest()
+
+    def policy(self, name, ids):
+        return self.write_json(name, dict(version="B1-holdout-v1", groups=self.groups,
+                                          allowed={f: ["week_03"] for f in ids}))
+
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.groups = [[7, 3], [9, 4], [8, 2], [10, 1], [5, 6]]
+        _, groups_sha = self.write_json("folds.json", self.groups)
+        self.write_json("targets_11_14.jsonl", dict(fruit_id="1_8", week="week_11"))
+        items = {}
+        for t in range(1, 11):
+            for i in range(1, 5):
+                w = "week_04" if t == 2 else "week_03"
+                items[f"{w}__{t}_{i}"] = dict(tree=t, role="support" if i == 1 else "evaluation",
+                                               image_sha256="d"*64, mask_sha256="c"*64)
+        folds = [{role: [k for k, item in items.items() if item["role"] == role and
+                         (item["tree"] in held) == (role == "evaluation")]
+                  for role in ("support", "evaluation")} for held in self.groups]
+        self.plan = dict(items=items, folds=folds, seed=17, per_tree=3)
+        plan, frozen_sha = self.write_json("a1.json", self.plan)
+        self.pins = dict(a1_plan=plan, a1_plan_sha256=frozen_sha, frozen_sha256=frozen_sha)
+        records = [dict(fruit_id=k.split("__")[1], week=k.split("__")[0], co_review=None)
+                   for k in items]
+        self.ids = ["3_7", "1_7", "1_6"]
+        records.extend(dict(fruit_id=f, week="week_03", co_review="B" if f == "1_9" else None)
+                       for f in self.ids + ["1_9"])
+        (self.root / "labels_template.jsonl").write_text("\n".join(map(json.dumps, records)))
+        self.policies = [self.policy("old", self.ids), self.policy("new", self.ids[:2])]
+        self.config = dict(groups_sha256=groups_sha, frozen_sha256=frozen_sha, revision="visual-v2",
+                           views=["full", "TL", "TR", "BL", "BR"], local_fraction=.6, image_size=512,
+                           patch_size=16, feature_dim=1024, valid_min_fraction=.5)
+        support = [dict(fruit_id=k.split("__")[1], week=k.split("__")[0])
+                   for k in folds[0]["support"] if k.startswith("week_03")]
+        self.row = dict(fruit_id="1_7", week="week_03", path="week_03__1_7.npz", role="train",
+                        status="ready", is_pilot=False, support=support, sha256="0"*64)
+        self.index = dict(schema=1, entries=[self.row, dict(fruit_id="1_6", week="week_03")],
+                          weights_sha256=WEIGHT_SHA256, config=self.config,
+                          config_sha256=fingerprint(self.config), fold=1, cutoff=3, groups_sha256=groups_sha)
+
+    def scope(self, policies=None, **overrides):
+        return Scope.from_files(self.root, self.policies if policies is None else policies, 1, 3,
+                                fingerprint(self.config), **dict(self.pins, **overrides))
+
+    def test_intersection_and_pins(self):
+        scope = self.scope()
+        self.assertEqual(scope.permitted, {("1_7", "week_03")})
+        self.assertEqual(len(scope.support), 8)
+        self.assertEqual(scope, self.scope(self.policies[::-1]))
+        # 重排 JSON 后摘要不同，但版本内容相同。
+        same = self.policy("reordered", self.ids[::-1])
+        for policies in (iter([]), self.policies[:1], [self.policies[0], same],
+                         [self.policies[0], (self.policies[1][0], "bad")]):
+            with self.assertRaises(ValueError):
+                self.scope(policies)
+        for fruit in ("1_1", "1_2", "1_8", "1_9", "8_99"):
+            with self.subTest(fruit=fruit), self.assertRaises(ValueError):
+                self.scope([self.policies[0], self.policy("bad", ["1_7", fruit])])
+        # 两版如果仅在留出树上不同，仍应先区分版本再取本折交集。
+        combined = self.scope([self.policies[1], self.policy("no-held", ["1_7"])])
+        self.assertEqual(combined.permitted, scope.permitted)
+
+    def test_strict_a1_and_legacy_scope(self):
+        for options in (dict(a1_plan_sha256="e"*64), dict(frozen_sha256="a"*64)):
+            with self.assertRaises(ValueError):
+                self.scope(**options)
+        plan = deepcopy(self.plan)
+        plan["folds"][1]["support"].pop()
+        path, pin = self.write_json("invalid", plan)
+        with self.assertRaisesRegex(ValueError, "验收树"):
+            self.scope(a1_plan=path, a1_plan_sha256=pin, frozen_sha256=pin)
+        for item in self.plan["items"].values():
+            del item["image_sha256"], item["mask_sha256"]
+        path, pin = self.write_json("rebuilt", self.plan)
+        with self.assertRaisesRegex(ValueError, "冻结"):
+            self.scope(a1_plan=path, a1_plan_sha256=pin, frozen_sha256=pin)
+        scope = self.scope(a1_plan=path, a1_plan_sha256=pin, reconstructed_for_smoke=True)
+        self.assertEqual(selected_entries(self.index, scope), [self.row])
+        with self.assertRaisesRegex(ValueError, "重建"):
+            fit_normal([], scope, query_fruits=["1_7"], through=1)
+
+    def test_index_excludes_before_loading(self):
+        self.assertEqual(selected_entries(self.index, self.scope()), [self.row])
+        for updates in (dict(path="../x.npz"), dict(is_pilot=True), dict(status="review"),
+                        dict(sha256="bad"), dict(role="eval")):
+            with self.assertRaises(ValueError):
+                selected_entries(dict(self.index, entries=[dict(self.row, **updates)]), self.scope())
+
+    def test_duplicate_missing_unapproved_and_future_support(self):
+        refs = self.row["support"]
+        for bad in ([*refs, refs[0]], refs[:-1], [refs[0]]*len(refs),
+                    *[[dict(fruit_id=f, week=w), *refs[1:]] for f, w in
+                      (("3_1", "week_03"), ("2_1", "week_04"), ("8_99", "week_03"),
+                       ("1_9", "week_03"), ("1_7", "week_03"), ("1_2", "week_03"))]):
+            with self.subTest(first=bad[0]), self.assertRaisesRegex(ValueError, "支持图"):
+                selected_entries(dict(self.index, entries=[dict(self.row, support=bad)]), self.scope())
+
+    def test_independently_pinned_versions(self):
+        for change in (dict(groups_sha256="d"*64), dict(config_sha256="e"*64),
+                       dict(weights_sha256="3"*64), dict(fold=True), dict(schema=2)):
+            with self.assertRaises(ValueError):
+                selected_entries(dict(self.index, **change), self.scope())
+        for key in ("groups_sha256", "frozen_sha256", "allowlist_sha256"):
+            # 即使同步更新外层配置摘要，仍要与独立的折、冻结清单和许可校验。
+            config = dict(self.config, **{key: "e"*64})
+            digest = fingerprint(config)
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                selected_entries(dict(self.index, config=config, config_sha256=digest),
+                                 replace(self.scope(), config=digest))
+
+    @staticmethod
+    def arrays(boxes):
+        coords = np.empty((5, 1024, 2), np.float32)
+        for i, (x0, y0, x1, y1) in enumerate(boxes):
+            for k in range(1024):
+                y, x = divmod(k, 32)
+                coords[i, k] = x0 + (x+.5)*(x1-x0)/32, y0 + (y+.5)*(y1-y0)/32
+        mask = np.zeros((5, 1024), bool)
+        mask[0, 0] = mask[1, 3] = True
+        return dict(boxes=np.asarray(boxes, np.int32), coords=coords, valid=mask,
+                    coverage=mask.astype(np.float32), image_hw=np.array([96, 128], np.int32),
+                    global_cls=np.ones(1024, np.float16), patches=np.ones((5, 1024, 1024), np.float16))
+
+    def run_smoke(self, boxes, change=None, weights=WEIGHT_SHA256):
+        arrays = self.arrays(boxes)
+        arrays.update(key="week_03__1_7", fold=1, cutoff=3,
+                      weights_sha256=weights, config_sha256=fingerprint(self.config))
+        if change:
+            change(arrays)
+        path = self.root / self.row["path"]
+        np.savez_compressed(path, **arrays)
+        self.row["sha256"] = sha256(path.read_bytes()).hexdigest()
+        self.index["weights_sha256"] = weights
+        _, pin = self.write_json("index.json", self.index)
+        pins = dict(self.pins, config_sha256=fingerprint(self.config), index_sha256=pin,
+                    policies=self.policies, permitted_keys_sha256=fingerprint([("1_7", "week_03")]))
+        return smoke(self.root, self.root, pins, self.root / f"out-{pin}")
+
+    def test_full_grid_before_mask_even_when_coordinates_move_with_boxes(self):
+        # 全果 101 × 77，向上取整后四角 61 × 47。
+        boxes = [(2, 4, 103, 81), (2, 4, 63, 51), (42, 4, 103, 51),
+                 (2, 34, 63, 81), (42, 34, 103, 81)]
+        self.assertEqual(self.run_smoke(boxes)["valid"], 2)
+        with self.assertRaisesRegex(ValueError, "四角"):
+            self.run_smoke([boxes[0], boxes[2], boxes[1], *boxes[3:]])
+        with self.assertRaisesRegex(ValueError, "全网格"):
+            self.run_smoke(boxes, lambda a: a["coords"].__setitem__((4, 999, 0), 0))
+        with self.assertRaisesRegex(ValueError, "权重"):
+            self.run_smoke(boxes, weights="b"*64)
+        with self.assertRaisesRegex(ValueError, "帧版本"):
+            self.run_smoke(boxes, lambda a: a.update(fold=True))
+        with self.assertRaisesRegex(ValueError, "数值"):
+            self.run_smoke(boxes, lambda a: a["patches"].__setitem__((3, 0, 0), np.nan))
 
 
 if __name__ == "__main__":

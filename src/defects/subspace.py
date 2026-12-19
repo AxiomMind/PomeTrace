@@ -1,5 +1,5 @@
 """B2 果皮异常基线。复核通过的训练块按果均衡抽样，残差不代表病害概率。"""
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from hashlib import sha256
 import json
@@ -25,8 +25,70 @@ def tree(fid):
 
 
 def fingerprint(value):
-    raw = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+    raw = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
     return sha256(raw).hexdigest()
+
+
+def parse_json(raw):
+    def unique(pairs):
+        out = dict(pairs)
+        require(len(out) == len(pairs), "JSON 字段重复")
+        return out
+    return json.loads(raw, object_pairs_hook=unique)
+
+
+def valid_sha(value):
+    return isinstance(value, str) and bool(re.fullmatch(r"[0-9a-f]{64}", value))
+
+
+def _groups(groups):
+    require(isinstance(groups, list) and len(groups) == 5
+            and all(isinstance(g, list) and len(g) == 2 for g in groups)
+            and all(type(t) is int for g in groups for t in g)
+            and sorted(sum(groups, [])) == list(range(1, 11)), "树折配置无效")
+    return groups
+
+
+def _protocol_keys(protocol, name, targets=False):
+    keys, pilot = set(), set()
+    for line in (protocol / name).read_bytes().splitlines():
+        row = parse_json(line)
+        fid, w = row["fruit_id"], row["week"]
+        tree(fid)
+        require(isinstance(w, str) and re.fullmatch(r"week_(?:0[1-9]|1[0-4])", w)
+                and (fid, w) not in keys, "协议果周重复或无效")
+        if targets:
+            require(int(w[-2:]) > 10, "预测目标周次无效")
+        elif row["co_review"] is not None:
+            pilot.add(fid)
+        keys.add((fid, w))
+    require(keys, "空协议")
+    return keys, pilot
+
+
+def _a1_keys(plan, groups, valid, blocked, fold, reconstructed):
+    """A1 支持和验收整果都不在开发名单。另行从 A1 计划验证分折和支持键。"""
+    require(plan.get("seed") == 17 and plan.get("per_tree") == 3
+            and len(plan["folds"]) == 5, "A1 计划参数错误")
+    all_fruits, items = set(), plan["items"]
+    for key, row in items.items():
+        w, fid = key.split("__")
+        require(week_number(w) <= 10 and (fid, w) in valid and fid not in blocked
+                and fid not in all_fruits and type(row["tree"]) is int and tree(fid) == row["tree"]
+                and row["role"] in ("support", "evaluation"), "A1 重复、越界、混入试标或角色错误")
+        if not reconstructed:
+            require(valid_sha(row.get("image_sha256")) and valid_sha(row.get("mask_sha256")),
+                    "正式 A1 冻结文件须含图像和掩膜摘要")
+        all_fruits.add(fid)
+    for role, count in (("support", 1), ("evaluation", 3)):
+        trees = {k: r["tree"] for k, r in items.items() if r["role"] == role}
+        require(Counter(trees.values()) == {t: count for t in range(1, 11)}, "A1 每树配额不符")
+        for held, split in zip(groups, plan["folds"]):
+            expected = {k for k, t in trees.items() if (t in held) == (role == "evaluation")}
+            require(isinstance(split[role], list) and sorted(split[role]) == sorted(expected),
+                    "A1 支持/验收树不符合协议")
+    supports = frozenset(tuple(k.split("__")[::-1]) for k in plan["folds"][fold-1]["support"])
+    return all_fruits, supports
 
 
 @dataclass(frozen=True)
@@ -38,42 +100,63 @@ class Scope:
     targets: frozenset
     permitted: frozenset
 
+    support: frozenset = frozenset()
+    groups_sha256: str = ""
+    frozen_sha256: str = ""
+    allowlist_sha256: str = ""
+    reconstructed: bool = False
+
     @classmethod
-    def from_files(cls, protocol, policies, fold, origin, config):
-        """逐键取许可交集，同时核对协议分折、试标和预测目标。摘要由交接方单独提供。"""
+    def from_files(cls, protocol, policies, fold, origin, config, *, a1_plan=None,
+                   a1_plan_sha256=None, frozen_sha256=None, reconstructed_for_smoke=False):
+        """核对独立摘要。过渡期须使用两份不同的许可，重建 A1 计划只供历史联调。"""
         policies = tuple(policies or ())
-        protocol = Path(protocol)
-        groups = json.loads((protocol / "folds.json").read_bytes())
-        require(len(groups) == 5 and all(len(g) == 2 for g in groups)
-                and sorted(sum(groups, [])) == list(range(1, 11)), "树折配置无效")
         require(type(fold) is int and 1 <= fold <= 5 and type(origin) is int
-                and 1 <= origin <= 10 and config and policies, "缺少有效折、起点、特征版本或许可")
+                and 1 <= origin <= 10 and valid_sha(config) and len(policies) >= 2,
+                "缺少有效折、起点、特征版本或双许可")
+        require(a1_plan and valid_sha(a1_plan_sha256) and valid_sha(frozen_sha256)
+                and type(reconstructed_for_smoke) is bool
+                and (reconstructed_for_smoke or a1_plan_sha256 == frozen_sha256), "缺少 A1 独立凭据")
+        protocol = Path(protocol)
+        groups_raw = (protocol / "folds.json").read_bytes().replace(b"\r\n", b"\n")
+        groups_sha = sha256(groups_raw).hexdigest()
+        groups = _groups(parse_json(groups_raw))
         held = frozenset(groups[fold-1])
-
-        def records(name):
-            return [json.loads(line) for line in (protocol / name).read_bytes().splitlines()]
-
-        targets = frozenset(r["fruit_id"] for r in records("targets_11_14.jsonl"))
-        original = records("labels_template.jsonl")
-        pilot = {r["fruit_id"] for r in original if r["co_review"]}
-        valid = {(r["fruit_id"], r["week"]) for r in original}
-        allowed = set(valid)
+        target_keys, _ = _protocol_keys(protocol, "targets_11_14.jsonl", targets=True)
+        targets = frozenset(fid for fid, _ in target_keys)
+        valid, pilot = _protocol_keys(protocol, "labels_template.jsonl")
+        require(targets.isdisjoint(fid for fid, _ in valid), "目标果不能进入开发协议")
+        raw = Path(a1_plan).read_bytes()
+        require(sha256(raw).hexdigest() == a1_plan_sha256, "A1 计划摘要错误")
+        a1, support = _a1_keys(parse_json(raw), groups, valid, targets | pilot, fold,
+                               reconstructed_for_smoke)
+        excluded = targets | pilot | a1
+        versions = {}
         for path, expected in policies:
             raw = Path(path).read_bytes()
             require(sha256(raw).hexdigest() == expected, "开发许可摘要不符")
-            data = json.loads(raw)
-            require(data["groups"] == groups and data["version"] == "B1-holdout-v1", "许可版本或折不符")
+            data = parse_json(raw)
+            require(_groups(data["groups"]) == groups and data["version"] == "B1-holdout-v1"
+                    and isinstance(data["allowed"], dict), "许可版本或折不符")
             selected = set()
             for fid, weeks in data["allowed"].items():
-                require(fid not in targets | pilot and weeks and len(weeks) == len(set(weeks)),
-                        "许可混入试标、目标果或周次重复")
+                tree(fid)
+                require(fid not in excluded and isinstance(weeks, list) and weeks,
+                        "许可混入试标、A1、目标果或有空周次")
                 for w in weeks:
-                    require((fid, w) in valid, "许可超出协议")
-                    if week_number(w) <= origin and tree(fid) not in held:
-                        selected.add((fid, w))
-            allowed.intersection_update(selected)
-        require(allowed, "无可用训练键")
-        return cls(fold, origin, config, held, targets, frozenset(allowed))
+                    week_number(w)
+                    require((fid, w) in valid and (fid, w) not in selected, "许可超出协议或重复")
+                    selected.add((fid, w))
+            keys = frozenset(selected)
+            require(keys not in versions, "不能重复使用相同内容的白名单")
+            versions[keys] = expected
+        # 在折/周过滤前比较完整内容，避免合法的两版在当前折筛选后恰好相同。
+        allowed = frozenset((f, w) for f, w in frozenset.intersection(*versions)
+                            if tree(f) not in held and week_number(w) <= origin)
+        require(allowed, "本折无可用训练键")
+        context = [fold, origin, groups_sha, frozen_sha256, sorted(versions.values())]
+        return cls(fold, origin, config, held, targets, allowed, support, groups_sha,
+                   frozen_sha256, fingerprint(context), reconstructed_for_smoke)
 
     def check(self, fid, week):
         require((fid, week) in self.permitted and tree(fid) not in self.held
@@ -131,6 +214,11 @@ class NormalSpace:
 
 def fit_normal(frames, scope, *, query_fruits, through, rank=16, per_fruit=256, seed=17):
     """每颗果贡献相同数量。through 不晚于待处理最早图像周，输入必须全部合格。"""
+    require(not scope.reconstructed, "重建的 A1 只允许历史联调，禁止真实正常库拟合")
+    require(query_fruits is not None and not isinstance(query_fruits, (str, bytes)), "查询果须为集合")
+    query_fruits = frozenset(query_fruits)
+    for fid in query_fruits:
+        tree(fid)
     require(type(through) is int and 1 <= through <= scope.origin and query_fruits
             and type(rank) is int and rank > 0 and type(per_fruit) is int and per_fruit > 0,
             "需要查询果、合法截止周、正秩及抽样上限")
@@ -139,7 +227,8 @@ def fit_normal(frames, scope, *, query_fruits, through, rank=16, per_fruit=256, 
     for r in sorted(frames, key=lambda r: (r.fruit_id, r.week)):
         key = r.fruit_id, r.week
         scope.check(*key)
-        require((r.fold, r.origin, r.config) == (scope.fold, scope.origin, scope.config)
+        require(type(r.fold) is int and type(r.origin) is int
+                and (r.fold, r.origin, r.config) == (scope.fold, scope.origin, scope.config)
                 and key not in seen and r.fruit_id not in query_fruits and week_number(r.week) <= through,
                 "重复帧、查询果、时间或版本冲突")
         require(r.reviewed is True and r.training_allowed is True and type(r.stage) is int
@@ -158,6 +247,8 @@ def fit_normal(frames, scope, *, query_fruits, through, rank=16, per_fruit=256, 
         selected.append(x[chosen])
     x = unit(np.concatenate(selected))
     require(rank < min(x.shape), "样本量或维度不足")
+    # 全部向量相同（含仅尺度不同）时，float32 累加舍入可制造虚假的秩 1。
+    require(np.ptp(x, axis=0).max() > 8 * np.finfo(x.dtype).eps, "正常库缺少有效变化")
     mean = x.mean(0)
     _, values, axes = np.linalg.svd(x - mean, full_matrices=False)
     require(values[rank-1] > values[0] * max(x.shape) * np.finfo(x.dtype).eps, "正常库有效秩不足")

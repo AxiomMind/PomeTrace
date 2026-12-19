@@ -8,58 +8,124 @@ from pathlib import Path
 
 import numpy as np
 
-from .subspace import NormalFrame, Scope, fingerprint, fit_normal, require, tree, week_number
+from .subspace import (NormalFrame, Scope, fingerprint, fit_normal, parse_json,
+                       require, tree, valid_sha, week_number)
+
+# 与 A2 5a49200 的 src.vision.insid3_backend.WEIGHT_SHA256 同步。这里核对版本声明。
+WEIGHT_SHA256 = "8aa4cbddda325040fc78db2c272754af6ebe8ff2c55f6ec4f1964d8890f66035"
+ARRAYS = {
+    "patches": ((5, 1024, 1024), np.float16),
+    "coords": ((5, 1024, 2), np.float32),
+    "valid": ((5, 1024), np.bool_),
+    "coverage": ((5, 1024), np.float32),
+    "boxes": ((5, 4), np.int32),
+    "image_hw": ((2,), np.int32),
+    "global_cls": ((1024,), np.float16),
+}
+
+
+def _check_versions(index, scope):
+    for name, version in (("schema", 1), ("fold", scope.fold), ("cutoff", scope.origin)):
+        require(type(index.get(name)) is int and index[name] == version, "A2 索引折、截止周或版本错误")
+    config = index.get("config")
+    require(index.get("weights_sha256") == WEIGHT_SHA256, "A2 权重声明与约定不符")
+    require(isinstance(config, dict) and fingerprint(config) == index.get("config_sha256") == scope.config
+            and valid_sha(scope.groups_sha256) and valid_sha(scope.frozen_sha256)
+            and config.get("groups_sha256") == index.get("groups_sha256") == scope.groups_sha256
+            and config.get("frozen_sha256") == scope.frozen_sha256, "配置、内外折摘要或 A1 摘要不符")
+    require(config.get("views") == ["full", "TL", "TR", "BL", "BR"]
+            and config.get("local_fraction") == .6 and config.get("image_size") == 512
+            and config.get("patch_size") == 16 and config.get("feature_dim") == 1024
+            and config.get("valid_min_fraction") == .5, "A2 网格配置不符")
+    legacy = config.get("revision") == "visual-v2"
+    require(not scope.reconstructed or legacy, "重建计划只能复查历史 visual-v2")
+    require(valid_sha(scope.allowlist_sha256) and
+            (config.get("allowlist_sha256") == scope.allowlist_sha256
+             or (legacy and "allowlist_sha256" not in config)), "A2 双许可摘要不符")
+
+
+def _check_entry(row, scope):
+    fid, w = row["fruit_id"], row["week"]
+    scope.check(fid, w)
+    require(row.get("role") == "train" and row.get("status") == "ready" and row.get("is_pilot") is False
+            and row.get("path") == f"{w}__{fid}.npz" and valid_sha(row.get("sha256")),
+            "样本角色、路径或摘要无效")
+    refs = row.get("support")
+    require(isinstance(refs, list) and refs and all(isinstance(r, dict) for r in refs),
+            "缺少支持图清单")
+    actual = [(r.get("fruit_id"), r.get("week")) for r in refs]
+    expected = {(f, week) for f, week in scope.support if f != fid and week <= w}
+    require(all(isinstance(f, str) and isinstance(week, str) for f, week in actual)
+            and len(actual) == len(expected) and set(actual) == expected,
+            "支持图重复、缺失或与 A1 本折截止周的异果支持集不符")
 
 
 def selected_entries(index, scope):
-    require((index["fold"], index["cutoff"], index["config_sha256"]) ==
-            (scope.fold, scope.origin, scope.config) and
-            fingerprint(index["config"]) == scope.config, "A2 索引版本不符")
+    _check_versions(index, scope)
     seen, selected = set(), []
     for row in index["entries"]:
         fid, w = row["fruit_id"], row["week"]
+        tree(fid)
         key = fid, w
-        require(key not in seen, "索引重复")
+        require(week_number(w) <= scope.origin and key not in seen, "索引周次越界或重复")
         seen.add(key)
-        if key not in scope.permitted:  # 预留整果禁止打开特征
+        if key not in scope.permitted:  # 在打开任何 NPZ 之前排除预留整果
             continue
-        scope.check(fid, w)
-        require(row["role"] == "train" and row["status"] == "ready" and row["is_pilot"] is False
-                and row["path"] == f"{w}__{fid}.npz" and row["support"], "样本或路径不可用")
-        for ref in row["support"]:
-            other = ref["fruit_id"]
-            require(tree(other) not in scope.held and other not in scope.targets and other != fid
-                    and week_number(ref["week"]) <= week_number(w), "支持图使用了同果、目标、留出树或未来图")
+        _check_entry(row, scope)
         selected.append(row)
     require(selected, "没有获准的联调帧")
     return selected
 
 
+def _check_grid(arrays):
+    """先复建五个框及全网格，再应用掩码。无效格点也不能掩盖视图错位。"""
+    for name, (shape, dtype) in ARRAYS.items():
+        a = arrays[name]
+        require(a.shape == shape and a.dtype == dtype and
+                (a.dtype.kind != "f" or np.isfinite(a).all()), f"A2 {name} 形状、类型或数值错误")
+    h, w = arrays["image_hw"]
+    boxes = arrays["boxes"]
+    left, top, right, bottom = boxes[0].tolist()
+    require(0 <= left < right <= w and 0 <= top < bottom <= h, "全果框越界")
+    dw = (3 * (right - left) + 4) // 5
+    dh = (3 * (bottom - top) + 4) // 5
+    quadrants = [(x, y, x+dw, y+dh) for y in (top, bottom-dh) for x in (left, right-dw)]
+    require(np.array_equal(boxes[1:], quadrants), "四角裁剪须按左上、右上、左下、右下排列")
+    row, col = np.divmod(np.arange(1024), 32)
+    offsets = (np.column_stack((col, row)) + .5) / 32
+    lo, hi = boxes[:, None, :2], boxes[:, None, 2:]
+    centres = lo + offsets * (hi - lo)
+    require(np.array_equal(centres.astype(np.float32), arrays["coords"]), "全网格坐标错位")
+    mask, cover = arrays["valid"], arrays["coverage"]
+    require(mask[0].any() and ((0 <= cover) & (cover <= 1)).all()
+            and np.array_equal(cover >= .5, mask), "无效覆盖率或掩码")
+
+
 def read_frame(root, row, index, scope):
+    # 直接调用时也须核对版本和支持图，避免绕开 selected_entries。
+    _check_versions(index, scope)
+    _check_entry(row, scope)
+    require(row in index["entries"], "待读条目不在已核对的 A2 索引")
     fid, w = row["fruit_id"], row["week"]
-    scope.check(fid, w)
-    file = root / f"{w}__{fid}.npz"
+    file = root / row["path"]
     require(not file.is_symlink(), "拒绝缓存文件重定向")
     raw = file.read_bytes()
     require(sha256(raw).hexdigest() == row["sha256"], "A2 帧摘要错误")
-    with np.load(BytesIO(raw), allow_pickle=False) as z:
-        for k, v in dict(key=f"{w}__{fid}", fold=scope.fold, cutoff=scope.origin,
-                         weights_sha256=index["weights_sha256"], config_sha256=scope.config).items():
-            require(z[k].shape == () and z[k].item() == v, "A2 帧版本错误")
-        mask, cover = z["valid"], z["coverage"]
-        require(mask.shape == (5, 1024) and mask.dtype == np.bool_ and mask[0].any()
-                and ((0 <= cover) & (cover <= 1)).all()
-                and np.array_equal(cover >= .5, mask), "无效覆盖率或掩码")
-        patches, coords, boxes = z["patches"], z["coords"], z["boxes"]
-        require(patches.shape == (5, 1024, 1024) and patches.dtype == np.float16
-                and boxes.shape == (5, 4) and coords.shape == (5, 1024, 2), "A2 形状错误")
-        view, cell = np.nonzero(mask)
-        pos = np.column_stack([cell % 32, cell // 32])
-        lo, hi = boxes[view, :2], boxes[view, 2:]
-        expected = lo + (pos + .5) / 32 * (hi - lo)
-        require((hi > lo).all() and (lo >= 0).all() and (hi <= z["image_hw"][::-1]).all()
-                and np.array_equal(expected.astype(np.float32), coords[view, cell]), "坐标错位")
-        return patches[view, cell], np.column_stack((view, cell, coords[view, cell])).astype(np.float32)
+    meta = dict(key=f"{w}__{fid}", fold=scope.fold, cutoff=scope.origin,
+                weights_sha256=WEIGHT_SHA256, config_sha256=scope.config)
+    archive = np.load(BytesIO(raw), allow_pickle=False)
+    require(isinstance(archive, np.lib.npyio.NpzFile), "A2 需要 NPZ 文件")
+    with archive as z:
+        names = ARRAYS.keys() | meta.keys()
+        require(len(z.files) == len(names) and set(z.files) == names, "NPZ 字段重复、缺失或多余")
+        for k, v in meta.items():
+            value = z[k]
+            require(value.shape == () and type(value.item()) is type(v) and value.item() == v, "A2 帧版本错误")
+        arrays = {k: z[k] for k in ARRAYS}
+    _check_grid(arrays)
+    view, cell = np.nonzero(arrays["valid"])
+    xy = np.column_stack((view, cell, arrays["coords"][view, cell])).astype(np.float32)
+    return arrays["patches"][view, cell], xy
 
 
 def d2_frame(patches, xy, *, fruit_id, week, support_max_week, scope, space, version,
@@ -135,13 +201,15 @@ def synthetic_space(scope, query_fruits, seed):
 
 def smoke(root, protocol, pins, out, seed=17):
     """读取受限联调包，按私有交接摘要验证输入。仅写到新的输出目录。"""
+    require(not (root / "index.json").is_symlink(), "拒绝重定向的索引")
     raw = (root / "index.json").read_bytes()
     require(sha256(raw).hexdigest() == pins["index_sha256"], "索引摘要错误")
-    index = json.loads(raw)
-    require(sha256((protocol / "folds.json").read_bytes().replace(b"\r\n", b"\n")).hexdigest()
-            == index["groups_sha256"], "A2 分折不符")
+    index = parse_json(raw)
     scope = Scope.from_files(protocol, pins["policies"], index["fold"], index["cutoff"],
-                             index["config_sha256"])
+                             pins.get("config_sha256"), a1_plan=pins.get("a1_plan"),
+                             a1_plan_sha256=pins.get("a1_plan_sha256"),
+                             frozen_sha256=pins.get("frozen_sha256"),
+                             reconstructed_for_smoke=pins.get("reconstructed_for_smoke", False))
     selected = selected_entries(index, scope)
     keys = [(r["fruit_id"], r["week"]) for r in selected]
     require(fingerprint(keys) == pins["permitted_keys_sha256"], "联调交集与预先核对范围不同")
@@ -175,7 +243,9 @@ def smoke(root, protocol, pins, out, seed=17):
                    frames=len(selected), fruits=len(fruits), valid=int(batch["valid"].sum()),
                    masked=int((~batch["valid"]).sum()), visible=visible.sum(0).tolist(),
                    complete=int(visible.all(1).sum()), shape=list(batch["residual"].shape),
-                   synthetic_bank=True, training_allowed=False, labels_used=False)
+                   synthetic_bank=True, training_allowed=False, labels_used=False,
+                   allowlist_sha256=scope.allowlist_sha256, a1_reconstructed=scope.reconstructed,
+                   weights_checked=True, geometry_checked=True)
     (out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     files = [p for p in out.rglob("*") if p.is_file()]
     with (out / "SHA256SUMS").open("x") as sums:
@@ -191,4 +261,4 @@ if __name__ == "__main__":
     cli.add_argument("--protocol", type=Path, default=Path("protocol"))
     cli.add_argument("--out", type=Path, required=True)
     args = cli.parse_args()
-    print(smoke(args.input, args.protocol, json.loads(args.pins.read_bytes()), args.out))
+    print(smoke(args.input, args.protocol, parse_json(args.pins.read_bytes()), args.out))
