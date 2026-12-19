@@ -1,0 +1,143 @@
+{
+  "task": "B2",
+  "commit": "a1c7560e26e821d3aeef89d17c8b2743bde7ea6a",
+  "command": "python -m src.defects.selfcheck --out local/synthetic && python -m src.defects.bridge --input local/a2 --pins local/pins-reviewed.json --out local/bridge && python src/defects/check_bridge.py --bundle local/bridge --d2 ../PomeTrace-D2 && python -m unittest discover -s src/defects -p 'test_*.py' && python tools/check.py && python tools/test_seed.py",
+  "environment": "Python 3.11.18, NumPy 2.4.6, PyTorch 2.16.0 CPU. A2 v2 frozen inputs, no encoder weights loaded.",
+  "split": "F1 / W10, A2 v2. Excluded two entire reserved fruits. No approved training or scoring labels. Five-fold checks use only synthetic vectors.",
+  "seed": 17,
+  "synthetic_seeds": [
+    17,
+    29,
+    43
+  ],
+  "metrics": {
+    "bridge": {
+      "fold": 1,
+      "origin": 10,
+      "seed": 17,
+      "input_frames": 20,
+      "frames": 14,
+      "fruits": 6,
+      "valid": 59867,
+      "masked": 22591,
+      "visible": [
+        4,
+        4,
+        6
+      ],
+      "complete": 4,
+      "shape": [
+        6,
+        3,
+        4581,
+        1
+      ],
+      "synthetic_bank": true,
+      "training_allowed": false,
+      "labels_used": false,
+      "a1_reconstructed": true,
+      "geometry_checked": true,
+      "weight_digest_declaration_checked": true
+    },
+    "algebra": {
+      "synthetic": true,
+      "checks": 15,
+      "max_abs_error": 2.178438904820723e-07,
+      "per_bank": 60,
+      "rank": 8,
+      "training_allowed": false
+    },
+    "d2": {
+      "source": "ca381f1d613aa4dc80b3a5dd74dd1bf076317aac",
+      "version": "b2-interface-only",
+      "frames": 14,
+      "fruits": 6,
+      "blocks": 59867,
+      "checked_both_switches": true,
+      "frame_and_coordinate_mismatches": 0,
+      "batches": {
+        "history": {
+          "shape": [
+            4,
+            3,
+            4581,
+            1025
+          ],
+          "blocks": 51551,
+          "padding": 3421,
+          "residual": false
+        },
+        "defects": {
+          "shape": [
+            4,
+            3,
+            4581,
+            1025
+          ],
+          "blocks": 51551,
+          "padding": 3421,
+          "residual": true
+        },
+        "full": {
+          "shape": [
+            4,
+            3,
+            4581,
+            1025
+          ],
+          "blocks": 51551,
+          "padding": 3421,
+          "residual": true
+        },
+        "last": {
+          "shape": [
+            6,
+            1,
+            4327,
+            1025
+          ],
+          "blocks": 25460,
+          "padding": 502,
+          "residual": false
+        }
+      },
+      "complete_histories": 4,
+      "w10_only": 2,
+      "weather": "synthetic zeros",
+      "used_labels": false,
+      "training": false
+    },
+    "padding": {
+      "shape": [
+        6,
+        3,
+        4581,
+        1
+      ],
+      "visible": [
+        4,
+        4,
+        6
+      ],
+      "valid": 59867,
+      "masked": 22591,
+      "missing": 4,
+      "all_scratch_unknown": true,
+      "masked_residual_zero": true,
+      "frame_mismatches": 0
+    },
+    "formal_samples": 0,
+    "revalidation": {
+      "unit_tests": 26,
+      "synthetic_runs": 15,
+      "unchanged_npz_files": 15,
+      "unchanged_npz_arrays": 201,
+      "full_frozen_a1_verified": false,
+      "transition_policy_count": 2,
+      "checked_scope_windows": 50,
+      "policy_order_invariant": true,
+      "invalid_policy_inputs_rejected": 5
+    }
+  },
+  "limitations": "Synthetic normal bank, interface checks only. Two single-frame histories cannot enter the D2 three-frame reader. No disease or scratch performance estimates. A1 uses a pinned reconstructed plan for this historical interface check. A must verify the full frozen manifest. Only weight digest declarations were checked."
+}
