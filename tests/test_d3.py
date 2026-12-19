@@ -12,6 +12,17 @@ from tools.d2_analysis import paired
 
 
 class FinalChecks(unittest.TestCase):
+    def test_refit_rejects_ambiguous_plan(self):
+        from src.forecast.d3 import validate_plan, ALL, SEEDS
+        plan = dict(mode="real",version="approved",limit=0,folds=[1,2,3,4,5],
+                    seeds=list(SEEDS),variants=list(ALL))
+        validate_plan(plan)
+        for patch in (dict(version="synthetic"),dict(version="b2-interface-only"),
+                      dict(mode="unknown"),dict(limit=1),dict(folds=[1]),
+                      dict(seeds=[17]),dict(variants=list(ALL)+["full"])):
+            with self.assertRaises(ValueError):
+                validate_plan({**plan,**patch})
+
     def test_policy_scope(self):
         groups, train, _, _ = load_protocol()
         valid = {r["fruit_id"] for r in read_rows(ROOT/"protocol/labels_template.jsonl")

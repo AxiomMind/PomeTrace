@@ -14,11 +14,21 @@ from .d2_train import train, predict, save_json
 from .protocol import load_protocol, read_rows, weather_index, weather_batches, week
 
 
+def validate_plan(cfg):
+    mode = cfg["mode"]
+    if mode not in ("real", "smoke") or (mode == "smoke") != (cfg["version"] == "synthetic"):
+        raise ValueError("Inconsistent experiment mode")
+    if mode == "real" and (cfg["version"] == "b2-interface-only" or cfg["limit"]):
+        raise ValueError("Refusing pilot data or partial real runs")
+    if (cfg["folds"] != list(range(1,6)) or cfg["seeds"] != list(SEEDS)
+            or sorted(cfg["variants"]) != sorted(ALL)):
+        raise ValueError("Require the complete D2 experiment")
+
+
 def refit(run):
     folder = BASE/"runs"/run
     cfg = json.loads((folder/"config.json").read_bytes())
-    if cfg["folds"] != list(range(1,6)) or cfg["seeds"] != list(SEEDS) or set(cfg["variants"]) != set(ALL):
-        raise ValueError("Require the complete D2 experiment")
+    validate_plan(cfg)
     score(run)
     groups, rows, _, keys = load_protocol()
     target = [dict(fruit_id=f,origin=week(10),history=[week(i) for i in (8,9,10)])
@@ -58,8 +68,9 @@ def export(run):
     folder = BASE/"runs"/run
     out = folder/"refit"
     cfg = json.loads((folder/"config.json").read_bytes())
+    validate_plan(cfg)
     receipt = json.loads((out/"receipt.json").read_bytes())
-    if (receipt["mode"] != cfg["mode"] or receipt["config"] != digest(folder/"config.json")
+    if (receipt["variant"] != "full" or receipt["mode"] != cfg["mode"] or receipt["config"] != digest(folder/"config.json")
             or digest(out/"forecast.npz") != receipt["forecast"]
             or receipt["weights"] != {str(s):digest(out/str(s)/"last.pt") for s in SEEDS}):
         raise ValueError("Changed run, forecast or weights")
