@@ -1,6 +1,6 @@
 # B3 · 划痕干扰评估与任务四交付预检
 
-**10 项合成测试通过。** 本次仅检查计数、分组和交付格式。没有真实预测、可发布的识别指标或正式答题表。工作簿在内存和隔离临时目录中回读，测试结束自动清理。
+**11 项合成测试通过。** 本次仅检查计数、分组和交付格式。没有真实预测、可发布的识别指标或正式答题表。工作簿在内存和隔离临时目录中回读，测试结束自动清理。
 
 ## 对照与指标
 
@@ -27,7 +27,7 @@ python tools/test_seed.py
 
 |用途|字段与范围|
 |---|---|
-|evaluation|truth 与 predictions。后者含 no_residual、no_scratch、full 三个数组。共同字段为 fruit_id、week、fold、stage、scratch。阶段取整数 0 至 2，划痕取整数 0 或 1，no_scratch 组显式传 null。真值另需 reviewed、evaluation_allowed 均为 true。只接受授权评估子集。|
+|evaluation|truth 与 predictions。后者含 no_residual、no_scratch、full 三个数组。folds_sha256 绑定本轮 folds.json。共同字段为 fruit_id、week、fold、stage、scratch。阶段取整数 0 至 2，划痕取整数 0 或 1，no_scratch 组显式传 null。真值另需 reviewed、evaluation_allowed 均为 true。只接受授权评估子集。|
 |delivery|rows 覆盖全部当前可读协议键，含 fruit_id、week、scratch。result1_sha256 绑定 A 的正式任务一表。另传 `--deliver --result1 "$RESULT1"` 才能首次写入本地 final/result4.xlsx。|
 
-任务四只写周数、果实编号两列，保留全部划痕阳性。与 A 的阶段表交叉核对时，有病斑的阳性也保留。若修复损坏图，需要先更新双方协议。未授权、模拟、摘要错误、非完整覆盖或已存在的输出均不能交付。
+任务四只写周数、果实编号两列，保留全部划痕阳性。与 A 的阶段表交叉核对时，有病斑的阳性也保留。按 2,656 个可读果周核对冻结范围。若双方已核实修复的损坏图，须显式提供 recovered 果周数组并用 issues_sha256 绑定 issues.jsonl。恢复项限于解码失败清单，并要求两份结果覆盖完全相同的扩展范围。未授权、模拟、摘要错误、非完整覆盖或已存在的输出均不能交付。

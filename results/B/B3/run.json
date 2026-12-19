@@ -1,13 +1,13 @@
 {
   "task": "B3",
-  "commit": "9de4c661327e08794e4eaba0c9b892b02defb3c5",
+  "commit": "ec88b168081576981d1a6525544ee9b342f50b88",
   "command": "python -m unittest discover -s src/defects -p \"test_*.py\"",
   "environment": "Python 3.11.18, openpyxl 3.1.5, CPU, no weights",
   "split": "仅合成测试，计数用例每折 1 个虚构果周。没有真实标签或折外预测。",
   "seed": 0,
   "metrics": {
-    "unit_tests": 10,
-    "passed": 10,
+    "unit_tests": 11,
+    "passed": 11,
     "real_samples": 0,
     "final_workbook_created": false
   },
