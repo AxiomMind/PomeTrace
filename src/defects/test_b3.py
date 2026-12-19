@@ -102,22 +102,35 @@ class B3(unittest.TestCase):
                 b3.build_workbook(bad, self.allowed)
 
     def test_delivery_guards(self):
+        self.delivery_case(False)
+
+    def test_recovered_image(self):
+        self.delivery_case(True)
+
+    def delivery_case(self, recovered):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             p = root / "protocol"
             p.mkdir()
-            raw = b"\n".join(json.dumps(r).encode() for r in self.truth)
+            rows = [dict(fruit_id=f"1_{k+90000}", week="week_01", scratch=0)
+                    for k in range(2656)]
+            raw = b"\n".join(json.dumps(r).encode() for r in rows)
             (p / "labels_template.jsonl").write_bytes(raw)
             sha = lambda b: hashlib.sha256(b).hexdigest()
             a = Workbook()
             a.active.append((*b3.COLUMNS, "果实阶段"))
-            for r in self.truth:
-                a.active.append((r["week"], r["fruit_id"], b3.STAGES[r["stage"]]))
+            extra = dict(fruit_id="2_99999", week="week_02")
+            issues = json.dumps(dict(extra, issue="解码失败")).encode()
+            (p / "issues.jsonl").write_bytes(issues)
+            if recovered:
+                rows.append(dict(extra, scratch=1))
+            for r in rows:
+                a.active.append((r["week"], r["fruit_id"], b3.STAGES[0]))
             stage = root / "simulated.xlsx"
             a.save(stage)
             data = dict(schema="b3-v1", purpose="delivery", approved=True, synthetic=False,
                         result1_sha256=sha(stage.read_bytes()), protocol_sha256=sha(raw),
-                        rows=self.pred["full"])
+                        rows=rows, recovered=[extra] if recovered else [], issues_sha256=sha(issues))
             doc = root / "input.json"
 
             def execute(pin=None, **changes):
@@ -129,7 +142,14 @@ class B3(unittest.TestCase):
                 with self.subTest(change=bad), self.assertRaises(ValueError):
                     execute(**bad)
             self.assertFalse((root / "final").exists())
-            self.assertEqual(execute()["positive"], 3)
+            subset = raw.splitlines()[0]
+            (p / "labels_template.jsonl").write_bytes(subset)
+            with self.assertRaisesRegex(ValueError, "2656"):
+                execute(protocol_sha256=sha(subset), rows=rows[:1])
+            (p / "labels_template.jsonl").write_bytes(raw)
+            with self.assertRaisesRegex(ValueError, "非解码失败"):
+                execute(recovered=[dict(extra, week="week_04")])
+            self.assertEqual(execute()["positive"], int(recovered))
             with self.assertRaises(FileExistsError):
                 execute()
 
