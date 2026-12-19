@@ -32,8 +32,33 @@ B 端按三周顺序得到 [6,3,4581,1]，有效帧数依次为 4、4、6。共 
 - 按全果框重建四角框，先查五视图全部格点，再筛有效块。对照修复前的私有输出，15 份 NPZ 的 201 个数组逐项相同。D2 四种读取方式均通过。
 - 回归测试覆盖换序后同步移动坐标、无效位置偏移、伪造支持集或摘要、缺失审核标记、掩码下的标签和混入布尔值的标签。正常库固定全部查询果，拒绝空迭代器和无有效变化的向量。
 
+## 双版许可与真实正常库准备
+
+过渡期 `Scope.from_files` 只接受原版和候选版两份许可，先核验各自独立摘要与完整果周集合，再取交集、剔除留出树和未来周。用实际许可复查 5 折 × 10 个截止周，50 个窗口与 B1 的交集计数相符，互换顺序结果一致。单独原版、单独候选、重复原版、重复候选和额外第三份均被拒绝。合成回归另覆盖字节不同但内容相同的副本、无效字段、错折及空交集。
+
+复核这 50 个窗口时只读许可与协议。按[接口说明](../../../src/defects/B2.md)准备私有凭据，联调包配置摘要仅用于标识版本。以下代码不读取图块。对照 B1 同折同周 `training_keys` 的计数，单版和重复等反例见 `test_subspace.py`。
+
+```python
+import json
+from pathlib import Path
+from src.defects.subspace import Scope
+
+pins = json.loads(Path("local/pins-reviewed.json").read_bytes())
+a1 = {key: pins[key] for key in ("a1_plan", "a1_plan_sha256", "frozen_sha256")}
+a1["reconstructed_for_smoke"] = pins.get("reconstructed_for_smoke", False)
+for fold in range(1, 6):
+    for week in range(1, 11):
+        policies = pins["policies"]
+        args = fold, week, pins["config_sha256"]
+        scope = Scope.from_files("protocol", policies, *args, **a1)
+        assert scope == Scope.from_files("protocol", policies[::-1], *args, **a1)
+        print(fold, week, len({f for f, _ in scope.permitted}), len(scope.permitted))
+```
+
+[真实健康果实正常库方案](../../../src/defects/NORMAL_BANK.md)采用查询组整果回避和每果等量抽样。以第 10 周为起点时，三周窗口共用一个最晚看到第 8 周的正常库。正式库另存双许可、分折、冻结文件和查询果集合摘要。通过许可检查只确定可进一步核验的范围。未据此指定健康标签或拟合真实库。
+
 ## 复跑及后续
 
-[接口与运行命令](../../../src/defects/B2.md) · [运行记录](run.json)。程序提交 `76fd75ced657` 通过 tools/check.py、tools/test_seed.py 和 20 项单元测试，含 PyTorch。未启用 GPU。合成检查的 17 个输出文件未变。联调汇总增加校验状态，摘要清单相应更新。
+[接口与运行命令](../../../src/defects/B2.md) · [运行记录](run.json)。程序提交 `a1c7560e26e8` 通过 tools/check.py、tools/test_seed.py 和 26 项单元测试，含 PyTorch。未启用 GPU。合成检查的 17 个输出文件未变。相对上次复审，联调目录含校验清单的全部文件逐字节一致。
 
 五折真实正常库、真实异常图例、单纯划痕病害误报率、混合样本漏报率、初发召回及划痕 F1 均为 NA，当前正式审定并授权的训练与评分样本数为 0。需取得核准的特征、训练键、逐项真值和独立评估集，冻结分折与参数后，按相同输入比较基础分期、加划痕监督、再加投影残差。未执行正式消融或预测。
