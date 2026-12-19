@@ -1,8 +1,8 @@
 {
   "task": "B1",
-  "commit": "d06cf0d7dc0dac765624ad9a0e0feca5d7d92c40",
-  "command": "python tools/merge.py local/b1_inbox_02/{A,B,C,D}.json --out local/B1_final/verify && python src/defects/pilot.py local/B1_final/verify/pilot.jsonl && python -m src.defects.figures local/B1_final/verify/b1/summary.json --out results/B/B1 && python -m src.defects.review local/B1_final/verify/pilot.jsonl --exclude local/B1_final/extra_seen.json --out local/B1_final/verify/tasks --no-zip && python -m src.defects.holdout --inbox local/b1_inbox_02 --history local/b1_inbox_01/A.json local/b1_inputs/ai1.json local/b1_inputs/ai2.json --a1-plan local/B1_holdout/a1_plan.json --out local/B1_holdout/frozen --check && python -m src.defects.adjudicate local/B1_final/tasks/manifest.json local/B1_final/merged/pilot.jsonl local/returns --out local/receipt-run",
-  "environment": "Python 3.11.18，B1 汇总、分派、绘图和隔离只用标准库。A1 私有读取复查使用 OpenCV 4.11.0。未训练模型或加载权重。",
+  "commit": "32b767d626f4fd4228d19f0555aac6f575e65c20",
+  "command": "python tools/merge.py local/b1_inbox_02/{A,B,C,D}.json --out local/B1_final/verify && python src/defects/pilot.py local/B1_final/verify/pilot.jsonl && python -m src.defects.figures local/B1_final/verify/b1/summary.json --out results/B/B1 && python -m src.defects.review local/B1_final/verify/pilot.jsonl --exclude local/B1_final/extra_seen.json --out local/B1_final/verify/tasks --no-zip && python -m src.defects.holdout --policy local/b1/original.json \"$OLD_SHA256\" --policy local/b1/candidate.json \"$NEW_SHA256\" --a1-plan local/B1_holdout/a1_plan.json --a1-sha256 \"$PLAN_SHA256\" --out local/b1/intersection && python -m src.defects.adjudicate local/B1_final/tasks/manifest.json local/B1_final/verify/pilot.jsonl local/returns --out local/receipt-run",
+  "environment": "Python 3.11.18，B1 汇总、分派、绘图和隔离只用标准库。A1 私有读取复查使用 OpenCV 4.11.0。未训练模型或加载权重。 工作台离线回归另用 Playwright 和 Chrome。",
   "split": "第 2 版四份原始导出。按冻结分工选取 20 颗试标果的 14 周，280 张配对。其余记录不计入一致率。五折仅用于整果隔离，每折预留局部补标 2 颗和盲测 4 颗，候选周为第 1–10 周。",
   "seed": 17,
   "metrics": {
@@ -369,6 +369,20 @@
           "both": 4,
           "any": 32
         },
+        "previous_scratch_disagreement_subset": {
+          "total": 70,
+          "by_role": {
+            "primary": 41,
+            "secondary": 29
+          },
+          "after_review": {
+            "有": 30,
+            "无": 40
+          },
+          "pending": 0,
+          "missing": 0,
+          "reassign": 0
+        },
         "first": {
           "numeric_only": 88,
           "ai_prefix": 0,
@@ -404,10 +418,17 @@
       },
       "previous_scratch_disagreement_subset": {
         "total": 70,
+        "by_role": {
+          "primary": 41,
+          "secondary": 29
+        },
         "after_review": {
-          "无": 40,
-          "有": 30
-        }
+          "有": 30,
+          "无": 40
+        },
+        "pending": 0,
+        "missing": 0,
+        "reassign": 0
       }
     },
     "reserved_fruits": {
@@ -420,7 +441,10 @@
       "blind_suspended": 1,
       "local_suspended": 1,
       "replacement_pending": 1,
-      "provisional_intersection": 125
+      "provisional_intersection": 125,
+      "provisional_intersection_keys": 1087,
+      "training_allowed": false,
+      "full_frozen_a1_verified": false
     },
     "a1_support": {
       "fold": 1,
@@ -429,8 +453,16 @@
       "held_out_tree_overlap": 0,
       "evaluation_fruit_overlap": 0,
       "human_confirmed": 0
+    },
+    "revalidation": {
+      "unit_tests": 43,
+      "browser_checks": 4,
+      "changed_assignments": 0,
+      "changed_exclusion_sets": 0,
+      "unchanged_merged_outputs": 5,
+      "original_submissions_overwritten": false
     }
   },
-  "limitations": "首轮为描述统计，无可证实双方独立的配对。复核已收齐，尚有阶段待讨论和依据缺口。候选替补仍待核对接触史。未冻结训练标签，未从裁决重算一致率。A1 仅验收第 1 折支持图。",
+  "limitations": "首轮为描述统计，无可证实双方独立的配对。复核已收齐，尚有阶段待讨论和依据缺口。候选替补仍待核对接触史。未冻结训练标签，未从裁决重算一致率。A1 仅验收第 1 折支持图。 完整 A1 冻结文件待 A 端验证。旧版已提交记录的时间顺序不能排除未留痕的参考查看。",
   "pilot_commit": "11443539a64ec250e16a97ae14c4af34a5936d20"
 }
