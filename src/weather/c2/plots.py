@@ -27,6 +27,9 @@ def canvas(title, subtitle):
 def save(fig, out, name, note):
     fig.text(.06, .046, note, color=GRAY, size=10)
     fig.savefig(out/(name+".svg"), metadata={"Date": None})
+    svg = out / (name+".svg")
+    lines = svg.read_text(encoding="utf-8").splitlines()
+    svg.write_text("\n".join(line.rstrip() for line in lines)+"\n", encoding="utf-8", newline="\n")
     fig.savefig(out/(name+".png"), dpi=125)
     plt.close(fig)
 
@@ -40,7 +43,7 @@ def stages(report, out):
     ax.set_title("每周阶段占比", loc="left")
     base = np.zeros(14)
     for j, color in enumerate([TEAL,GOLD,RED]):
-        frac = np.array([v["shares"][j] for v in weeks])
+        frac = np.array([v["shares"][j] for v in weeks], dtype=float)
         ax.bar(t, frac, bottom=base, width=.8, color=color, label=NAMES[j])
         base += frac
     ax.set(xticks=t, xlim=(.35,14.65), yticks=[0,.5,1], ylim=(0,1))
@@ -102,28 +105,61 @@ def effects(report, out):
 
 def sensitivity(report, out):
     models = report["models"]
-    fig = canvas("去掉一周后，气温系数如何变化", "删去所有涉及该周的相邻记录，重新计算周中位数、周内偏差和标准差，再独立采样。")
-    for j, (term, title, color) in enumerate([("between","周间变化",TEAL),("within","周内偏差",RED)]):
-        ax = fig.add_axes([.09+j*.47,.21,.385,.455])
-        ax.set_title(title+"    /    后验中位数与 95% 可信区间", loc="left",pad=15)
-        names = ["temp_5","complete"] + [f"omit_{i:02}" for i in range(1,15)]
-        for i,name in enumerate(names):
-            m = models[name]
-            lo, mid, hi = np.array(m["intervals"][term])/m["design"]["sd"][term]
-            c = INK if i<2 else color
-            ax.plot([i,i],[lo,hi],lw=2,color=c,alpha=.7)
-            ax.scatter(i,mid,s=37,color=c,zorder=4)
-        ax.axhline(0,lw=1,ls="--",color=GRAY)
-        ax.axvline(1.5,lw=1,color=FAINT)
-        ax.set(xticks=range(16),xticklabels=["全","整"]+list(map(str,range(1,15))),
-               xlabel="移除的周次",ylabel="每升高 1 °C 的系数")
-    save(fig,out,"sensitivity","全 = 全部可用配对，整 = 仅 14 周完整序列。各次拟合均换算回原始气温单位。")
+    fig = canvas("删去一周后，哪些系数还能估计？",
+                 "点为后验中位数，线为 95% 可信区间。按全部配对的对应分量标准差统一换算，每行共用纵轴范围。")
+    fig.set_size_inches(12, 10.5)
+    fig.text(.34, .741, "周间变化", color=TEAL, weight="bold", ha="center", size=14)
+    fig.text(.755, .741, "周内偏差", color=RED, weight="bold", ha="center", size=14)
+    for row, (factor, label) in enumerate(zip(FIELDS, ["气温", "相对湿度", "降水率", "太阳辐射"])):
+        names = [f"{factor}_5", f"{factor}_complete"] + [
+            f"{factor}_omit_{i:02}" for i in range(1, 15)]
+        y = .592 - .158*row
+        fig.text(.046, y+.05, label, fontsize=12, weight="bold", color=INK)
+        left = None
+        for j, (term, color) in enumerate([("between", TEAL), ("within", RED)]):
+            ax = fig.add_axes([.15+j*.418, y, .38, .124], sharey=left)
+            if not j:
+                left = ax
+            reference_sd = models[names[0]]["design"]["sd"][term]
+            for i, name in enumerate(names):
+                if name in report["unavailable"]:
+                    ax.axvspan(i-.45, i+.45, color="#f7ead4")
+                    ax.text(i, .47, "NA", transform=ax.get_xaxis_transform(),
+                            color="#7b4d16", ha="center", fontsize=8, weight="bold")
+                    continue
+                m = models[name]
+                scale = reference_sd / m["design"]["sd"][term]
+                lo, mid, hi = np.array(m["intervals"][term])*scale
+                c = INK if i < 2 else color
+                ax.plot([i, i], [lo, hi], lw=1.7, color=c, alpha=.76)
+                ax.scatter(i, mid, s=25, color=c, zorder=4)
+            ax.axhline(0, lw=.8, ls="--", color=GRAY, zorder=0)
+            ax.axvline(1.5, lw=1, color=FAINT)
+            ax.set(xticks=range(16), xticklabels=["全","整"]+list(map(str,range(1,15))),
+                   xlim=(-.75, 15.75))
+            ax.tick_params(labelsize=9)
+            ax.yaxis.set_major_locator(mpl.ticker.MaxNLocator(4, symmetric=True))
+    save(fig, out, "sensitivity",
+         "全 = 全部配对，整 = 14 周完整序列，1–14 = 移除的周次。NA 表示周间项不再变化，无法估计完整的分解模型。")
 
 
 def render(out):
     report = json.loads((out/"summary.json").read_text(encoding="utf-8"))
     if report.get("simulated") is not True:
         raise ValueError("仅支持 C2 模拟结果")
+    if "unavailable" not in report or "failed" not in report:
+        raise ValueError("旧版记录不含四因子敏感性分析，请用新目录重新运行")
+    if report["failed"] or not all(m["diagnostic"]["passed"] for m in report["models"].values()):
+        raise ValueError("含未通过采样诊断的拟合，停止出图")
+    for spec in (3, 4, 5):
+        with np.load(out/f"temp_{spec}.npz") as archive:
+            model = report["models"][f"temp_{spec}"]
+            for key, interval in model["intervals"].items():
+                z = archive[key]
+                if (z.size != model["draws"] * report["chains"]
+                        or not np.allclose(np.quantile(z, [.025, .5, .975]),
+                                           interval, rtol=1e-10, atol=1e-12)):
+                    raise ValueError("后验样本与运行记录不匹配")
     with mpl.rc_context({"font.family":"sans-serif", "font.sans-serif":
                          ["Microsoft YaHei","Noto Sans CJK SC","SimHei","DejaVu Sans"],
                          "font.size":10, "text.color":INK,"axes.labelcolor":GRAY,

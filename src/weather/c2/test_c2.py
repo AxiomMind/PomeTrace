@@ -1,13 +1,15 @@
-"""Synthetic-only unit tests. No private files or sampler needed."""
+"""Synthetic-only tests. No private files or MCMC runs needed."""
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
 
-from .data import FIELDS, consecutive, describe, design, panel_for, pilot_weather, simulate
+from .data import (FIELDS, Unidentifiable, consecutive, describe, design, panel_for,
+                   pilot_weather, simulate)
 
 
 def fixture():
@@ -30,7 +32,10 @@ class TestPilot(unittest.TestCase):
             self.plan.append(dict(**k, co_review="B", stage="should not be read"))
             self.weather.append(dict(**k, **{f: r[f] for f in FIELDS}))
 
-    def load(self, targets=()):
+    def load(self, targets=None):
+        if targets is None:
+            targets = [dict(fruit_id=f"1_{i}", week=f"week_{t:02d}")
+                       for i in range(50, 67) for t in range(11, 15)]
         for path, group in (("protocol/labels_template.jsonl", self.plan),
                             ("protocol/targets_11_14.jsonl", targets),
                             ("local/weather_all.jsonl", self.weather)):
@@ -47,6 +52,34 @@ class TestPilot(unittest.TestCase):
     def test_no_external_overlap(self):
         with self.assertRaisesRegex(ValueError, "重叠"):
             self.load([self.plan[0]])
+
+    def test_incomplete_external_targets(self):
+        for targets in ([], [dict(fruit_id="1_99", week="week_11")]*68):
+            with self.assertRaisesRegex(ValueError, "待预测果清单"):
+                self.load(targets)
+
+    def test_same_size_pilot_swap(self):
+        # Add a third candidate on tree 1, then select the wrong pair with 280 rows.
+        import random
+        candidates = ["1_1", "1_2", "1_3"]
+        excluded = random.Random(21).sample(candidates, 2)[0]
+        for r in self.plan[:14]:
+            self.plan.append(dict(r, fruit_id="1_3"))
+            self.weather.append(dict(self.weather[0], fruit_id="1_3", week=r["week"]))
+        for r in self.plan:
+            if r["fruit_id"] == excluded:
+                r["co_review"] = None
+        with self.assertRaisesRegex(ValueError, "冻结抽样"):
+            self.load()
+
+    def test_malformed_weather_not_treated_as_null(self):
+        for value in (True, "NaN", float("nan"), float("inf")):
+            self.weather[0]["temp"] = value
+            with self.assertRaisesRegex(ValueError, "气象字段"):
+                self.load()
+        del self.weather[0]["temp"]
+        with self.assertRaisesRegex(ValueError, "气象字段"):
+            self.load()
 
     def test_plan_integrity(self):
         self.plan[-1] = self.plan[0]
@@ -95,8 +128,24 @@ class TestPanel(unittest.TestCase):
     def test_decomposition(self):
         p = panel_for(self.pairs, "temp")
         np.testing.assert_allclose(p.between + p.within, p.temp)
-        np.testing.assert_allclose(p.groupby("week").within.median(), 0, atol=1e-10)
+        np.testing.assert_allclose(p.between, p.week.map(self.frame.groupby("week").temp.median()))
         self.assertTrue((p.groupby("week").between.nunique() == 1).all())
+
+    def test_weather_medians_do_not_depend_on_label_availability(self):
+        ref = self.frame.groupby("week").temp.median()
+        for changed in (self.frame, self.frame.assign(stage=0),
+                        self.frame.assign(stage=self.frame.stage.mask(self.frame.tree == 2))):
+            for kwargs in ({}, {"complete": True}, {"omit": 8}):
+                p = panel_for(consecutive(changed), "temp", **kwargs)
+                np.testing.assert_allclose(p.between, p.week.map(ref))
+
+    def test_missing_lag_does_not_change_current_exposure(self):
+        frame = self.frame.assign(stage=0)
+        frame.loc[(frame.tree == 3) & (frame.week == 7), "temp"] = np.nan
+        p = panel_for(consecutive(frame), "temp")
+        self.assertEqual(len(p[p.week == 8]), 18)
+        np.testing.assert_allclose(p.loc[p.week == 8, "between"],
+                                   frame.loc[frame.week == 8, "temp"].median())
 
     def test_omit_week_removes_both_ends(self):
         for week in range(1, 15):
@@ -138,3 +187,84 @@ class TestPanel(unittest.TestCase):
         empty = describe(self.frame, self.pairs.iloc[:0])
         self.assertEqual(empty["transition_prob"][0], [None]*3)
         self.assertIsNone(empty["weekly"][1]["rate"])
+
+
+class TestSampling(unittest.TestCase):
+    def setUp(self):
+        self.pairs = consecutive(simulate(fixture(), 17))
+
+    def test_all_sensitivity_panels(self):
+        from .__main__ import jobs
+        panels = {name: p for name, p, _, _, _ in jobs(self.pairs)}
+        for f in FIELDS:
+            self.assertEqual(len(panels[f+"_complete"]), 208)
+            for t in range(1, 15):
+                w = panels[f"{f}_omit_{t:02}"].week
+                self.assertFalse(w.isin([t,t+1]).any())
+
+    def test_rain_term_unidentified_when_only_event_dropped(self):
+        f = simulate(fixture(), 17)
+        f.loc[f.week != 9, "precip_rate"] = 0
+        pairs = consecutive(f)
+        for t in (8, 9):
+            p = panel_for(pairs, "precip_rate", omit=t)
+            with self.assertRaisesRegex(Unidentifiable, "between"):
+                design(p, 5, "precip_rate")
+
+    def test_baselines_match_keys_even_when_counts_equal(self):
+        from .__main__ import jobs
+        self.pairs.loc[0, "rh"] = np.nan
+        self.pairs.loc[3, "solar_rad_lag"] = np.nan
+        groups = {k: (ref, set(zip(p.fruit, p.week))) for k,p,_,_,ref in jobs(self.pairs)}
+        self.assertNotEqual(groups["rh_3"][0], groups["solar_rad_4"][0])
+        for key, (ref, keys) in groups.items():
+            if ref is not None:
+                self.assertEqual(keys, groups[ref+"_1"][1], key)
+                self.assertEqual(keys, groups[ref+"_2"][1], key)
+
+    def test_graph_inputs_and_nesting(self):
+        from .model import inputs
+        x, _, _ = design(self.pairs, 2, "temp")
+        data = inputs(self.pairs, x)
+        np.testing.assert_array_equal(data["X"][:, 2:], 0)
+        for field, col in [("fi", "fruit"), ("ti", "tree")]:
+            values = self.pairs[col].to_numpy()
+            np.testing.assert_array_equal(np.unique(values)[data[field]], values)
+        bad = self.pairs.copy()
+        bad.loc[0, "tree"] = 2
+        with self.assertRaisesRegex(ValueError, "嵌套"):
+            inputs(bad, x)
+        with self.assertRaisesRegex(ValueError, "整数"):
+            inputs(self.pairs.assign(stage=.5), x)
+
+    def test_diagnostics_reject_divergence(self):
+        from .model import diagnostics
+        z = {"beta": np.random.default_rng(5).normal(size=(4, 1000, 2))}
+        self.assertTrue(diagnostics(z, 0)["passed"])
+        self.assertFalse(diagnostics(z, 1)["passed"])
+
+    def test_single_retry_preserves_initial_failure(self):
+        from . import __main__ as runner
+        outcomes = [({"diagnostic":{"passed":False}}, {}), ({"diagnostic":{"passed":True}}, {})]
+        with patch.object(runner, "fit", side_effect=outcomes) as mocked:
+            result, _ = runner.estimate(None, self.pairs, "temp", 3, 11, 50, 100)
+        self.assertEqual(mocked.call_count, 2)
+        self.assertEqual(mocked.call_args.kwargs, dict(seed=1011, tune=100, draws=300))
+        self.assertFalse(result["initial"]["diagnostic"]["passed"])
+        self.assertTrue(result["diagnostic"]["passed"])
+
+    def test_persistent_failure_blocks_reporting(self):
+        from . import __main__ as runner
+        from .plots import render
+        with TemporaryDirectory() as tmp, patch.object(runner, "pilot_weather", return_value=fixture()), \
+                patch.object(runner, "jobs", return_value=[("temp_1", self.pairs, "temp", 1, "temp")]), \
+                patch.object(runner, "compile_model", return_value=None), \
+                patch.object(runner, "fit", side_effect=lambda *a, **kw: ({"diagnostic":{"passed":False}}, {})):
+            out = Path(tmp)/"test"
+            with patch("builtins.print"), self.assertRaisesRegex(RuntimeError, "temp_1"):
+                runner.run(out, 17, 50, 50)
+            with self.assertRaisesRegex(ValueError, "未通过"):
+                render(out)
+            self.assertEqual(json.loads((out/"summary.json").read_text(encoding="utf8"))["failed"],
+                             ["temp_1"])
+            self.assertFalse(list(out.glob("*.svg")))
