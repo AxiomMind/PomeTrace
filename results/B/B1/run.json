@@ -1,7 +1,7 @@
 {
   "task": "B1",
-  "commit": "11443539a64ec250e16a97ae14c4af34a5936d20",
-  "command": "python tools/merge.py local/b1_inbox_02/{A,B,C,D}.json --out local/B1_final/verify && python src/defects/pilot.py local/B1_final/verify/pilot.jsonl && python -m src.defects.figures local/B1_final/verify/b1/summary.json --out results/B/B1 && python -m src.defects.review local/B1_final/verify/pilot.jsonl --exclude local/B1_final/extra_seen.json --out local/B1_final/verify/tasks --no-zip && python -m src.defects.holdout --inbox local/b1_inbox_02 --history local/b1_inbox_01/A.json local/b1_inputs/ai1.json local/b1_inputs/ai2.json --a1-plan local/B1_holdout/a1_plan.json --out local/B1_holdout/frozen --check",
+  "commit": "d06cf0d7dc0dac765624ad9a0e0feca5d7d92c40",
+  "command": "python tools/merge.py local/b1_inbox_02/{A,B,C,D}.json --out local/B1_final/verify && python src/defects/pilot.py local/B1_final/verify/pilot.jsonl && python -m src.defects.figures local/B1_final/verify/b1/summary.json --out results/B/B1 && python -m src.defects.review local/B1_final/verify/pilot.jsonl --exclude local/B1_final/extra_seen.json --out local/B1_final/verify/tasks --no-zip && python -m src.defects.holdout --inbox local/b1_inbox_02 --history local/b1_inbox_01/A.json local/b1_inputs/ai1.json local/b1_inputs/ai2.json --a1-plan local/B1_holdout/a1_plan.json --out local/B1_holdout/frozen --check && python -m src.defects.adjudicate local/B1_final/tasks/manifest.json local/B1_final/merged/pilot.jsonl local/returns --out local/receipt-run",
   "environment": "Python 3.11.18，B1 汇总、分派、绘图和隔离只用标准库。A1 私有读取复查使用 OpenCV 4.11.0。未训练模型或加载权重。",
   "split": "第 2 版四份原始导出。按冻结分工选取 20 颗试标果的 14 周，280 张配对。其余记录不计入一致率。五折仅用于整果隔离，每折预留局部补标 2 颗和盲测 4 颗，候选周为第 1–10 周。",
   "seed": 17,
@@ -355,9 +355,60 @@
         "C": 44,
         "D": 44
       },
-      "received": 0,
-      "awaiting": 176,
-      "final_exported": false
+      "received": 176,
+      "awaiting": 0,
+      "final_exported": false,
+      "resolved": 174,
+      "pending": 2,
+      "reassign": 0,
+      "review_metrics": {
+        "votes": 176,
+        "changes": {
+          "stage": 19,
+          "scratch": 17,
+          "both": 4,
+          "any": 32
+        },
+        "first": {
+          "numeric_only": 88,
+          "ai_prefix": 0,
+          "stage": {
+            "健康期": 48,
+            "初发期": 90,
+            "发病期": 37,
+            "待复核": 1
+          },
+          "scratch": {
+            "无": 92,
+            "有": 84,
+            "待复核": 0
+          }
+        },
+        "final": {
+          "numeric_only": 86,
+          "ai_prefix": 44,
+          "stage": {
+            "健康期": 45,
+            "初发期": 95,
+            "发病期": 34,
+            "待复核": 2
+          },
+          "scratch": {
+            "无": 91,
+            "有": 85,
+            "待复核": 0
+          }
+        },
+        "stage_revised_from_agreement": 10,
+        "scratch_revised_from_agreement": 7
+      },
+      "previous_scratch_disagreement_subset": {
+        "total": 70,
+        "after_review": {
+          "无": 40,
+          "有": 30
+        }
+      }
     },
     "reserved_fruits": {
       "candidates": 110,
@@ -365,7 +416,11 @@
       "A1": 40,
       "local": 10,
       "blind": 20,
-      "development": 126
+      "development": 126,
+      "blind_suspended": 1,
+      "local_suspended": 1,
+      "replacement_pending": 1,
+      "provisional_intersection": 125
     },
     "a1_support": {
       "fold": 1,
@@ -376,5 +431,6 @@
       "human_confirmed": 0
     }
   },
-  "limitations": "种子用于分配和整果抽样，描述统计不随机。当前没有可证实双方均为独立人工的配对，严格指标为 null。实际复核尚未回传。未证明所有开发方均已接入白名单。A1 仅验收第 1 折训练支持图，无人工代签或全量预测复算。"
+  "limitations": "首轮为描述统计，无可证实双方独立的配对。复核已收齐，尚有阶段待讨论和依据缺口。候选替补仍待核对接触史。未冻结训练标签，未从裁决重算一致率。A1 仅验收第 1 折支持图。",
+  "pilot_commit": "11443539a64ec250e16a97ae14c4af34a5936d20"
 }
