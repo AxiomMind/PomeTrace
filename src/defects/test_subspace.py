@@ -186,18 +186,64 @@ class TestA2Cache(unittest.TestCase):
         self.assertEqual(scope.permitted, {("1_7", "week_03")})
         self.assertEqual(len(scope.support), 8)
         self.assertEqual(scope, self.scope(self.policies[::-1]))
-        # 重排 JSON 后摘要不同，但版本内容相同。
-        same = self.policy("reordered", self.ids[::-1])
-        for policies in (iter([]), self.policies[:1], [self.policies[0], same],
-                         [self.policies[0], (self.policies[1][0], "bad")]):
-            with self.assertRaises(ValueError):
-                self.scope(policies)
         for fruit in ("1_1", "1_2", "1_8", "1_9", "8_99"):
             with self.subTest(fruit=fruit), self.assertRaises(ValueError):
                 self.scope([self.policies[0], self.policy("bad", ["1_7", fruit])])
         # 两版如果仅在留出树上不同，仍应先区分版本再取本折交集。
         combined = self.scope([self.policies[1], self.policy("no-held", ["1_7"])])
         self.assertEqual(combined.permitted, scope.permitted)
+
+    def test_transition_requires_exactly_original_and_candidate(self):
+        old, new = self.policies
+        third = self.policy("third", ["1_7"])
+        for versions in ([], [old], [new], [old, new, third]):
+            with self.subTest(versions=versions), self.assertRaisesRegex(ValueError, "两份"):
+                self.scope(iter(versions))
+        self.assertEqual(self.scope(iter([old, new])), self.scope([new, old]))
+
+    def test_transition_rejects_copies_even_with_reordered_keys(self):
+        old, new = self.policies
+        copy = self.policy("copy", self.ids)
+        reordered = self.policy("reordered", self.ids[::-1])
+        self.assertEqual(old[1], copy[1])
+        self.assertNotEqual(old[1], reordered[1])
+        for versions in ([old, old], [new, new], [old, copy], [old, reordered]):
+            with self.subTest(versions=versions), self.assertRaisesRegex(ValueError, "重复"):
+                self.scope(versions)
+
+    def test_transition_rejects_invalid_pin_or_entry(self):
+        old, (path, pin) = self.policies
+        for bad in (None, [], [path], [path, pin, 1], [None, pin], [path, "bad"], [path, "f"*64]):
+            with self.subTest(entry=bad), self.assertRaises(ValueError):
+                self.scope([old, bad])
+
+    def test_both_policies_must_be_valid_before_intersection(self):
+        old, new = self.policies
+        original = json.loads(Path(old[0]).read_bytes())
+        for data in (None, [], {}, dict(original, allowed={}), dict(original, version="old"),
+                     dict(original, groups=self.groups[::-1]), dict(original, extra=True),
+                     dict(original, allowed={"1_7": ["week_03"], "1_6": ["week_03", "week_03"]})):
+            invalid = self.write_json("invalid", data)
+            for entries in ([new, invalid], [invalid, new]):
+                with self.subTest(data=data), self.assertRaises(ValueError):
+                    self.scope(entries)
+
+    def test_rejects_empty_intersection_and_only_held_tree(self):
+        for keys in (["1_6"], ["3_7", "1_6"]):
+            with self.subTest(keys=keys), self.assertRaisesRegex(ValueError, "无可用"):
+                self.scope([self.policies[1], self.policy("other", keys)])
+
+    def test_bank_audit_records_scope_without_exposing_query_ids(self):
+        scope = self.scope()
+        row = NormalFrame("1_7", "week_03", 1, 3, scope.config, np.eye(4), 0, 0, True, True)
+        audit = fit_normal([row], scope, through=3, rank=1, query_fruits=["3_7"]).audit
+        self.assertEqual(audit["policy_pins"], sorted(pin for _, pin in self.policies))
+        self.assertEqual(audit["through"], 3)
+        self.assertEqual(audit["query_fruits_sha256"], fingerprint(["3_7"]))
+        self.assertEqual(audit["allowlist_sha256"], scope.allowlist_sha256)
+        self.assertEqual(audit["frozen_sha256"], scope.frozen_sha256)
+        self.assertEqual(audit["groups_sha256"], scope.groups_sha256)
+        self.assertNotIn("3_7", json.dumps(audit))
 
     def test_strict_a1_and_legacy_scope(self):
         for options in (dict(a1_plan_sha256="e"*64), dict(frozen_sha256="a"*64)):

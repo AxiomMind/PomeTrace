@@ -105,15 +105,26 @@ class Scope:
     frozen_sha256: str = ""
     allowlist_sha256: str = ""
     reconstructed: bool = False
+    policy_pins: tuple = ()
 
     @classmethod
     def from_files(cls, protocol, policies, fold, origin, config, *, a1_plan=None,
                    a1_plan_sha256=None, frozen_sha256=None, reconstructed_for_smoke=False):
         """核对独立摘要。过渡期须使用两份不同的许可，重建 A1 计划只供历史联调。"""
-        policies = tuple(policies or ())
+        try:
+            policies = tuple(policies)
+        except TypeError as exc:
+            raise ValueError("开发许可必须提供原版和候选版") from exc
+        require(len(policies) == 2, "过渡期只接受原版和候选版两份开发许可")
+        for entry in policies:
+            require(isinstance(entry, (list, tuple)) and len(entry) == 2
+                    and isinstance(entry[0], (str, Path)) and entry[0]
+                    and valid_sha(entry[1]), "开发许可必须包含路径和独立 SHA-256")
+        pins = tuple(sorted(pin for _, pin in policies))
+        require(pins[0] != pins[1], "开发许可摘要重复")
         require(type(fold) is int and 1 <= fold <= 5 and type(origin) is int
-                and 1 <= origin <= 10 and valid_sha(config) and len(policies) >= 2,
-                "缺少有效折、起点、特征版本或双许可")
+                and 1 <= origin <= 10 and valid_sha(config),
+                "缺少有效折、起点或特征版本")
         require(a1_plan and valid_sha(a1_plan_sha256) and valid_sha(frozen_sha256)
                 and type(reconstructed_for_smoke) is bool
                 and (reconstructed_for_smoke or a1_plan_sha256 == frozen_sha256), "缺少 A1 独立凭据")
@@ -131,13 +142,14 @@ class Scope:
         a1, support = _a1_keys(parse_json(raw), groups, valid, targets | pilot, fold,
                                reconstructed_for_smoke)
         excluded = targets | pilot | a1
-        versions = {}
+        versions = set()
         for path, expected in policies:
             raw = Path(path).read_bytes()
             require(sha256(raw).hexdigest() == expected, "开发许可摘要不符")
             data = parse_json(raw)
-            require(_groups(data["groups"]) == groups and data["version"] == "B1-holdout-v1"
-                    and isinstance(data["allowed"], dict), "许可版本或折不符")
+            require(isinstance(data, dict) and set(data) == {"version", "groups", "allowed"}
+                    and _groups(data["groups"]) == groups and data["version"] == "B1-holdout-v1"
+                    and isinstance(data["allowed"], dict) and data["allowed"], "许可格式、版本或折不符")
             selected = set()
             for fid, weeks in data["allowed"].items():
                 tree(fid)
@@ -149,14 +161,14 @@ class Scope:
                     selected.add((fid, w))
             keys = frozenset(selected)
             require(keys not in versions, "不能重复使用相同内容的白名单")
-            versions[keys] = expected
+            versions.add(keys)
         # 在折/周过滤前比较完整内容，避免合法的两版在当前折筛选后恰好相同。
         allowed = frozenset((f, w) for f, w in frozenset.intersection(*versions)
                             if tree(f) not in held and week_number(w) <= origin)
         require(allowed, "本折无可用训练键")
-        context = [fold, origin, groups_sha, frozen_sha256, sorted(versions.values())]
+        context = [fold, origin, groups_sha, frozen_sha256, list(pins)]
         return cls(fold, origin, config, held, targets, allowed, support, groups_sha,
-                   frozen_sha256, fingerprint(context), reconstructed_for_smoke)
+                   frozen_sha256, fingerprint(context), reconstructed_for_smoke, pins)
 
     def check(self, fid, week):
         require((fid, week) in self.permitted and tree(fid) not in self.held
@@ -257,4 +269,9 @@ def fit_normal(frames, scope, *, query_fruits, through, rank=16, per_fruit=256, 
                  frames=len(seen), per_fruit=n, count=len(x), keys_sha256=fingerprint(sorted(seen)),
                  selection_sha256=fingerprint(indices), policy_sha256=fingerprint(sorted(scope.permitted)),
                  vectors_sha256=sha256(x.tobytes()).hexdigest())
+    if scope.policy_pins:
+        # 真实协议的准入依据与查询范围独立留档。仅筛后键摘要无法区分不同许可版本。
+        audit.update(policy_pins=list(scope.policy_pins), allowlist_sha256=scope.allowlist_sha256,
+                     groups_sha256=scope.groups_sha256, frozen_sha256=scope.frozen_sha256,
+                     through=through, query_fruits_sha256=fingerprint(sorted(query_fruits)))
     return NormalSpace(mean, axes[:rank].copy(), frozenset(by_fruit), scope, audit)
