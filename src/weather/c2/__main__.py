@@ -42,6 +42,13 @@ def run(out, seed, tune, draws):
     compiled = compile_model(pairs)
     for i, (name, p, factor, spec, reference) in enumerate(jobs(pairs)):
         result, values = fit(compiled, p, factor, spec, draws=draws, tune=tune, seed=seed+i)
+        result.update(draws=draws, tune=tune)
+        if not result["diagnostic"]["passed"]:
+            # Prespecified single extension for the final run. Keep both sets of diagnostics.
+            first = result
+            result, values = fit(compiled, p, factor, spec, draws=3*draws,
+                                 tune=2*tune, seed=seed+1000+i)
+            result.update(draws=3*draws, tune=2*tune, initial=first)
         result["baseline_group"] = reference
         exposure = factor+"_lag" if spec == 4 else factor
         if spec >= 3:
@@ -56,13 +63,13 @@ def run(out, seed, tune, draws):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--out", default="c2_pilot", help="new folder name under local/")
+    parser.add_argument("--out", default="c2_simulation", help="new folder name under local/")
     parser.add_argument("--seed", type=int, default=17)
     parser.add_argument("--tune", type=int, default=800)
     parser.add_argument("--draws", type=int, default=1200)
     parser.add_argument("--plots-only", action="store_true")
     args = parser.parse_args()
-    if Path(args.out).name != args.out or args.out in ("", ".", ".."):
+    if Path(args.out).name != args.out or args.out in ("", ".", "..") or ":" in args.out:
         parser.error("仅允许 local/ 下的单个目录名")
     if args.tune < 50 or args.draws < 50 or args.seed < 0:
         parser.error("每链至少预热 50 次并保留 50 次，种子不得为负")
