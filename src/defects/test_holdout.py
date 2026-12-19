@@ -117,6 +117,38 @@ class HoldoutTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 h.intersection([old, new], GROUPS, valid, {"1_903"})
 
+    def test_exactly_two_policies_even_when_a_third_would_not_change_keys(self):
+        with TemporaryDirectory() as tmp:
+            policies = []
+            valid = {("3_901", w) for w in h.WEEKS[:4]}
+            for size in (2, 3, 4):
+                raw = h.encode(dict(version=h.VERSION, groups=GROUPS,
+                                    allowed={"3_901": list(h.WEEKS[:size])}))
+                path = Path(tmp) / str(size)
+                path.write_bytes(raw)
+                policies.append((path, h.digest(raw)))
+            self.assertEqual(h.intersection(iter(policies[:2]), GROUPS, valid, set()),
+                             policies[0][0].read_bytes())
+            for invalid in (policies, policies[:1], [], None):
+                with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "两份"):
+                    h.intersection(invalid, GROUPS, valid, set())
+                with self.assertRaisesRegex(ValueError, "两份"):
+                    h.transition(tmp, invalid, None, None)
+
+    def test_duplicate_content_or_malformed_policy_pair(self):
+        with TemporaryDirectory() as tmp:
+            valid = {("3_901", w) for w in h.WEEKS[:2]}
+            pair = []
+            for i, weeks in enumerate((h.WEEKS[:2], h.WEEKS[1::-1])):
+                raw = h.encode(dict(version=h.VERSION, groups=GROUPS, allowed={"3_901": list(weeks)}))
+                path = Path(tmp) / str(i)
+                path.write_bytes(raw)
+                pair.append((path, h.digest(raw)))
+            self.assertNotEqual(pair[0][1], pair[1][1])
+            for second in (pair[1], pair[0], (), None, (None, pair[1][1]), (pair[1][0], "bad")):
+                with self.subTest(second=second), self.assertRaises(ValueError):
+                    h.intersection([pair[0], second], GROUPS, valid, set())
+
     def test_windows_mask_targets_before_standardization(self):
         f, g = "1_901", "3_904"
         permitted = {(f, w) for w in h.WEEKS[:5]}

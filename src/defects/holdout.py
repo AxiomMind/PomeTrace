@@ -143,16 +143,31 @@ def training_keys(path, expected_sha256, *, held_fold, cutoff, root=ROOT):
     return permitted
 
 
+def policy_pair(policies):
+    """过渡期只接受分别取得摘要的原版、候选版。先看数量，再读取许可文件。"""
+    try:
+        versions = tuple(policies)
+    except TypeError as exc:
+        raise ValueError("需提供原版和候选版两份许可") from exc
+    require(len(versions) == 2, "过渡期只接受原版和候选版两份许可")
+    for pair in versions:
+        require(isinstance(pair, (list, tuple)) and len(pair) == 2
+                and isinstance(pair[0], (Path, str)) and pair[0]
+                and isinstance(pair[1], str) and re.fullmatch(r"[0-9a-f]{64}", pair[1]),
+                "许可需要文件路径和独立 SHA-256")
+    require(versions[0][1] != versions[1][1], "两份许可摘要重复")
+    return versions
+
+
 def intersection(policies, groups, valid, excluded):
     """任一版排除整果时，其全部周次都不能恢复。若部分周次不同，仅保留共同周。"""
     versions = set()
-    for path, pin in policies:
+    for path, pin in policy_pair(policies):
         keys = read_policy(path, pin, groups)
         require(keys <= valid and not any(fid in excluded for fid, _ in keys),
                 "许可含协议外果周、试标、A1 或预测目标")
         require(keys not in versions, "许可内容重复")
         versions.add(keys)
-    require(len(versions) >= 2, "过渡期至少需要两份独立核对的不同许可")
     common = frozenset.intersection(*versions)
     require(common, "许可交集为空")
     allowed = defaultdict(list)
@@ -163,6 +178,7 @@ def intersection(policies, groups, valid, excluded):
 
 def transition(root, policies, a1_plan, a1_sha256):
     """只核对键、版本和分工。补报接触时，不重抽旧名单，不读取图片。"""
+    versions = policy_pair(policies)
     base = Path(root) / "protocol"
     groups = json.loads((base / "folds.json").read_bytes(), object_pairs_hook=unique)
     folds(groups)
@@ -182,7 +198,6 @@ def transition(root, policies, a1_plan, a1_sha256):
     raw = Path(a1_plan).read_bytes()
     require(digest(raw) == a1_sha256, "A1 计划摘要不符")
     excluded.update(vision_ids(json.loads(raw, object_pairs_hook=unique), valid, groups))
-    versions = tuple(policies)
     body = intersection(versions, groups, valid, excluded)
     allowed = json.loads(body)["allowed"]
     counts = dict(fruits=len(allowed), keys=sum(map(len, allowed.values())))
@@ -310,7 +325,7 @@ def main():
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--inbox", type=Path, help="首次抽样与历史复建专用")
     source.add_argument("--policy", nargs=2, action="append", metavar=("PATH", "SHA256"),
-                        help="过渡期重复传入原版和候选版，单独核对摘要后生成交集")
+                        help="过渡期恰好传两次，原版和候选版各一次，附独立摘要")
     parser.add_argument("--a1-sha256", help="交集模式下独立确认的 A1 计划摘要")
     parser.add_argument("--history", type=Path, nargs="+")
     parser.add_argument("--a1-plan", type=Path, required=True)
@@ -319,6 +334,8 @@ def main():
     parser.add_argument("--check", action="store_true", help="与已冻结文件逐字节核对，不写入")
     args = parser.parse_args()
     if args.policy:
+        if len(args.policy) != 2:
+            parser.error("过渡期必须提供两次 --policy，原版、候选版各一次")
         if args.history or not args.a1_sha256:
             parser.error("交集模式需要 --a1-sha256，不得混用首次抽样的 --history")
         files = transition(ROOT, args.policy, args.a1_plan, args.a1_sha256)
