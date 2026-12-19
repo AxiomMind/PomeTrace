@@ -56,8 +56,10 @@ def stages(report, out):
     mat = np.array(d["transition_prob"], dtype=float)
     ax = fig.add_axes([.665,.22,.29,.48])
     ax.set_title("上周 → 本周    /    按行归一化", loc="left", pad=16)
-    ax.imshow(mat, vmin=0, vmax=.65,
-              cmap=LinearSegmentedColormap.from_list("green", ["#f2f8f6", TEAL]))
+    ax.pcolormesh(np.arange(4)-.5, np.arange(4)-.5, mat, vmin=0, vmax=.65,
+                  cmap=LinearSegmentedColormap.from_list("green", ["#f2f8f6", TEAL]))
+    ax.invert_yaxis()
+    ax.set_aspect("equal")
     labels = [f"{k}\nn={sum(row)}" for k,row in zip(NAMES,d["transitions"])]
     ax.set(xticks=range(3), xticklabels=NAMES, yticks=range(3), yticklabels=labels)
     for i,j in np.ndindex(mat.shape):
