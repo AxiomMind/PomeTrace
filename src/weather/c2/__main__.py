@@ -89,6 +89,8 @@ def main():
     args = parser.parse_args()
     if Path(args.out).name != args.out or args.out in ("", ".", "..") or ":" in args.out:
         parser.error("仅允许 local/ 下的单个目录名")
+    if args.out.rstrip(" .").casefold() in {"c2-reviewed", "c2_interface"}:
+        parser.error("模拟输出不能使用审定包或组内读取器目录")
     if args.tune < 50 or args.draws < 50 or args.seed < 0:
         parser.error("每链至少预热 50 次并保留 50 次，种子不得为负")
     out = ROOT / "local" / args.out

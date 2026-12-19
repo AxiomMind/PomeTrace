@@ -1,8 +1,9 @@
 """Retrospective intake only. No simulation, prediction, fitting or row exports."""
 import hashlib
 import json
-from pathlib import Path
 import re
+
+import pandas as pd
 
 from .data import FIELDS, ROOT, consecutive, panel_for, pilot_weather
 
@@ -15,7 +16,11 @@ def validate_panel(weather, frame):
     if (len(frame) != 280 or frame.fruit.nunique() != 20
             or frame.duplicated(["fruit", "week"]).any()
             or not frame.week.isin(range(1, 15)).all()
+            or not pd.api.types.is_integer_dtype(frame.week)
+            or not pd.api.types.is_integer_dtype(frame.tree)
             or frame.tree.nunique() != 10
+            or any(not isinstance(f, str) or not re.fullmatch(r"(10|[1-9])_[1-9][0-9]*", f)
+                   or int(f.split("_")[0]) != t for f, t in zip(frame.fruit, frame.tree))
             or not frame.groupby("tree").fruit.nunique().eq(2).all()
             or not frame.groupby("fruit").tree.nunique().eq(1).all()):
         raise ValueError("仅接收完整的首轮试标面板")
@@ -25,6 +30,18 @@ def validate_panel(weather, frame):
     if len(pairs) != 260:
         raise ValueError("相邻记录数量异常")
     return pairs
+
+
+def check_manifest(meta, version):
+    if not isinstance(meta, dict) or meta.get("version") != version:
+        raise ValueError("交接版本不匹配")
+    # Optional manifest declarations may not contradict the mandatory scope.
+    if (meta.get("isolation_checked", True) is not True
+            or meta.get("other_samples", "deny") != "deny"):
+        raise ValueError("隔离声明与许可范围冲突")
+    for key in ("model_selection_allowed", "tuning_allowed", "scoring_allowed"):
+        if meta.get(key, False) is not False:
+            raise ValueError("用途冲突")
 
 
 def load_reviewed(version, digest):
@@ -43,12 +60,7 @@ def load_reviewed(version, digest):
     raw = (folder / "manifest.json").read_bytes()
     if hashlib.sha256(raw).hexdigest() != digest.lower():
         raise ValueError("清单摘要不匹配")
-    meta = json.loads(raw)
-    if not isinstance(meta, dict) or meta.get("version") != version:
-        raise ValueError("交接版本不匹配")
-    for key in ("model_selection_allowed", "tuning_allowed", "scoring_allowed"):
-        if meta.get(key, False) is not False:
-            raise ValueError("用途冲突")
+    check_manifest(json.loads(raw), version)
     # The group-only reader rechecks the pinned manifest, scope and file digests.
     from local.c2_interface.c2_reader import load_for_c2
     weather = pilot_weather()
