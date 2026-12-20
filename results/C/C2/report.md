@@ -118,3 +118,9 @@ print("C2 复核通过")
 运行 `python -m unittest src.weather.c2.test_reviewed` 可单独复核公开的 9 项合成面板检查。常规检查现共 52 项通过。另有 8 项组内联调检查通过，覆盖错误版本、摘要不符、越权、阶段异常、重复和缺失。组内读取器及联调材料保留在本地，正式分析等待审定和许可。
 
 复核补充了清单与许可范围冲突、树号与果实编号不一致、模拟输出占用审定目录三种检查。清单中的可选声明不能放宽许可表要求。组内读取器与原始交接包一致。
+
+## 审定阶段的独立流程
+
+以上模拟验证保留作回归基准。组内已另行核验 B 的交接包并完成事后拟合。执行 `python -m src.weather.c2.retrospective --version <独立版本> --manifest-sha256 <独立摘要>`，随后以相同参数运行 `python -m src.weather.c2.lag_check` 做两项探索性滞后删周检查。要求组内读取器、获准的完整面板和独立清单校验值。输出在 local/c2_formal，使用新目录，已有结果不覆盖。出图调用 `from src.weather.c2.plots import render` 后执行 `render(Path("local/c2_formal"), reviewed=True)`，Path 来自 pathlib。
+
+正式结果仅供组内，公开的 run.json 和三张图仍为模拟记录。C3 另行生成任务二报告，受控预测增益等待 D 的真实回测。

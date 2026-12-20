@@ -1,4 +1,4 @@
-"""Aggregate plots only. All labels are simulated."""
+"""Aggregate plots only. Keep simulation and retrospective plots distinct."""
 import json
 import matplotlib as mpl
 mpl.use("Agg")
@@ -15,12 +15,16 @@ FAINT = "#dfe7ec"
 NAMES = ["健康期", "初发期", "发病期"]
 
 
-def canvas(title, subtitle):
+def canvas(title, subtitle, report):
     fig = plt.figure(figsize=(12, 6.6), facecolor="white")
     fig.text(.06, .932, "PomeTrace    /    C2     气象关联方法验证", size=11, color=TEAL, weight="bold")
     fig.text(.955, .932, "模拟阶段   ·   仅供程序验证", ha="right", size=11, color=RED, weight="bold")
     fig.text(.06, .847, title, size=23, weight="bold", color=INK)
     fig.text(.06, .792, subtitle, size=11, color=GRAY)
+    if not report["simulated"]:
+        fig.texts[0].set_text("PomeTrace    /    任务二     气象关联分析")
+        fig.texts[1].set_text("首轮审定样本   ·   事后分析")
+        fig.texts[3].set_text(subtitle.replace("模拟阶段", "审定阶段"))
     return fig
 
 
@@ -37,7 +41,7 @@ def save(fig, out, name, note):
 def stages(report, out):
     d = report["description"]
     weeks = d["weekly"]
-    fig = canvas("阶段占比与相邻周转移", "横轴为采集周次。加重率以连续两周均有模拟阶段的果实为分母，首周无前值。")
+    fig = canvas("阶段占比与相邻周转移", "横轴为采集周次。加重率以连续两周均有模拟阶段的果实为分母，首周无前值。", report)
     t = np.arange(1, 15)
     ax = fig.add_axes([.08,.43,.48,.27])
     ax.set_title("每周阶段占比", loc="left")
@@ -59,7 +63,7 @@ def stages(report, out):
     mat = np.array(d["transition_prob"], dtype=float)
     ax = fig.add_axes([.665,.22,.29,.48])
     ax.set_title("上周 → 本周    /    按行归一化", loc="left", pad=16)
-    ax.pcolormesh(np.arange(4)-.5, np.arange(4)-.5, mat, vmin=0, vmax=.65,
+    ax.pcolormesh(np.arange(4)-.5, np.arange(4)-.5, mat, vmin=0, vmax=.65 if report['simulated'] else 1,
                   cmap=LinearSegmentedColormap.from_list("green", ["#f2f8f6", TEAL]))
     ax.invert_yaxis()
     ax.set_aspect("equal")
@@ -69,13 +73,13 @@ def stages(report, out):
         value = mat[i,j]
         text = "NA" if np.isnan(value) else f"{value:.1%}\n{d['transitions'][i][j]} 对"
         ax.text(j,i,text,ha="center",va="center",size=12,
-                color="white" if value>.37 else INK)
-    save(fig,out,"stages",f"首轮 20 颗试标果  /  刻意遮去 {report['masked']} 个模拟阶段  /  有效相邻记录 {report['n_pairs']} 对。格内为转移比例及配对数。")
+                color="white" if value>(.37 if report['simulated'] else .56) else INK)
+    save(fig,out,"stages","首轮 20 颗试标果，280 条审定阶段，260 对相邻记录。格内为转移比例及配对数。" if not report["simulated"] else f"首轮 20 颗试标果  /  刻意遮去 {report['masked']} 个模拟阶段  /  有效相邻记录 {report['n_pairs']} 对。格内为转移比例及配对数。")
 
 
 def effects(report, out):
     models = report["models"]
-    fig = canvas("同期与滞后一周的气象系数", "每次只加入一个气象因子。点为后验中位数，横线为 95% 等尾可信区间，虚线表示零。")
+    fig = canvas("同期与滞后一周的气象系数", "每次只加入一个气象因子。点为后验中位数，横线为 95% 等尾可信区间，虚线表示零。", report)
     ax = fig.add_axes([.145,.205,.42,.475])
     labels = ["气温", "相对湿度", "降水率", "太阳辐射"]
     for j, f in enumerate(FIELDS):
@@ -100,13 +104,13 @@ def effects(report, out):
         ax.plot(grid,y,lw=2,color=color)
     ax.axvline(0,ls="--",color=GRAY,lw=1)
     ax.set(yticks=[],xlabel="标准化系数")
-    save(fig,out,"effects","阶段模拟器未加入天气项。图中区间只用于检验代码，不能推断实际病害风险。")
+    save(fig,out,"effects","各模型控制周次、上周阶段和树及果实随机截距。区间反映统计关联，不能解释为因果。" if not report["simulated"] else "阶段模拟器未加入天气项。图中区间只用于检验代码，不能推断实际病害风险。")
 
 
 def sensitivity(report, out):
     models = report["models"]
     fig = canvas("删去一周后，哪些系数还能估计？",
-                 "点为后验中位数，线为 95% 可信区间。按全部配对的对应分量标准差统一换算，每行共用纵轴范围。")
+                 "点为后验中位数，线为 95% 可信区间。按全部配对的对应分量标准差统一换算，每行共用纵轴范围。", report)
     fig.set_size_inches(12, 10.5)
     fig.text(.34, .741, "周间变化", color=TEAL, weight="bold", ha="center", size=14)
     fig.text(.755, .741, "周内偏差", color=RED, weight="bold", ha="center", size=14)
@@ -143,10 +147,10 @@ def sensitivity(report, out):
          "全 = 全部配对，整 = 14 周完整序列，1–14 = 移除的周次。NA 表示周间项不再变化，无法估计完整的分解模型。")
 
 
-def render(out):
+def render(out, *, reviewed=False):
     report = json.loads((out/"summary.json").read_text(encoding="utf-8"))
-    if report.get("simulated") is not True:
-        raise ValueError("仅支持 C2 模拟结果")
+    if report.get("simulated") is not (not reviewed):
+        raise ValueError("输入类型与绘图用途不符")
     if "unavailable" not in report or "failed" not in report:
         raise ValueError("旧版记录不含四因子敏感性分析，请用新目录重新运行")
     if report["failed"] or not all(m["diagnostic"]["passed"] for m in report["models"].values()):

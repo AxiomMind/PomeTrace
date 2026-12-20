@@ -43,15 +43,18 @@ def estimate(compiled, p, factor, spec, seed, tune, draws):
 
 def run(out, seed, tune, draws):
     frame = simulate(pilot_weather(), seed)
-    pairs = consecutive(frame)
+    return fit_panel(out, seed, tune, draws, frame, consecutive(frame), simulated=True)
+
+
+def fit_panel(out, seed, tune, draws, frame, pairs, *, simulated):
     out.mkdir(parents=True, exist_ok=False)
-    report = dict(simulated=True, seed=seed, chains=4, tune=tune, draws=draws,
+    report = dict(simulated=simulated, seed=seed, chains=4, tune=tune, draws=draws,
                   target_accept=.93, environment={"python": platform.python_version(),
                   **{k: version(k) for k in ("numpy", "pandas", "scipy", "pymc", "arviz",
                                              "pytensor", "nutpie", "matplotlib", "numba")}},
                   n_rows=len(frame), masked=int(frame.stage.isna().sum()), n_pairs=len(pairs),
                   description=describe(frame, pairs), models={}, unavailable={})
-    print("模拟标签 · 编译三阶段有序回归", flush=True)
+    print("模拟标签" if simulated else "审定标签", flush=True)
     compiled = compile_model(pairs)
     for i, (name, p, factor, spec, reference) in enumerate(jobs(pairs)):
         try:
