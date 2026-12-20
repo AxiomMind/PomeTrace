@@ -2,7 +2,9 @@
 
 已在组内生成 final/task2.md 与三幅相对路径图。主分析采用审定面板的同期、滞后、周间和周内模型，另核对完整序列、逐周剔除和两组探索性滞后敏感性。公开仓库保留生成器和检查记录，组内数值、图表与标签不公开。
 
-在已获许可的本机先按 C2 分支 3d32a62 运行 retrospective、lag_check 和审定结果绘图。将包含 summary.json、lag.json、三组 PNG 和 SVG 的私有目录路径作为参数，在 C3 根目录执行 `python -m src.weather.task2 ../C2/local/c2_formal`。生成器只接收完整审定汇总，检查拟合诊断及图表来源。运行前请备份已有同名任务二文件。
+在已获许可的本机先按 C2 提交 a3b37fe 的说明执行 retrospective 和 lag_check，两次均加 `--out c2_formal_verified`。随后在 C3 根目录执行 `python -m src.weather.task2 ../C2/local/c2_formal_verified`。生成器要求同一主分析对应的 summary.json、lag.json、figures.json 及三组 PNG 和 SVG。它检查时间配对、阶段转移分母、删周编号、拟合诊断和图表摘要。运行前请备份个人修改，命令将同步生成组内 Markdown、PNG 和四文件压缩包。公开单测可用 `python -m unittest src.weather.test_task2` 复跑。
+
+现阶段的审定面板限于首轮试标果。任务一全量分期表冻结后，还需在已获准的范围内核对重叠果周。此处不使用第二批主标或未经授权的数据。
 
 ## 预测对照
 
