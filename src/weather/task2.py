@@ -31,7 +31,15 @@ def build(src, out):
         if "模拟" in (src/(name+".svg")).read_text(encoding="utf8"):
             raise ValueError("Wrong figure source")
         shutil.copyfile(src/(name+".png"), out/(name+".png"))
+    def negative(index, suffix):
+        return "、".join(title for f,title in FACTORS.items()
+                         if m[f"{f}_{index}"]["intervals"][f+suffix][2]<0) or "无"
+    concurrent = all(m[f+"_3"]["intervals"][f][0] <= 0 <= m[f+"_3"]["intervals"][f][2]
+                     for f in FACTORS)
+    missing = "、".join(str(int(k[-2:])) for k in r["unavailable"] if k.startswith("precip_rate_omit"))
     lines = [f"""# 任务二　气象因素与石榴病害阶段的关联
+
+**主要发现**　{"控制周次和上周阶段后，四项同期气象系数的可信区间均包含零。" if concurrent else "同期区间见下表。"}滞后一周时，区间整体低于零的因子为{negative(4,"_lag")}。这一结果只描述本季样本中的条件关联，不能推断改变天气会降低发病风险。
 
 首轮审定样本来自 10 棵树，每树 2 颗果实，连续观测 14 周。280 次分期中，健康、初发、发病分别为 {"、".join(str(sum(w["counts"][i] for w in weeks)) for i in range(3))} 次。第 1 周有 {weeks[0]["counts"][2]} 颗处于发病期，第 14 周为 {weeks[-1]["counts"][2]} 颗。相邻周阶段升高 {worse}/260 次（{worse/260:.1%}），分母包括上周已发病的果实。阶段回落可能受拍摄角度和判读波动影响，不能直接解释为病害消退。
 
@@ -66,6 +74,10 @@ def build(src, out):
             a = [scale(v,t) for v in runs]
             return f"{min(a):.3f} 至 {max(a):.3f}"
         lines.append(f"|{title}|{comp['fruits']} 果，{comp['pairs']} 对|{scale(comp,'between'):.3f} / {scale(comp,'within'):.3f}|{span('between')}|{span('within')}|{len(runs)}/14|")
+    if missing:
+        lines.append(f"\n剔除第 {missing} 周时（每次仅删一周），降水率周间项变为常数，无法估计分解模型，故记为 NA。")
+    if m["rh_5"]["intervals"]["between"][2]<0 and m["rh_5"]["intervals"]["within"][0]<0<m["rh_5"]["intervals"]["within"][2]:
+        lines.append("\n湿度的负关联主要出现在不同周之间。同一周内，湿度相对周中位数的偏差没有显示一致方向，不能据此给单颗果实划定湿度风险阈值。")
     lines.append("""
 ![完整序列和逐周剔除](sensitivity.png)
 
@@ -79,6 +91,7 @@ def build(src, out):
         mids = [v["intervals"][t][1]*m[f+"_4"]["design"]["sd"][t]/v["design"]["sd"][t] for v in runs]
         neg = sum(v["intervals"][t][2]<0 for v in runs)
         lines.append(f"- 上周{FACTORS[f]}的中位数范围为 {min(mids):.3f} 至 {max(mids):.3f}，其中 {neg}/14 次的区间整体低于零。")
+    lines.append("\n若删去个别周后可信区间跨零，说明结果依赖有限的观测周。滞后分析不能排除季节变化与其他未测因素的影响。")
     lines.append(f"""
 ## 采样和适用范围
 
