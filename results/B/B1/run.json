@@ -487,11 +487,12 @@
       "transition_policy_count": 2,
       "b1_b2_exact_key_sets": 50,
       "matching_ordered_index_keys": 14,
-      "a2_snapshot": "78a2ec7",
+      "a2_snapshot": "dd0dee1",
       "b2_snapshot": "4e8ec5e",
       "a2_b1_b2_matching_windows": 50,
       "a2_b2_matching_scope_digests": 50,
-      "week10_frame_occurrences": 4348
+      "week10_frame_occurrences": 4348,
+      "a2_revision_regression_checks": 16
     },
     "a1_files": {
       "unique_support": 10,
@@ -514,8 +515,21 @@
       "extraction_allowed": false,
       "training_allowed": false,
       "scoring_allowed": false
+    },
+    "a2_extraction_scope": {
+      "revision": "dd0dee1",
+      "fold": 1,
+      "cutoff": 10,
+      "approved_for_extraction_only": true,
+      "fruits": 90,
+      "frames": 773,
+      "verified_support_pairs": 8,
+      "other_windows_rejected": 49,
+      "training_allowed": false,
+      "evaluation_allowed": false,
+      "execution_reported": false
     }
   },
-  "limitations": "首轮为描述统计，无可证实双方独立的配对。adjudication 保留原交卷统计，after_discussion 为补件后进度。保留数字与转述确认均不算书面补记。候选替补仍待核对接触史。未授权训练，未从裁决重算一致率。A1 共 40 张原件通过文件核验。仅支持掩膜经过 AI 视觉核看，未代签人工验收。第二批只批准主标。旧版已提交记录的时间顺序不能排除未留痕的参考查看。",
+  "limitations": "首轮为描述统计，无可证实双方独立的配对。adjudication 保留原交卷统计，after_discussion 为补件后进度。保留数字与转述确认均不算书面补记。候选替补仍待核对接触史。未授权训练，未从裁决重算一致率。A1 共 40 张原件通过文件核验。仅支持掩膜经过 AI 视觉核看，未代签人工验收。第二批只批准主标。另行批准 A2 单折单截止周提取，不得扩展用途。旧版已提交记录的时间顺序不能排除未留痕的参考查看。",
   "pilot_commit": "11443539a64ec250e16a97ae14c4af34a5936d20"
 }
