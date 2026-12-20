@@ -1,5 +1,11 @@
 {
   "task": "A2",
+  "local_preflight": {
+    "commit": "2c3010613f43f59bdc4603d30eacfb3d971de9cb",
+    "scope": "development intersection only, 5 folds x 10 cutoffs",
+    "cutoff10": {"frames": 4348, "peak_bytes": 13855883264, "retained_bytes": 53372518400, "estimated_seconds": 11197},
+    "frames_written": 0, "training_allowed": false
+  },
   "phase": "20-image engineering pilot",
   "commit": "753bf902103989ae9ed6e0f1f253d438957a1cad",
   "started": "2026-12-18T13:27:06.976589+00:00",
