@@ -1,4 +1,7 @@
 """Public tests use synthetic panels and never load the group reader."""
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
@@ -52,7 +55,7 @@ class TestReviewed(unittest.TestCase):
 
     def test_no_simulation_in_reviewed_directory(self):
         from . import __main__ as runner
-        for folder in ("c2-reviewed", "C2-REVIEWED.", "c2_interface"):
+        for folder in ("c2-reviewed", "C2-REVIEWED.", "c2_interface", "C2_FORMAL", "c2_formal_repeat"):
             with patch("sys.argv", ["c2", "--out", folder]), patch("sys.stderr"), \
                     patch.object(runner, "run") as run, self.assertRaises(SystemExit):
                 runner.main()
@@ -64,3 +67,24 @@ class TestReviewed(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     reviewed.load_reviewed(version, digest)
             weather.assert_not_called()
+
+    def test_same_reviewed_panel_required_for_lag(self):
+        from .retrospective import provenance
+        from .lag_check import checked_summary
+        expected = provenance("v1", "1"*64, self.frame)
+        with TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            summary = out / "summary.json"
+            record = dict(simulated=False, failed=[], source=expected)
+            summary.write_text(json.dumps(record))
+            self.assertEqual(len(checked_summary(out, expected)), 64)
+            for source in (provenance("v2", "1"*64, self.frame),
+                           provenance("v1", "2"*64, self.frame),
+                           provenance("v1", "1"*64, self.frame.assign(temp=0)),
+                           provenance("v1", "1"*64, self.frame.assign(stage=1))):
+                with self.assertRaises(ValueError):
+                    checked_summary(out, source)
+            for changes in (dict(simulated=True), dict(failed=["temp_3"]), dict(source=None)):
+                summary.write_text(json.dumps({**record, **changes}))
+                with self.assertRaises(ValueError):
+                    checked_summary(out, expected)

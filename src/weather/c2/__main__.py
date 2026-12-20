@@ -46,7 +46,9 @@ def run(out, seed, tune, draws):
     return fit_panel(out, seed, tune, draws, frame, consecutive(frame), simulated=True)
 
 
-def fit_panel(out, seed, tune, draws, frame, pairs, *, simulated):
+def fit_panel(out, seed, tune, draws, frame, pairs, *, simulated, source=None):
+    if simulated == (source is not None):
+        raise ValueError("仅审定分析须提供面板来源")
     out.mkdir(parents=True, exist_ok=False)
     report = dict(simulated=simulated, seed=seed, chains=4, tune=tune, draws=draws,
                   target_accept=.93, environment={"python": platform.python_version(),
@@ -54,6 +56,8 @@ def fit_panel(out, seed, tune, draws, frame, pairs, *, simulated):
                                              "pytensor", "nutpie", "matplotlib", "numba")}},
                   n_rows=len(frame), masked=int(frame.stage.isna().sum()), n_pairs=len(pairs),
                   description=describe(frame, pairs), models={}, unavailable={})
+    if source is not None:
+        report["source"] = source
     print("模拟标签" if simulated else "审定标签", flush=True)
     compiled = compile_model(pairs)
     for i, (name, p, factor, spec, reference) in enumerate(jobs(pairs)):
@@ -92,7 +96,8 @@ def main():
     args = parser.parse_args()
     if Path(args.out).name != args.out or args.out in ("", ".", "..") or ":" in args.out:
         parser.error("仅允许 local/ 下的单个目录名")
-    if args.out.rstrip(" .").casefold() in {"c2-reviewed", "c2_interface"}:
+    name = args.out.rstrip(" .").casefold()
+    if name in {"c2-reviewed", "c2_interface", "c2_formal"} or name.startswith("c2_formal_"):
         parser.error("模拟输出不能使用审定包或组内读取器目录")
     if args.tune < 50 or args.draws < 50 or args.seed < 0:
         parser.error("每链至少预热 50 次并保留 50 次，种子不得为负")

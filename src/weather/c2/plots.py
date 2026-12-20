@@ -1,4 +1,5 @@
 """Aggregate plots only. Keep simulation and retrospective plots distinct."""
+import hashlib
 import json
 import matplotlib as mpl
 mpl.use("Agg")
@@ -148,7 +149,8 @@ def sensitivity(report, out):
 
 
 def render(out, *, reviewed=False):
-    report = json.loads((out/"summary.json").read_text(encoding="utf-8"))
+    summary = (out/"summary.json").read_bytes()
+    report = json.loads(summary)
     if report.get("simulated") is not (not reviewed):
         raise ValueError("输入类型与绘图用途不符")
     if "unavailable" not in report or "failed" not in report:
@@ -175,3 +177,12 @@ def render(out, *, reviewed=False):
                          "svg.hashsalt":"PomeTrace-C2","axes.unicode_minus":False}):
         for plot in (stages, effects, sensitivity):
             plot(report, out)
+    if reviewed:
+        # Bind the actual PNGs consumed by task2, rather than inferring their
+        # origin from an SVG with a similar name.
+        pins = {"summary.json": hashlib.sha256(summary).hexdigest()}
+        for name in ("stages", "effects", "sensitivity"):
+            for ext in ("png", "svg"):
+                file = out / f"{name}.{ext}"
+                pins[file.name] = hashlib.sha256(file.read_bytes()).hexdigest()
+        (out/"figures.json").write_text(json.dumps(pins, indent=2), encoding="utf8")
