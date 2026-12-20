@@ -486,9 +486,36 @@
       "original_submissions_overwritten": false,
       "transition_policy_count": 2,
       "b1_b2_exact_key_sets": 50,
-      "matching_ordered_index_keys": 14
+      "matching_ordered_index_keys": 14,
+      "a2_snapshot": "78a2ec7",
+      "b2_snapshot": "4e8ec5e",
+      "a2_b1_b2_matching_windows": 50,
+      "a2_b2_matching_scope_digests": 50,
+      "week10_frame_occurrences": 4348
+    },
+    "a1_files": {
+      "unique_support": 10,
+      "unique_evaluation": 30,
+      "verified_originals": 40,
+      "folds_verified": 5,
+      "support_per_fold": 8,
+      "evaluation_per_fold": 6,
+      "ai_visual_support": 10,
+      "human_boundary_signoff": false
+    },
+    "second_batch": {
+      "first_week": 1,
+      "last_week": 10,
+      "fruits": 125,
+      "assigned": 1087,
+      "collection_started": true,
+      "annotation_allowed": true,
+      "blind_replacement_approved": false,
+      "extraction_allowed": false,
+      "training_allowed": false,
+      "scoring_allowed": false
     }
   },
-  "limitations": "首轮为描述统计，无可证实双方独立的配对。adjudication 保留原交卷统计，after_discussion 为补件后进度。保留数字与转述确认均不算书面补记。候选替补仍待核对接触史。未授权训练，未从裁决重算一致率。A1 完整冻结清单已核对，仅第 1 折的 8 张支持掩膜通过文件核验，其余 32 张只核清单。旧版已提交记录的时间顺序不能排除未留痕的参考查看。",
+  "limitations": "首轮为描述统计，无可证实双方独立的配对。adjudication 保留原交卷统计，after_discussion 为补件后进度。保留数字与转述确认均不算书面补记。候选替补仍待核对接触史。未授权训练，未从裁决重算一致率。A1 共 40 张原件通过文件核验。仅支持掩膜经过 AI 视觉核看，未代签人工验收。第二批只批准主标。旧版已提交记录的时间顺序不能排除未留痕的参考查看。",
   "pilot_commit": "11443539a64ec250e16a97ae14c4af34a5936d20"
 }
