@@ -96,7 +96,8 @@ class FeatureStore:
         raw = self._path("index.json").read_bytes()
         if index_sha256 is not None and hashlib.sha256(raw).hexdigest() != index_sha256:
             raise ValueError("缓存索引摘要不匹配")
-        index = json.loads(raw)
+        from .a2_allowlist import _unique
+        index = json.loads(raw, object_pairs_hook=_unique)
         if (not isinstance(index, dict) or
                 any(type(index.get(k)) is not int or index[k] != v
                     for k, v in (("schema", 1), ("fold", fold), ("cutoff", cutoff))) or
@@ -106,6 +107,9 @@ class FeatureStore:
                 config_digest(index.get("config")) != config_sha256):
             raise ValueError("缓存版本、折号、截止周、权重或配置摘要不匹配")
         self.config_sha256 = config_sha256
+        self.groups = tuple(map(tuple, groups))
+        self.training_allowed = index.get("training_allowed") is True
+        self.index_verified = index_sha256 is not None
         self.config = index["config"]
         if scope is None and ("allowlist_sha256" in self.config or "frozen_sha256" in self.config):
             raise ValueError("本缓存必须提供开发许可")

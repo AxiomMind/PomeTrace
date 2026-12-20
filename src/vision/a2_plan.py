@@ -140,9 +140,9 @@ def _image(data, row):
     if not re.fullmatch(rf"附件1/{row['week']}(?:_\([0-9_]+\))?/0?{_tree(row['fruit_id'])}/"
                         rf"{row['fruit_id']}\.[jJ][pP][gG]", path):
         raise ValueError("附件路径与果实或周次不一致")
-    image = (data / path).resolve()
-    if not image.is_relative_to((data / "附件1").resolve()):
-        raise ValueError("原图须位于附件1")
+    image = data.resolve() / path
+    if image.resolve() != image:
+        raise ValueError("原图路径不得重定向到其他目录或果周")
     return image
 
 

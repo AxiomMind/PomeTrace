@@ -22,6 +22,17 @@ class Cache(unittest.TestCase):
                           groups_sha256=hashlib.sha256(_FOLDS.read_bytes().replace(b"\r\n", b"\n")).hexdigest(),
                           weights_sha256=WEIGHT_SHA256, config_sha256=self.digest, entries=[])
 
+    def test_training_permission_and_protocol(self):
+        self.assertFalse(self.store().training_allowed)
+        for flag in (False, 1, "true", True):
+            self.index["training_allowed"] = flag
+            pin = hashlib.sha256(json.dumps(self.index).encode()).hexdigest()
+            store = self.store(index_sha256=pin)
+            self.assertIs(store.training_allowed, flag is True)
+            self.assertTrue(store.index_verified)
+            self.assertEqual(store.groups, tuple(map(tuple, json.loads(_FOLDS.read_bytes()))))
+        self.assertFalse(self.store().index_verified)
+
     def store(self, **kwargs):
         (self.root / "index.json").write_text(json.dumps(self.index), encoding="utf-8")
         settings = dict(fold=1, cutoff=3, config_sha256=self.digest)

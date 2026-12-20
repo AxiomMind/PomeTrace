@@ -12,7 +12,7 @@ from PIL import Image, ImageDraw
 from .a1 import ROOT, _commit, _image
 from .a2_cache import config_digest
 from .a2_allowlist import add_policy_args
-from .a2_plan import load_plan, support_keys
+from .a2_plan import _image as source_path, load_plan, support_keys
 from .a2_views import main_component, make_views
 from .insid3_backend import Insid3Backend, WEIGHT_SHA256, INSID3_COMMIT, DINOV3_COMMIT
 from .masks import load_mask, save_mask
@@ -79,7 +79,8 @@ def references(plan, frozen, row, data, mask_dir, pool):
         if key in pool:
             continue
         item = frozen["items"][key]
-        path = (data / item["path"]).resolve()
+        week, fruit = key.split("__")
+        path = source_path(data, dict(path=item["path"], fruit_id=fruit, week=week))
         mask = mask_dir / (key + ".png")
         if (not path.is_relative_to((data / "附件1").resolve())
                 or sha256(path) != item["image_sha256"] or sha256(mask) != item["mask_sha256"]):
@@ -165,7 +166,7 @@ def extract(plan_path, data, deps, *, policies):
 
         # 预热复用第一张训练查询图，沿用该图的异果支持，不新增查询图或计入指标。
         warm, _ = refs(plan["items"][0])
-        engine.predict(warm, _image(data / plan["items"][0]["path"]))
+        engine.predict(warm, _image(source_path(data, plan["items"][0])))
         engine.encode(make_views(*warm[0])[0])
         torch.cuda.synchronize()
         entries = []
@@ -174,7 +175,7 @@ def extract(plan_path, data, deps, *, policies):
         with (folder / "measurements.jsonl").open("x", encoding="utf8") as log:
             for i, row in enumerate(plan["items"], 1):
                 supports, source = refs(row)
-                image = _image(data / row["path"])
+                image = _image(source_path(data, row))
                 raw, main, arrays, stats = process(engine, image, supports)
                 key = row["week"] + "__" + row["fruit_id"]
                 save_mask(folder / "segmentations" / (key + ".png"), raw)

@@ -113,7 +113,8 @@ class Next(unittest.TestCase):
         doc = dict(schema="b1-final-v1", source="final_adjudication", training_allowed=True,
                    rows=[dict(self.rows[0], source="original_agreement", stage="健康期")])
         file.write_text(json.dumps(doc))
-        store = SimpleNamespace(fold=1, cutoff=3, config={"groups_sha256": "x"}, entries=self.rows)
+        store = SimpleNamespace(fold=1, cutoff=3, config={"groups_sha256": "x"}, entries=self.rows,
+                                training_allowed=True, index_verified=True)
         self.scope.check_config = lambda *args: None
         groups = [[7, 3], [9, 4], [8, 2], [10, 1], [5, 6]]
 
@@ -122,16 +123,74 @@ class Next(unittest.TestCase):
             for r in rows:
                 self.assertNotIn("stage", kwargs["load_features"](r))
 
-        def run(keys):
+        store.groups = tuple(map(tuple, groups))
+        approval = self.root / "eval.json"
+        approval.write_text(json.dumps(dict(schema="a2-eval-v1", evaluation_allowed=True,
+            fold=1, cutoff=3, scope_sha256=self.scope.digest, entries=[held])))
+        pin = sha256(approval)
+
+        def run(keys, digest=pin):
             fit_reviewed(file, sha256(file), self.scope, store, groups, evaluation_keys=keys,
+                         evaluation_index=approval, evaluation_sha256=digest,
                          evaluation_entries=[held], read_evaluation=dict, method="A2-1", seed=17)
 
         with patch("src.vision.a2_labels.fit_fold", side_effect=probe) as fit, \
                 patch("src.vision.a2_bridge.feature_reader", return_value=dict):
             with self.assertRaises(ValueError):
                 run([])
+            keys = [("7_93", "week_03")]
+            for field in ("training_allowed", "index_verified"):
+                for bad in (False, None, 1):
+                    with patch.object(store, field, bad), self.assertRaises(ValueError):
+                        run(keys)
+            groups[0], groups[1] = groups[1], groups[0]
+            with self.assertRaisesRegex(ValueError, "树折"):
+                run(keys)
+            groups[0], groups[1] = groups[1], groups[0]
+            with self.assertRaises(ValueError):
+                run(keys, "0"*64)
+            with patch.dict(held, path="different.npz"), self.assertRaises(ValueError):
+                run(keys)
+            approved = json.loads(approval.read_bytes())
+            for bad in (dict(evaluation_allowed=False), dict(scope_sha256="d"*64),
+                        dict(fold=3), dict(cutoff=4)):
+                approval.write_text(json.dumps(dict(approved, **bad)))
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    run(keys, sha256(approval))
+            approval.write_text(json.dumps(approved))
+            fit.assert_not_called()
             run([("7_93", "week_03")])
             fit.assert_called_once()
+
+    def test_prepare_rejects_context_before_rewriting(self):
+        path = self.root / "final.json"
+        path.write_text(json.dumps(dict(schema="b1-final-v1", training_allowed=True,
+            source="final_adjudication", rows=[dict(self.rows[0], stage="健康期",
+                                                    source="original_agreement")])))
+        held = dict(self.rows[0], fruit_id="7_93", role="eval")
+        for bad in (dict(fold=2), dict(cutoff=10), dict(fold=True), dict(cutoff=3.0)):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                prepare(path, sha256(path), self.scope, self.rows+[dict(held, **bad)],
+                        evaluation_keys=[("7_93", "week_03")])
+
+    def test_image_week_redirect(self):
+        from src.vision.a2_plan import _image
+        row = dict(path="附件1/week_03/1/1_91.jpg", week="week_03", fruit_id="1_91")
+        path = self.root / row["path"]
+        self.assertEqual(_image(self.root, row), path.resolve())
+        future = self.root / "附件1/week_10/1/1_91.jpg"
+        future.parent.mkdir(parents=True)
+        future.touch()
+        path.parent.mkdir(parents=True)
+        try:
+            path.symlink_to(future)
+        except OSError:
+            with patch.object(Path, "resolve", autospec=True,
+                              side_effect=lambda p: future if p == path else p), self.assertRaises(ValueError):
+                _image(self.root, row)
+        else:
+            with self.assertRaises(ValueError):
+                _image(self.root, row)
 
     def test_resume_rejects_version_change(self):
         def writer(row, file):

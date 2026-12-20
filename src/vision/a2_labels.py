@@ -10,6 +10,14 @@ from .a2_train import check_rows, fit_fold
 STAGES = {"健康期": 0, "初发期": 1, "发病期": 2, "待复核": -1, None: -1}
 
 
+def _context(row, scope, *, required=False):
+    for name in ("fold", "cutoff"):
+        if required or name in row:
+            value = row.get(name)
+            if type(value) is not int or value != getattr(scope, name):
+                raise ValueError("折号或截止周与核准范围冲突")
+
+
 def prepare(path, expected_sha256, scope, entries, *, evaluation_keys=()):
     """按明确允许的果周联结。未判阶段保留 -1，划痕不能替代阶段。"""
     raw = Path(path).read_bytes()
@@ -21,6 +29,7 @@ def prepare(path, expected_sha256, scope, entries, *, evaluation_keys=()):
         raise ValueError("需要 B 明确授权的审定标签版本")
     labels = {}
     for row in doc["rows"]:
+        _context(row, scope)
         key = row["fruit_id"], row["week"]
         _tree(key[0])
         _week(key[1])
@@ -33,6 +42,7 @@ def prepare(path, expected_sha256, scope, entries, *, evaluation_keys=()):
         raise ValueError("训练与评估果实重叠")
     rows, seen = [], set()
     for e in entries:
+        _context(e, scope)
         key = e["fruit_id"], e["week"]
         role = e["role"]
         allowed = {"train": scope.permitted, "eval": evaluation}
@@ -48,14 +58,37 @@ def prepare(path, expected_sha256, scope, entries, *, evaluation_keys=()):
 
 
 def fit_reviewed(path, expected_sha256, scope, store, groups, *, evaluation_keys,
-                 evaluation_entries, read_evaluation, method, seed, device="cpu", epochs=1):
+                 evaluation_entries, read_evaluation, method, seed, device="cpu", epochs=1,
+                 evaluation_index=None, evaluation_sha256=None):
     """显式调用才拟合。留出树需另行审批，评估读取器只接收键和上下文。"""
     from .a2_bridge import feature_reader
 
+    if (getattr(store, "training_allowed", False) is not True
+            or getattr(store, "index_verified", False) is not True):
+        raise ValueError("训练须使用明确授权且已独立核对摘要的缓存")
+    if (tuple(map(tuple, groups)) != store.groups
+            or any(type(t) is not int for pair in groups for t in pair)):
+        raise ValueError("外部树折与缓存协议不一致")
+    groups = store.groups
     scope.check_config(store.fold, store.cutoff, store.config["groups_sha256"], store.config)
     if any(e["role"] != "train" for e in store.entries):
         raise ValueError("开发缓存只允许训练树")
     held = list(evaluation_entries)
+    if not held or evaluation_index is None:
+        raise ValueError("需要独立核准的非空评估索引")
+    raw = Path(evaluation_index).read_bytes()
+    if hashlib.sha256(raw).hexdigest() != evaluation_sha256:
+        raise ValueError("评估索引摘要不符")
+    index = json.loads(raw, object_pairs_hook=_unique)
+    _context(index, scope, required=True)
+    evaluation_keys = list(evaluation_keys)
+    if (index.get("schema") != "a2-eval-v1" or index.get("evaluation_allowed") is not True
+            or index.get("scope_sha256") != scope.digest or index.get("entries") != held
+            or len(evaluation_keys) != len(held)
+            or set(evaluation_keys) != {(e["fruit_id"], e["week"]) for e in held}):
+        raise ValueError("评估许可、索引条目或键集合不符")
+    for entry in index["entries"]:
+        _context(entry, scope)
     if any(e["role"] != "eval" for e in held):
         raise ValueError("留出清单角色错误")
     rows = prepare(path, expected_sha256, scope, [*store.entries, *held],
