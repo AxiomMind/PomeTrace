@@ -1,0 +1,20 @@
+{
+  "task": "C3",
+  "commit": "a226b162bc0f073de50f6804211d8156b5e35beb",
+  "command": "python -m src.weather.task2 ../C2/local/c2_formal",
+  "environment": "Python 3.13.11, Windows CPU, stdlib report builder; C2 3d32a62",
+  "split": "Private retrospective panel only. D cross-check uses protocol windows and synthetic scoring.",
+  "seed": 0,
+  "metrics": {
+    "report_figures_verified": 3,
+    "protocol_windows": 5367,
+    "permutation_seeds": [
+      17,
+      29,
+      43
+    ],
+    "synthetic_paired_draws": 5000,
+    "real_prediction_gain": null
+  },
+  "limitations": "No frozen D out-of-fold real predictions yet. Private retrospective results excluded."
+}
