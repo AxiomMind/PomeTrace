@@ -431,6 +431,29 @@
         "reassign": 0
       }
     },
+    "after_discussion": {
+      "original_agreement": 104,
+      "resolved_at_submission": 174,
+      "stage_supplements": 2,
+      "scratch_supplements": 0,
+      "resolved_reviews": 176,
+      "complete_images": 280,
+      "pending": 0,
+      "priority_items": {
+        "total": 111,
+        "written": 52,
+        "original_numeric_retained": 44,
+        "confirmation_relayed_by_recipient": 15
+      },
+      "included_in_initial_agreement": false,
+      "c2_retrospective_only": {
+        "matched_fruit_weeks": 280,
+        "consecutive_pairs_before_factor_filtering": 260,
+        "prediction_allowed": false,
+        "model_selection_allowed": false
+      },
+      "training_allowed": false
+    },
     "reserved_fruits": {
       "candidates": 110,
       "pilot": 20,
@@ -444,7 +467,7 @@
       "provisional_intersection": 125,
       "provisional_intersection_keys": 1087,
       "training_allowed": false,
-      "full_frozen_a1_verified": false
+      "full_frozen_a1_verified": true
     },
     "a1_support": {
       "fold": 1,
@@ -466,6 +489,6 @@
       "matching_ordered_index_keys": 14
     }
   },
-  "limitations": "首轮为描述统计，无可证实双方独立的配对。复核已收齐，尚有阶段待讨论和依据缺口。候选替补仍待核对接触史。未冻结训练标签，未从裁决重算一致率。A1 仅验收第 1 折支持图。 完整 A1 冻结文件待 A 端验证。旧版已提交记录的时间顺序不能排除未留痕的参考查看。",
+  "limitations": "首轮为描述统计，无可证实双方独立的配对。adjudication 保留原交卷统计，after_discussion 为补件后进度。保留数字与转述确认均不算书面补记。候选替补仍待核对接触史。未授权训练，未从裁决重算一致率。A1 完整冻结清单已核对，仅第 1 折的 8 张支持掩膜通过文件核验，其余 32 张只核清单。旧版已提交记录的时间顺序不能排除未留痕的参考查看。",
   "pilot_commit": "11443539a64ec250e16a97ae14c4af34a5936d20"
 }
