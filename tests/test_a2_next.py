@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from src.vision.a2_fold import cache_rows
+from src.vision.a2_fold import cache_rows, budget, check_approval, FRAME, RESERVE
 from src.vision.a2_labels import prepare, fit_reviewed
 from src.vision.plan import sha256
 
@@ -46,6 +46,43 @@ class Next(unittest.TestCase):
             with self.assertRaises(OSError):
                 self.run_cache(None)
         self.scope.permitted.clear()
+        with self.assertRaises(ValueError):
+            self.run_cache(None)
+
+    def test_budget(self):
+        plan = budget([5, 3, 4, 1, 2])
+        self.assertEqual(plan["peak_bytes"], RESERVE + FRAME*5)
+        self.assertEqual(plan["retained_bytes"], RESERVE + FRAME*15)
+        with self.assertRaises(ValueError):
+            budget([5, 0])
+
+    def test_approval(self):
+        path = self.root / "approval.json"
+        for flag in (False, 1, True):
+            path.write_text(json.dumps(dict(schema="A2-extraction-v1",
+                scope_sha256=self.scope.digest, extraction_allowed=flag)))
+            if flag is True:
+                check_approval(path, sha256(path), self.scope)
+            else:
+                with self.assertRaises(ValueError):
+                    check_approval(path, sha256(path), self.scope)
+        with self.assertRaises(ValueError):
+            check_approval(path, "0"*64, self.scope)
+        self.scope.digest = "b"*64
+        with self.assertRaises(ValueError):
+            check_approval(path, sha256(path), self.scope)
+
+    def test_resume_interrupted_rename(self):
+        def write(row, file):
+            file.write(b"data")
+            return {}
+        self.run_cache(write)
+        target = next(self.root.glob("*.npz"))
+        target.rename(target.with_suffix(".part"))
+        self.run_cache(None)
+        self.assertTrue(target.is_file())
+        marker = target.with_suffix(".json")
+        marker.write_text(json.dumps(dict(json.loads(marker.read_bytes()), role="eval")))
         with self.assertRaises(ValueError):
             self.run_cache(None)
 
