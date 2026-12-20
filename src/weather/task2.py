@@ -1,0 +1,98 @@
+"""Build a private task 2 report from the frozen C2 retrospective run."""
+import argparse
+import json
+from pathlib import Path
+import shutil
+
+FACTORS = dict(temp="气温", rh="相对湿度", precip_rate="降水率", solar_rad="太阳辐射")
+
+
+def interval(m, term):
+    lo, mid, hi = m["intervals"][term]
+    return f"{mid:.3f} [{lo:.3f}, {hi:.3f}]"
+
+
+def build(src, out):
+    read = lambda name: json.loads((src/name).read_text(encoding="utf8"))
+    r, lag = read("summary.json"), read("lag.json")
+    m = r["models"]
+    if (r["simulated"] is not False or r["n_rows"] != 280 or r["n_pairs"] != 260
+            or r["failed"] or len(m) + len(r["unavailable"]) != 76 or len(lag) != 28):
+        raise ValueError("Require complete approved panel and two lag checks")
+    fits = [*m.values(), *lag.values()]
+    diags = [v["diagnostic"] for v in fits]
+    if not all(d["passed"] and d["rhat_max"] < 1.01 and d["divergences"] == 0 and
+               min(d["ess_bulk_min"], d["ess_tail_min"]) >= 400 for d in diags):
+        raise ValueError("Check diagnostics before reporting")
+    weeks = r["description"]["weekly"]
+    worse = sum(w["worse"] for w in weeks)
+    out.mkdir(exist_ok=True, parents=True)
+    for name in ("effects", "sensitivity", "stages"):
+        if "模拟" in (src/(name+".svg")).read_text(encoding="utf8"):
+            raise ValueError("Wrong figure source")
+        shutil.copyfile(src/(name+".png"), out/(name+".png"))
+    lines = [f"""# 任务二　气象因素与石榴病害阶段的关联
+
+首轮审定样本来自 10 棵树，每树 2 颗果实，连续观测 14 周。280 次分期中，健康、初发、发病分别为 {"、".join(str(sum(w["counts"][i] for w in weeks)) for i in range(3))} 次。第 1 周有 {weeks[0]["counts"][2]} 颗处于发病期，第 14 周为 {weeks[-1]["counts"][2]} 颗。相邻周阶段升高 {worse}/260 次（{worse/260:.1%}），分母包括上周已发病的果实。阶段回落可能受拍摄角度和判读波动影响，不能直接解释为病害消退。
+
+![每周阶段比例、加重率与转移矩阵](stages.png)
+
+## 控制时间趋势和既往阶段
+
+以健康、初发、发病依次编码 0、1、2。贝叶斯累积有序 Logistic 回归设树与树内果实两级随机截距。先拟合线性周次，再加入上周阶段。在 260 对基线中，两者系数分别为 {interval(m['temp_2'],'week')} 和 {interval(m['temp_2'],'stage_lag')}。各列按拟合样本标准化。正系数表示进入更高阶段的累积对数优势随变量增加而上升。
+
+随后每次加入一个同期或上一周气象因子，使用相同的果周配对。相对湿度末周有两条缺测，同期和滞后共同排除这两对。下表为每升高一个标准差的后验中位数与 95% 等尾可信区间。
+
+| 因子 | 相邻对 | 同期 | 滞后一周 | 周间中位数 | 周内偏差 |
+|---|---:|---:|---:|---:|---:|"""]
+    for f, title in FACTORS.items():
+        a,b,c = [m[f"{f}_{i}"] for i in (3,4,5)]
+        lines.append(f"|{title}|{a['pairs']}|{interval(a,f)}|{interval(b,f+'_lag')}|{interval(c,'between')}|{interval(c,'within')}|")
+    lines.append("""
+![同期与滞后系数及气温后验](effects.png)
+
+## 周内与周间差异
+
+按当周所有非缺测试标果的中位数定义周间水平，果实测值减去该中位数得到周内偏差。各因子分别拟合。每次移除一周及以该周为前值的配对，独立重新标准化，并将中位数换算到全样本标准差。
+
+| 因子 | 完整果数及配对 | 完整序列周间 / 周内中位数 | 删周周间范围 | 删周周内范围 | 可估计次数 |
+|---|---:|---:|---:|---:|---:|""")
+    for f, title in FACTORS.items():
+        full, comp = m[f+"_5"], m[f+"_complete"]
+        runs = [v for k,v in m.items() if k.startswith(f+"_omit_")]
+        def scale(v,t):
+            return v["intervals"][t][1]*full["design"]["sd"][t]/v["design"]["sd"][t]
+        def span(t):
+            a = [scale(v,t) for v in runs]
+            return f"{min(a):.3f} 至 {max(a):.3f}"
+        lines.append(f"|{title}|{comp['fruits']} 果，{comp['pairs']} 对|{scale(comp,'between'):.3f} / {scale(comp,'within'):.3f}|{span('between')}|{span('within')}|{len(runs)}/14|")
+    lines.append("""
+![完整序列和逐周剔除](sensitivity.png)
+
+## 滞后结果的稳定性
+
+对湿度和降水率追加探索性删周检查。以下次数为描述性稳定性指标，14 组删周样本高度重叠。
+""")
+    for f in ("rh","precip_rate"):
+        t = f+"_lag"
+        runs = [lag[f+"_"+str(i)] for i in range(1,15)]
+        mids = [v["intervals"][t][1]*m[f+"_4"]["design"]["sd"][t]/v["design"]["sd"][t] for v in runs]
+        neg = sum(v["intervals"][t][2]<0 for v in runs)
+        lines.append(f"- 上周{FACTORS[f]}的中位数范围为 {min(mids):.3f} 至 {max(mids):.3f}，其中 {neg}/14 次的区间整体低于零。")
+    lines.append(f"""
+## 采样和适用范围
+
+固定系数采用 Normal(0, 0.75)，树、果实随机截距的尺度为 HalfNormal(0.5)。切点中心采用 Normal(0, 1.5)，半间距采用 LogNormal(0, 0.5)。PyMC 建模，NUTS 四链，目标接受率 0.93，每链预热 800 次、保留 1,200 次。诊断未达标时加长至 1,600 和 3,600 次。主流程 {len(m)} 组可估计，{len(r['unavailable'])} 组不可估计。含追加检查共 {len(fits)} 组有效拟合，其中 {sum('initial' in v for v in fits)} 组加长。最终最大 R-hat 为 {max(d['rhat_max'] for d in diags):.6f}，最小 bulk / tail ESS 为 {min(d['ess_bulk_min'] for d in diags):.1f} / {min(d['ess_tail_min'] for d in diags):.1f}，无发散。
+
+同一季节仅 13 个响应周，果实共享周次天气。模型没有覆盖所有共同周冲击，且比较多个因子及滞后，区间可能偏窄。样本为首轮试标果，不能外推全果园或作因果解释。
+
+## 预测增益待核验
+
+事后面板仅用于关联分析。预测增益须另取 D 的正式留出结果，在相同树折、果周和有效标签上，比较视觉加周次与再加入天气的四步 Macro-F1，并按树配对重采样。同周打乱天气仅检验周内匹配信息。未获得正式回测前不报告增益。""")
+    (out/"task2.md").write_text("\n".join(lines)+"\n", encoding="utf8")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("source", type=Path)
+    build(parser.parse_args().source, Path("final"))
