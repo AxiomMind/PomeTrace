@@ -1,15 +1,21 @@
 {
   "task": "B3",
-  "commit": "ec88b168081576981d1a6525544ee9b342f50b88",
-  "command": "python -m unittest discover -s src/defects -p \"test_*.py\"",
+  "commit": "ba59214b69d48a98753577979c6e51dca5e50b25",
+  "command": "python -m unittest discover -s src/defects -p \"test_*.py\" && python -m src.defects.b3_preflight status",
   "environment": "Python 3.11.18, openpyxl 3.1.5, CPU, no weights",
-  "split": "仅合成测试，计数用例每折 1 个虚构果周。没有真实标签或折外预测。",
+  "split": "计数用例每折 1 个虚构果周，配对用例模拟 5 折、3 个种子、3 组。另在本地只读核查冻结协议，未加载真实标签或折外预测。",
   "seed": 0,
   "metrics": {
-    "unit_tests": 11,
-    "passed": 11,
+    "unit_tests": 27,
+    "passed": 27,
+    "protocol_only": {
+      "fruits": 216,
+      "readable_fruit_weeks": 2656,
+      "by_fold": [659, 496, 462, 469, 570],
+      "decode_failures": 3
+    },
     "real_samples": 0,
     "final_workbook_created": false
   },
-  "limitations": "只核对计数和交接格式。真实精确率、召回、F1、单纯划痕误报率、混合样本漏检率及消融差异均待授权数据。"
+  "limitations": "协议覆盖量不能用作真实评分分母。配对验证只核对声明、输入与摘要。真实精确率、召回、F1、单纯划痕误报率、混合样本漏检率及消融差异均待授权数据。"
 }
