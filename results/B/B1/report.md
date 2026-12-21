@@ -161,7 +161,21 @@ AI 查看历史覆盖 140 条，同伴查看历史覆盖 61 条。历史可能�
 
 [A2 修复复审](https://github.com/AxiomMind/PomeTrace/pull/23#pullrequestreview-6431104546)完成后，组长单独核准了 `dd0dee1` 的第 1 折、截止第 10 周特征提取。双版交集排除本折留出树后共 90 果、773 张。已核对这些原图的文件摘要，以及 8 组冻结支持原件。支持图须来自其他果实且不得晚于查询周。
 
-本地按 `A2-extraction-v1` 核验，指定范围通过，其余 49 组均被拒绝。另核对代码版本和输入摘要。许可文件与独立校验值只在组内交接。GPU 时段由组长协调。其他折、其他截止周、训练、调参和评分均未批准。后续收到同一范围的 v2 索引，773 条均为候审，0 条发布。本项只核对交接索引和原图来源，尚未回读实际候选特征。
+本地按 `A2-extraction-v1` 核验，指定范围通过，其余 49 组均被拒绝。另核对代码版本和输入摘要。许可文件与独立校验值只在组内交接。GPU 时段由组长协调。其他折、其他截止周、训练、调参和评分均未批准。后续收到同一范围的 v2 索引，773 条均为候审，0 条发布。此后 A 在服务器使用 B 的只读工具回读全部候选特征，B 核对了回执、索引和支持引用。此处不重复计作本机实读。
+
+## 第二批标签冻结与使用范围
+
+冻结版本 `B1-PT2-v1` 覆盖 125 果、1,087 个果周。分发清单、原始回收记录、共同核图后快照和 A 的预期键表均按独立摘要核对。果周键完全相同，待定 0。1,025 张保留单人主标，62 张只对指定字段共同核图。每条的 `joint_fields` 指明共同确认范围。隐去个人身份、接触记录及原始备注，详细来源仅在组内留档。冻结版本只供 A、D 核对，未开放建库、训练、调参、预测或评分。
+
+| 阶段 | 无划痕 | 有划痕 | 合计 |
+| --- | ---: | ---: | ---: |
+| 健康 | 387 | 89 | 476 |
+| 初发 | 224 | 174 | 398 |
+| 发病 | 138 | 75 | 213 |
+
+249 张同时有病害与划痕，交叉核对时保留两个标签。该表仅描述标签分布。第 3 树前十周 6 果、52 帧均因 A1 或试标被整果隔离。第一折留出只有另一棵树有样本，空树指标记为 NA。
+
+待定数与未触发复审数仅接受非负整数，拒绝布尔值、浮点数等隐式等值。新增冻结与计数测试后，59 项单元测试通过。复现时 `PINS` 为包含 manifest、records、labels 和 expected 四项原始字节 SHA-256 的 JSON。预期键 CSV 列为 fruit_id、week，输出使用新路径，拒绝覆盖。
 
 ## 复现与检查
 
@@ -175,6 +189,7 @@ python -m src.defects.adjudicate local/B1_final/tasks/manifest.json local/B1_fin
 python -m src.defects.batch_summary --manifest "$MANIFEST" --manifest-sha256 "$MANIFEST_SHA256" --records "$RECORDS" --records-sha256 "$RECORDS_SHA256"
 # 仅用私有版本及独立摘要复算核图后汇总
 python -m src.defects.review_totals --manifest "$MANIFEST" --manifest-sha256 "$MANIFEST_SHA256" --records "$RECORDS" --records-sha256 "$RECORDS_SHA256" --labels "$LABELS" --labels-sha256 "$LABELS_SHA256"
+python -m src.defects.freeze --manifest "$MANIFEST" --records "$RECORDS" --labels "$LABELS" --expected "$EXPECTED" --pins "$PINS" --out "$NEW_FILE"
 python tools/check.py
 python tools/test_seed.py
 python -m unittest discover -s src/defects -p "test_*.py"
