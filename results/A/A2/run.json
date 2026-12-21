@@ -1,5 +1,28 @@
 {
   "task": "A2",
+  "handoff_check": {
+    "b2_revision": "79a3927",
+    "manifest_only_recheck": true,
+    "support_references": 3863,
+    "independent_cpu_readback": {
+      "executor": "A using B tool",
+      "python": "3.10.8",
+      "numpy": "1.26.4",
+      "files": 773,
+      "valid_patches": 3300213
+    },
+    "ready": 0,
+    "history_windows_w08_w10": 75,
+    "w10_planned_counts": [
+      773,
+      909,
+      922,
+      915,
+      829
+    ],
+    "additional_estimated_bytes": 37744921500,
+    "training_allowed": false
+  },
   "incremental_f1_w10": {
     "fold": 1,
     "cutoff": 10,
