@@ -1,9 +1,9 @@
 {
   "task": "B2",
-  "commit": "fb741d95c674a7979fb5102b6cc22eed3a7caa62",
-  "command": "python -m src.defects.selfcheck --out local/synthetic && python -m src.defects.bridge --input local/a2 --pins local/pins-reviewed.json --out local/bridge && python src/defects/check_bridge.py --bundle local/bridge --d2 ../PomeTrace-D2 && python -m unittest discover -s src/defects -p 'test_*.py' && python tools/check.py && python tools/test_seed.py && python -m src.defects.check_refit --d3 ../PomeTrace-D3 && python -m src.defects.check_candidates --input \"$MANIFEST_DIR\" --pins \"$PINS\"",
-  "environment": "Python 3.11.18, NumPy 2.4.6, PyTorch 2.16.0 CPU. A2 v2 frozen inputs, no encoder weights loaded.",
-  "split": "F1 / W10, A2 v2. Excluded two entire reserved fruits. No approved training or scoring labels. Five-fold checks use only synthetic vectors. Separate index-only receipt for F1/W10 covers 773 candidate frames. No candidate tensors read.",
+  "commit": "2a709512ac7f7f8115da22acfa83816961fc06a9",
+  "command": "python -m src.defects.selfcheck --out local/synthetic && python -m src.defects.bridge --input local/a2 --pins local/pins-reviewed.json --out local/bridge && python src/defects/check_bridge.py --bundle local/bridge --d2 ../PomeTrace-D2 && python -m unittest discover -s src/defects -p 'test_*.py' && python tools/check.py && python tools/test_seed.py && python -m src.defects.check_refit --d3 ../PomeTrace-D3 && python -m src.defects.check_candidates --input \"$MANIFEST_DIR\" --pins \"$PINS\" && python -m src.defects.check_candidates --input \"$MANIFEST_DIR\" --pins \"$PINS\" --receipt \"$RECEIPT\" --receipt-sha256 \"$RECEIPT_SHA256\"",
+  "environment": "Python 3.11.18, NumPy 2.4.6, PyTorch 2.16.0 CPU. A2 v2 frozen inputs, no encoder weights loaded. Delegated CPU check reported by A: Python 3.10.8, NumPy 1.26.4.",
+  "split": "F1 / W10, A2 v2. Excluded two entire reserved fruits. No approved training or scoring labels. Five-fold model checks use only synthetic vectors. Bank preflight counts use metadata only. F1/W10: B checked the index and verified the delegated report for 773 candidate frames. No local candidate tensors read by B.",
   "seed": 17,
   "synthetic_seeds": [
     17,
@@ -187,8 +187,97 @@
       "scoring_allowed": false,
       "tuning_allowed": false
     },
-    "unit_tests_at_candidate_check": 50
+    "unit_tests_at_candidate_check": 50,
+    "delegated_readback": {
+      "mode": "delegated_readback",
+      "npz_verified": 0,
+      "verified_valid_patches": 0,
+      "training_allowed": false,
+      "normal_bank_allowed": false,
+      "scoring_allowed": false,
+      "tuning_allowed": false,
+      "server_receipt": {
+        "files": 773,
+        "npz_bytes": 8161348600,
+        "valid_patches": 3300213,
+        "verified": true,
+        "status": "review",
+        "python": "3.10.8",
+        "numpy": "1.26.4"
+      },
+      "operator_reported": "A",
+      "candidate_tests": 10,
+      "ready": 0,
+      "unit_tests": 54
+    },
+    "normal_bank_preflight": {
+      "metadata_only": true,
+      "scope_count": 50,
+      "query_tree_groups": 288,
+      "fits": 0,
+      "ready_for_training": 0,
+      "inner_validation_excluded": false,
+      "quality_checked": false,
+      "week10_by_fold": [
+        {
+          "fold": 1,
+          "dev_frames": 773,
+          "held_frames": 314,
+          "three_frames": 75,
+          "train_joint_history": 0,
+          "bank_through": 8,
+          "healthy_no_scratch_before_query_exclusion": 262,
+          "after_query_min": 199,
+          "after_query_max": 247
+        },
+        {
+          "fold": 2,
+          "dev_frames": 909,
+          "held_frames": 178,
+          "three_frames": 87,
+          "train_joint_history": 0,
+          "bank_through": 8,
+          "healthy_no_scratch_before_query_exclusion": 291,
+          "after_query_min": 184,
+          "after_query_max": 274
+        },
+        {
+          "fold": 3,
+          "dev_frames": 922,
+          "held_frames": 165,
+          "three_frames": 88,
+          "train_joint_history": 0,
+          "bank_through": 8,
+          "healthy_no_scratch_before_query_exclusion": 309,
+          "after_query_min": 202,
+          "after_query_max": 294
+        },
+        {
+          "fold": 4,
+          "dev_frames": 915,
+          "held_frames": 172,
+          "three_frames": 88,
+          "train_joint_history": 0,
+          "bank_through": 8,
+          "healthy_no_scratch_before_query_exclusion": 322,
+          "after_query_min": 215,
+          "after_query_max": 307
+        },
+        {
+          "fold": 5,
+          "dev_frames": 829,
+          "held_frames": 258,
+          "three_frames": 78,
+          "train_joint_history": 0,
+          "bank_through": 8,
+          "healthy_no_scratch_before_query_exclusion": 292,
+          "after_query_min": 185,
+          "after_query_max": 277
+        }
+      ]
+    }
   },
-  "limitations": "Synthetic normal bank, interface checks only. Two single-frame histories cannot enter the D2 three-frame reader. No disease or scratch performance estimates. A1 uses a pinned reconstructed plan for this historical interface check. The subsequent index-only check uses the complete A1 frozen plan. No candidate NPZ files verified yet. Only weight digest declarations were checked. D3 refit interface verified on synthetic data only. No real refit authorization, inference or training.",
-  "refit_check_commit": "a7f9601e4d02c9669e22de08ed571cd92a66ca26"
+  "limitations": "Synthetic normal bank, interface checks only. Two single-frame histories cannot enter the D2 three-frame reader. No disease or scratch performance estimates. A1 uses a pinned reconstructed plan for this historical interface check. The subsequent index-only check uses the complete A1 frozen plan. A reported reading candidate files on the server. B validated the report against the pinned index and did not re-read candidate arrays. All candidate frames remain under review. No permission to train or score. Only weight digest declarations were checked. D3 refit interface verified on synthetic data only. No real refit authorization, inference or training.",
+  "refit_check_commit": "a7f9601e4d02c9669e22de08ed571cd92a66ca26",
+  "candidate_index_commit": "fb741d95c674a7979fb5102b6cc22eed3a7caa62"
 }
