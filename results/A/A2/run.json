@@ -1,5 +1,82 @@
 {
   "task": "A2",
+  "role_interface": {
+    "mode": "synthetic_only",
+    "b2": "2e9c2f5",
+    "d2": "7e39a6c",
+    "versions": [
+      "d2-source-v1",
+      "refit-v1"
+    ],
+    "eval_planned": [
+      84,
+      48,
+      48,
+      48,
+      78
+    ],
+    "budget": {
+      "eval_history": {
+        "frames": 306,
+        "bytes": 3230754120,
+        "gib": 3.009
+      },
+      "remaining_train": {
+        "frames": 3575,
+        "bytes": 37744921500,
+        "gib": 35.153
+      },
+      "inference": {
+        "frames": 51,
+        "bytes": 538459020,
+        "gib": 0.501
+      },
+      "refit_upper": {
+        "frames": 1138,
+        "bytes": 12015026760,
+        "gib": 11.19
+      },
+      "d2_added": {
+        "frames": 3881,
+        "bytes": 40975675620,
+        "gib": 38.162
+      },
+      "combined_upper": {
+        "frames": 5019,
+        "bytes": 52990702380,
+        "gib": 49.351
+      },
+      "fold_1_eval": {
+        "frames": 84,
+        "bytes": 886873680,
+        "gib": 0.826
+      },
+      "fold_2_eval": {
+        "frames": 48,
+        "bytes": 506784960,
+        "gib": 0.472
+      },
+      "fold_3_eval": {
+        "frames": 48,
+        "bytes": 506784960,
+        "gib": 0.472
+      },
+      "fold_4_eval": {
+        "frames": 48,
+        "bytes": 506784960,
+        "gib": 0.472
+      },
+      "fold_5_eval": {
+        "frames": 78,
+        "bytes": 823525560,
+        "gib": 0.767
+      }
+    },
+    "real_frames_read": 0,
+    "real_release": false,
+    "training_allowed": false,
+    "command": "python -B -m unittest discover -s tests -p test_a2_sources.py"
+  },
   "handoff_check": {
     "b2_revision": "79a3927",
     "manifest_only_recheck": true,
