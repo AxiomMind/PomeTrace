@@ -48,3 +48,9 @@ python -m src.weather.verify_gain <D根目录> <运行名> --mode real --predict
 ```
 
 仅在评分端的 `local/gain/real/` 下生成汇总。出错先核对版本、摘要、许可、果周顺序或共同分母，避免覆盖原评分。界面校验通过不代表获得正式训练或评分许可。
+
+## D 端独立名单复核
+
+可在前述模拟示例上执行 `python tools/check_d_scope.py local/sim9 --self-test --omit 1`。另有 `--counts` 参数，按顺序传五个训练窗口数和五个留出窗口数。自测只使用模拟权限，已对两个缺树情景复跑。预期数量错误、缺席树错误或缺失独立摘要时返回非零。
+
+获准核对两份真实名单的 D 端可在本地执行 `python tools/check_d_scope.py <已修复的D目录> --omit <缺失树号> --original <原名单> --original-sha256 <独立摘要> --candidate <候选名单> --candidate-sha256 <独立摘要>`。核对许可键交集、每折实际窗口及顺序、训练角色与气象拟合键数。该程序不读取分期结果或特征，不拟合模型。仅输出汇总，不能替代训练或评分许可。

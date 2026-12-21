@@ -39,5 +39,16 @@
     "paired_draws": 5000,
     "real_prediction_gain": null
   },
-  "limitations": "Synthetic screens verify software only. Policy identities not independently verified. No additional retrospective grant, final A reconciliation or formal D scores."
+  "limitations": "Synthetic screens verify software only. Policy identities not independently verified. No additional retrospective grant, final A reconciliation or formal D scores.",
+  "scope_validation": {
+    "commit": "dbdd2c986db0f37719b14033ebf9db0ff2dffede",
+    "command": "python tools/check_d_scope.py local/sim9 --self-test --omit 1",
+    "synthetic_scenarios": 2,
+    "rejected": [
+      "counts mismatch",
+      "wrong absent tree",
+      "missing policy pins"
+    ],
+    "real_lists_opened": false
+  }
 }
