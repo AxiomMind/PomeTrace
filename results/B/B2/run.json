@@ -1,7 +1,7 @@
 {
   "task": "B2",
-  "commit": "2a709512ac7f7f8115da22acfa83816961fc06a9",
-  "command": "python -m src.defects.selfcheck --out local/synthetic && python -m src.defects.bridge --input local/a2 --pins local/pins-reviewed.json --out local/bridge && python src/defects/check_bridge.py --bundle local/bridge --d2 ../PomeTrace-D2 && python -m unittest discover -s src/defects -p 'test_*.py' && python tools/check.py && python tools/test_seed.py && python -m src.defects.check_refit --d3 ../PomeTrace-D3 && python -m src.defects.check_candidates --input \"$MANIFEST_DIR\" --pins \"$PINS\" && python -m src.defects.check_candidates --input \"$MANIFEST_DIR\" --pins \"$PINS\" --receipt \"$RECEIPT\" --receipt-sha256 \"$RECEIPT_SHA256\"",
+  "commit": "8935de1c162e96ced6697a60410bd6e2a5d50a3c",
+  "command": "python -m src.defects.selfcheck --out local/synthetic && python -m src.defects.bridge --input local/a2 --pins local/pins-reviewed.json --out local/bridge && python src/defects/check_bridge.py --bundle local/bridge --d2 ../PomeTrace-D2 && python -m unittest discover -s src/defects -p 'test_*.py' && python tools/check.py && python tools/test_seed.py && python -m src.defects.check_refit --d3 ../PomeTrace-D3 && python -m src.defects.check_candidates --input \"$MANIFEST_DIR\" --pins \"$PINS\" && python -m src.defects.check_candidates --input \"$MANIFEST_DIR\" --pins \"$PINS\" --receipt \"$RECEIPT\" --receipt-sha256 \"$RECEIPT_SHA256\" && python -m unittest src.defects.test_d2_residuals -v",
   "environment": "Python 3.11.18, NumPy 2.4.6, PyTorch 2.16.0 CPU. A2 v2 frozen inputs, no encoder weights loaded. Delegated CPU check reported by A: Python 3.10.8, NumPy 1.26.4.",
   "split": "F1 / W10, A2 v2. Excluded two entire reserved fruits. No approved training or scoring labels. Five-fold model checks use only synthetic vectors. Bank preflight counts use metadata only. F1/W10: B checked the index and verified the delegated report for 773 candidate frames. No local candidate tensors read by B.",
   "seed": 17,
@@ -275,6 +275,30 @@
           "after_query_max": 277
         }
       ]
+    },
+    "separate_residual_export": {
+      "tests_total": 60,
+      "tests_added": 6,
+      "metadata_scope_checks": 40,
+      "synthetic_only_for_features": true,
+      "real_residuals": 0,
+      "source_frames": 4,
+      "origins": 2,
+      "d2_files": 6,
+      "patch_references": 24,
+      "aligned": true,
+      "a2_frames": 3,
+      "a2_valid_patches": 12,
+      "a2_variants": [
+        "full",
+        "no_residual",
+        "no_scratch"
+      ],
+      "a2_commit": "6913db1",
+      "d2_commit": "7e39a6c",
+      "b3_commit": "57abc9d",
+      "formal_model_fit": false,
+      "formal_scoring": false
     }
   },
   "limitations": "Synthetic normal bank, interface checks only. Two single-frame histories cannot enter the D2 three-frame reader. No disease or scratch performance estimates. A1 uses a pinned reconstructed plan for this historical interface check. The subsequent index-only check uses the complete A1 frozen plan. A reported reading candidate files on the server. B validated the report against the pinned index and did not re-read candidate arrays. All candidate frames remain under review. No permission to train or score. Only weight digest declarations were checked. D3 refit interface verified on synthetic data only. No real refit authorization, inference or training.",
