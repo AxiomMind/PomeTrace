@@ -133,3 +133,55 @@ class TestCandidates(unittest.TestCase):
         path.write_bytes(b"changed")
         with self.assertRaisesRegex(ValueError, "摘要"):
             inspect(self.root, self.root, self.pins, self.cache)
+
+    def receipt(self, **changes):
+        self.publish()
+        doc = dict(schema="B-readback-v2", checked_utc="2024-01-01T10:00:01.123456+00:00", version="v2",
+                   candidates_sha256=self.pins["index_sha256"], fold=1, cutoff=3, files=1, npz_bytes=1,
+                   valid_patches=2, verified=True, status="review", training_allowed=False,
+                   normal_bank_created=False, scoring_allowed=False, python="3.11.1", numpy="2.2.2")
+        doc.update(changes)
+        raw = json.dumps(doc).encode()
+        path = self.root / "receipt.json"
+        path.write_bytes(raw)
+        return dict(receipt=path, receipt_sha256=sha256(raw).hexdigest())
+
+    def test_delegated_report_is_not_local_read_or_release(self):
+        with patch("src.defects.check_candidates._read_verified") as read:
+            out = inspect(self.root, self.root, self.pins, **self.receipt())
+            read.assert_not_called()
+        self.assertEqual(out["mode"], "delegated_readback")
+        self.assertEqual((out["npz_verified"], out["verified_valid_patches"]), (0, 0))
+        self.assertEqual(out["server_receipt"]["files"], 1)
+        self.assertEqual(out["server_receipt"]["valid_patches"], 2)
+        for flag in ("training_allowed", "normal_bank_allowed", "scoring_allowed", "tuning_allowed"):
+            self.assertIs(out[flag], False)
+        self.assertNotIn(self.pins["index_sha256"], json.dumps(out))
+
+    def test_receipt_requires_own_digest_and_no_cache(self):
+        args = self.receipt()
+        for kwargs in (dict(receipt=args["receipt"]), dict(receipt_sha256=args["receipt_sha256"]),
+                       dict(args, receipt_sha256="a"*64), dict(args, cache=self.cache)):
+            with self.assertRaises(ValueError):
+                inspect(self.root, self.root, self.pins, **kwargs)
+        args["receipt"].write_bytes(args["receipt"].read_bytes() + b" ")
+        with self.assertRaisesRegex(ValueError, "摘要"):
+            inspect(self.root, self.root, self.pins, **args)
+
+    def test_receipt_must_match_verified_manifest(self):
+        for k, v in (("files", 2), ("valid_patches", 3), ("npz_bytes", 9), ("version", "v3"),
+                     ("fold", 2), ("cutoff", 4), ("candidates_sha256", "1"*64), ("schema", "other"),
+                     ("checked_utc", "2024-01-01"), ("checked_utc", "9999-12-31T00:00:00Z"), ("numpy", "")):
+            with self.subTest(field=k), self.assertRaises(ValueError):
+                inspect(self.root, self.root, self.pins, **self.receipt(**{k: v}))
+        args = self.receipt()
+        with self.assertRaisesRegex(ValueError, "正式冻结文件"):
+            inspect(self.root, self.root, dict(self.pins, reconstructed_for_smoke=True), **args)
+
+    def test_receipt_strict_types_and_no_permissions(self):
+        for k, v in (("verified", 1), ("verified", False), ("files", True), ("fold", True),
+                     ("valid_patches", 2.0), ("npz_bytes", 1.0), ("normal_bank_created", 0),
+                     ("training_allowed", 0), ("training_allowed", True), ("scoring_allowed", True),
+                     ("status", "ready"), ("release", True), ("tuning_allowed", False)):
+            with self.subTest(field=k), self.assertRaises(ValueError):
+                inspect(self.root, self.root, self.pins, **self.receipt(**{k: v}))

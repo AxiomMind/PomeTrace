@@ -1,8 +1,10 @@
 """只读验收 A2 候选交接。只输出汇总，不改变 review 状态或生成可训练数据。"""
 import argparse
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
 from pathlib import Path
+import re
 
 import numpy as np
 
@@ -100,8 +102,32 @@ def _check_rows(rows, records, hashes, summary, scope):
     return dict(totals, support_references=references, review=n, ready=0)
 
 
-def inspect(folder, protocol, pins, cache=None):
-    """先验证完整索引和双许可。可选实读严格限定为本批缓存，任一错误即停止。"""
+def _receipt(path, pin, index_sha256, summary):
+    """只核对代跑声明与本地清单，摘要不证明执行人身份。"""
+    require(valid_sha(pin), "需要独立的回执文件摘要")
+    doc = parse_json(_pinned(Path(path), pin))
+    expected = dict(schema="B-readback-v2", version=summary["version"], candidates_sha256=index_sha256,
+                    fold=summary["fold"], cutoff=summary["cutoff"], files=summary["frames"],
+                    npz_bytes=summary["npz_bytes"], valid_patches=summary["valid_patches"],
+                    verified=True, status="review", training_allowed=False, normal_bank_created=False,
+                    scoring_allowed=False)
+    require(isinstance(doc, dict) and set(doc) == set(expected) | {"checked_utc", "python", "numpy"}
+            and all(type(doc[k]) is type(v) and doc[k] == v for k, v in expected.items()),
+            "代跑回执的版本、计数、状态或字段不符")
+    require(isinstance(doc["checked_utc"], str)
+            and re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|\+00:00)",
+                             doc["checked_utc"]), "需要 UTC 核验时间")
+    at = datetime.fromisoformat(doc["checked_utc"].replace("Z", "+00:00"))
+    require(at.utcoffset() == timedelta(0) and at <= datetime.now(timezone.utc), "代跑时间晚于当前时间")
+    require(all(isinstance(doc[k], str) and re.fullmatch(r"\d+\.\d+\.\d+", doc[k])
+                for k in ("python", "numpy")), "需要运行环境版本")
+    return {k: doc[k] for k in ("files", "npz_bytes", "valid_patches", "verified", "status", "python", "numpy")}
+
+
+def inspect(folder, protocol, pins, cache=None, *, receipt=None, receipt_sha256=None):
+    """索引核验、本地实读、代跑回执三种模式互斥。始终先验完整索引和双许可。"""
+    require((receipt is None) == (receipt_sha256 is None) and (cache is None or receipt is None),
+            "回执须与独立摘要配对，不能同时指定本地缓存")
     require(pins.get("reconstructed_for_smoke", False) is False, "候选验收须使用正式冻结文件")
     scope = Scope.from_files(protocol, pins["policies"], pins["fold"], pins["cutoff"],
                              pins["config_sha256"], a1_plan=pins["a1_plan"],
@@ -113,6 +139,9 @@ def inspect(folder, protocol, pins, cache=None):
     require(fingerprint(images) == pins["images_sha256"], "候选原图摘要与提取许可不符")
     result = dict(mode="index_only", declared=counts, npz_verified=0, verified_valid_patches=0,
                   training_allowed=False, normal_bank_allowed=False, scoring_allowed=False, tuning_allowed=False)
+    if receipt is not None:
+        server = _receipt(receipt, receipt_sha256, pins["index_sha256"], summary)
+        return dict(result, mode="delegated_readback", server_receipt=server)
     if cache is None:
         return result
     root = Path(cache)
@@ -136,9 +165,15 @@ def main():
     parser.add_argument("--input", required=True, type=Path, help="已解包的候选清单目录")
     parser.add_argument("--pins", required=True, type=Path, help="独立核准的本地凭据 JSON")
     parser.add_argument("--protocol", default=Path("protocol"), type=Path)
-    parser.add_argument("--cache", type=Path, help="只读 NPZ 目录，省略时只核对索引")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--cache", type=Path, help="本机实读 NPZ 的只读目录")
+    mode.add_argument("--receipt", type=Path, help="服务器代跑的 B-readback-v2 回执 JSON")
+    parser.add_argument("--receipt-sha256", help="单独收到的回执 JSON 文件摘要")
     args = parser.parse_args()
-    report = inspect(args.input, args.protocol, parse_json(args.pins.read_bytes()), args.cache)
+    if (args.receipt is None) != (args.receipt_sha256 is None):
+        parser.error("--receipt 和 --receipt-sha256 须同时提供")
+    report = inspect(args.input, args.protocol, parse_json(args.pins.read_bytes()), args.cache,
+                     receipt=args.receipt, receipt_sha256=args.receipt_sha256)
     print(json.dumps(report, indent=2))
 
 
