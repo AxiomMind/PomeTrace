@@ -1,7 +1,7 @@
 {
   "task": "B2",
-  "commit": "a1c7560e26e821d3aeef89d17c8b2743bde7ea6a",
-  "command": "python -m src.defects.selfcheck --out local/synthetic && python -m src.defects.bridge --input local/a2 --pins local/pins-reviewed.json --out local/bridge && python src/defects/check_bridge.py --bundle local/bridge --d2 ../PomeTrace-D2 && python -m unittest discover -s src/defects -p 'test_*.py' && python tools/check.py && python tools/test_seed.py",
+  "commit": "a7f9601e4d02c9669e22de08ed571cd92a66ca26",
+  "command": "python -m src.defects.selfcheck --out local/synthetic && python -m src.defects.bridge --input local/a2 --pins local/pins-reviewed.json --out local/bridge && python src/defects/check_bridge.py --bundle local/bridge --d2 ../PomeTrace-D2 && python -m unittest discover -s src/defects -p 'test_*.py' && python tools/check.py && python tools/test_seed.py && python -m src.defects.check_refit --d3 ../PomeTrace-D3",
   "environment": "Python 3.11.18, NumPy 2.4.6, PyTorch 2.16.0 CPU. A2 v2 frozen inputs, no encoder weights loaded.",
   "split": "F1 / W10, A2 v2. Excluded two entire reserved fruits. No approved training or scoring labels. Five-fold checks use only synthetic vectors.",
   "seed": 17,
@@ -137,7 +137,29 @@
       "checked_scope_windows": 50,
       "policy_order_invariant": true,
       "invalid_policy_inputs_rejected": 5
+    },
+    "refit_interface": {
+      "code": "a7f9601e4d02c9669e22de08ed571cd92a66ca26",
+      "d3": "08fa0eade085ac867c14558643bbf68d4c5722f0",
+      "layout": "joint_npz",
+      "held_fold": 0,
+      "synthetic_only": true,
+      "unit_tests": 44,
+      "refit_tests": 18,
+      "development_windows": 4,
+      "development_frames": 12,
+      "inference_windows": 17,
+      "inference_frames": 51,
+      "week_range": [
+        8,
+        9,
+        10
+      ],
+      "cpu_reader": "check_refit_cache + load_frame + Windows.batch",
+      "approvals_on_disk": false,
+      "training_runs": 0,
+      "real_frames_used": 0
     }
   },
-  "limitations": "Synthetic normal bank, interface checks only. Two single-frame histories cannot enter the D2 three-frame reader. No disease or scratch performance estimates. A1 uses a pinned reconstructed plan for this historical interface check. A must verify the full frozen manifest. Only weight digest declarations were checked."
+  "limitations": "Synthetic normal bank, interface checks only. Two single-frame histories cannot enter the D2 three-frame reader. No disease or scratch performance estimates. A1 uses a pinned reconstructed plan for this historical interface check. A must verify the full frozen manifest. Only weight digest declarations were checked. D3 refit interface verified on synthetic data only. No real refit authorization, inference or training."
 }
