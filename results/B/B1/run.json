@@ -1,7 +1,7 @@
 {
   "task": "B1",
-  "commit": "fa23a7f5f68252ed56ea7aadd30344819be02de5",
-  "command": "python tools/merge.py local/b1_inbox_02/{A,B,C,D}.json --out local/B1_final/verify && python src/defects/pilot.py local/B1_final/verify/pilot.jsonl && python -m src.defects.figures local/B1_final/verify/b1/summary.json --out results/B/B1 && python -m src.defects.review local/B1_final/verify/pilot.jsonl --exclude local/B1_final/extra_seen.json --out local/B1_final/verify/tasks --no-zip && python -m src.defects.holdout --policy local/b1/original.json \"$OLD_SHA256\" --policy local/b1/candidate.json \"$NEW_SHA256\" --a1-plan local/B1_holdout/a1_plan.json --a1-sha256 \"$PLAN_SHA256\" --out local/b1/intersection && python -m src.defects.adjudicate local/B1_final/tasks/manifest.json local/B1_final/verify/pilot.jsonl local/returns --out local/receipt-run && python -m src.defects.batch_summary --manifest \"$MANIFEST\" --manifest-sha256 \"$MANIFEST_SHA256\" --records \"$RECORDS\" --records-sha256 \"$RECORDS_SHA256\"",
+  "commit": "2c945ee7a72dd18f918774eb905fcb5f7af058b2",
+  "command": "python tools/merge.py local/b1_inbox_02/{A,B,C,D}.json --out local/B1_final/verify && python src/defects/pilot.py local/B1_final/verify/pilot.jsonl && python -m src.defects.figures local/B1_final/verify/b1/summary.json --out results/B/B1 && python -m src.defects.review local/B1_final/verify/pilot.jsonl --exclude local/B1_final/extra_seen.json --out local/B1_final/verify/tasks --no-zip && python -m src.defects.holdout --policy local/b1/original.json \"$OLD_SHA256\" --policy local/b1/candidate.json \"$NEW_SHA256\" --a1-plan local/B1_holdout/a1_plan.json --a1-sha256 \"$PLAN_SHA256\" --out local/b1/intersection && python -m src.defects.adjudicate local/B1_final/tasks/manifest.json local/B1_final/verify/pilot.jsonl local/returns --out local/receipt-run && python -m src.defects.batch_summary --manifest \"$MANIFEST\" --manifest-sha256 \"$MANIFEST_SHA256\" --records \"$RECORDS\" --records-sha256 \"$RECORDS_SHA256\" && python -m src.defects.review_totals --manifest \"$MANIFEST\" --manifest-sha256 \"$MANIFEST_SHA256\" --records \"$RECORDS\" --records-sha256 \"$RECORDS_SHA256\" --labels \"$LABELS\" --labels-sha256 \"$LABELS_SHA256\"",
   "environment": "Python 3.11.18，B1 汇总、分派、绘图和隔离只用标准库。A1 私有读取复查使用 OpenCV 4.11.0。未训练模型或加载权重。工作台离线回归另用 Playwright 和 Chrome。 许可逐键对照使用 B2 4e8ec5e 的 Scope 和已核对的历史重建计划。",
   "split": "第 2 版四份原始导出。按冻结分工选取 20 颗试标果的 14 周，280 张配对。其余记录不计入一致率。五折仅用于整果隔离，每折预留局部补标 2 颗和盲测 4 颗，候选周为第 1–10 周。 第二批单独汇总第 1–10 周双许可交集的主标。",
   "seed": 17,
@@ -568,9 +568,41 @@
       "candidate_index_verified": 773,
       "feature_files_read_by_recipient": 0,
       "ready": 0
+    },
+    "second_batch_after_review": {
+      "frames": 1087,
+      "outcomes": {
+        "unflagged_primary": 1025,
+        "resolved_pending": 21,
+        "revised": 16,
+        "retained": 25
+      },
+      "resolved_fields": {
+        "stage": 13,
+        "scratch": 11
+      },
+      "revised_fields": {
+        "stage": 5,
+        "scratch": 11
+      },
+      "stage": {
+        "初发期": 398,
+        "健康期": 476,
+        "发病期": 213
+      },
+      "scratch": {
+        "无": 749,
+        "有": 338
+      },
+      "pending": 0,
+      "healthy_without_scratch": 387,
+      "training_allowed": false,
+      "scoring_allowed": false,
+      "unit_tests": 54
     }
   },
-  "limitations": "首轮为描述统计，无可证实双方独立的配对。adjudication 保留原交卷统计，after_discussion 为补件后进度。保留数字与转述确认均不算书面补记。候选替补仍待核对接触史。未授权训练，未从裁决重算一致率。A1 共 40 张原件通过文件核验。仅支持掩膜经过 AI 视觉核看，未代签人工验收。第二批 1,087 张为主标回件，62 张需核对。来源按自报统计，健康无划痕初筛数不能作正常库规模。另行批准 A2 单折单截止周提取，不得扩展用途。旧版已提交记录的时间顺序不能排除未留痕的参考查看。",
+  "limitations": "首轮为描述统计，无可证实双方独立的配对。adjudication 保留原交卷统计，after_discussion 为补件后进度。保留数字与转述确认均不算书面补记。候选替补仍待核对接触史。未授权训练，未从裁决重算一致率。A1 共 40 张原件通过文件核验。仅支持掩膜经过 AI 视觉核看，未代签人工验收。第二批收件与共同核图后统计分开保留，收件时的 62 张已核对。共用设备的参与情况据收件方补充说明归档，不能计算独立一致率。来源按自报统计，健康无划痕初筛数不能作正常库规模。另行批准 A2 单折单截止周提取，不得扩展用途。旧版已提交记录的时间顺序不能排除未留痕的参考查看。",
   "pilot_commit": "11443539a64ec250e16a97ae14c4af34a5936d20",
-  "pilot_revalidation_commit": "5e3fe0896228aa45060f2f8a0db236d686499590"
+  "pilot_revalidation_commit": "5e3fe0896228aa45060f2f8a0db236d686499590",
+  "second_batch_receipt_commit": "fa23a7f5f68252ed56ea7aadd30344819be02de5"
 }
