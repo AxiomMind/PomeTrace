@@ -1,5 +1,14 @@
 {
   "task": "A3",
+  "sheet_check": {
+    "command": "python -m src.vision.a3_sheet_check",
+    "keys": "local protocol only",
+    "stages": "synthetic",
+    "rows": 2656,
+    "excluded": 3,
+    "b3_crosscheck": "df96138",
+    "official_output": false
+  },
   "commit": "9612682a87f1ff384ca58a71e60dbad7de8132ec",
   "command": "python -m src.vision.a3",
   "environment": "Python 3.12.3, openpyxl 3.1.5, CPU",
