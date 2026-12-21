@@ -1,23 +1,43 @@
 {
   "task": "C3",
-  "commit": "17548a64d4735cc7eb241b4d5098faca3e30e411",
-  "command": "python -m src.weather.task2 ../C2/local/c2_formal_verified",
-  "environment": "Python 3.13.11, Windows CPU, stdlib report builder with C2 a3b37fe",
-  "split": "Private retrospective panel only. D cross-check uses protocol windows and synthetic scoring.",
-  "seed": 0,
+  "commit": "951e114f4bf3e72728bf967564035880a87d4efe",
+  "command": "python -m src.weather.task2 ../C2/local/c2_formal_verified --stability ../C2/local/c2_stability",
+  "public_tests": "python -m unittest src.weather.test_gain src.weather.test_supplement src.weather.test_task2 src.weather.test_history",
+  "simulation": [
+    "python tools/simulate_d_gain.py ../D-fixed local/sim9 --omit 1",
+    "python tools/check_d_folds.py local/sim9 --synthetic",
+    "python -m src.weather.verify_gain local/sim9 sim9 --mode smoke --simulated-subset"
+  ],
+  "environment": "Python 3.13, Windows CPU, C2 810f26f, separate D CPU environment for simulations",
+  "split": "Private pilot-only retrospective report. Synthetic forecasts with frozen tree groups and a separate repaired D checkout based on 08fa0ea.",
+  "seed": 17,
   "metrics": {
-    "report_figures_verified": 3,
-    "protocol_windows": 5367,
+    "report_figures_verified": 6,
+    "archive_files_verified": 8,
+    "public_tests_passed": 36,
+    "baseline_rejected_nine_tree_cases": 50,
+    "corrected_ten_tree_cases": 5,
+    "corrected_nine_tree_cases": 50,
+    "synthetic_subset_folds": 5,
+    "training_scale_perturbation_checks": 60,
+    "synthetic_omit_1_held_rows": [
+      39,
+      30,
+      29,
+      17,
+      36
+    ],
+    "synthetic_trees": 9,
+    "synthetic_frozen_files": 150,
+    "synthetic_verified_d_contrasts": 20,
+    "synthetic_additional_contrasts": 4,
     "permutation_seeds": [
       17,
       29,
       43
     ],
-    "synthetic_paired_draws": 5000,
-    "real_prediction_gain": null,
-    "archive_files_verified": 4,
-    "report_tests_passed": 4,
-    "mixed_input_checks_rejected": 4
+    "paired_draws": 5000,
+    "real_prediction_gain": null
   },
-  "limitations": "No frozen D out-of-fold real predictions yet. Private retrospective results excluded."
+  "limitations": "Synthetic screens verify software only. Policy identities not independently verified. No additional retrospective grant, final A reconciliation or formal D scores."
 }
