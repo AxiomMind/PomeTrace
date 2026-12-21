@@ -94,6 +94,7 @@ def validate_cards(cards, docs, groups):
         else:
             check(row["b2_sha256"] is None, "去残差组仍绑定残差")
         rows = [r for r in docs[seed]["predictions"][v] if r["fold"] == f]
+        check(rows, f"五折消融不能有空折，种子 {seed} 第 {f} 折 {v} 缺预测")
         check(rows_sha(rows) == row["predictions_sha256"], "折内预测与运行记录不匹配")
 
 
@@ -174,8 +175,8 @@ def evaluate(path, pin, scope):
     return bundle(manifest["runs"], docs, manifest["truth_sha256"], scope)
 
 
-def sheet(raw, header):
-    return b3.read_sheet(BytesIO(raw), header)
+def sheet(raw, header, *, formal=False):
+    return b3.read_sheet(BytesIO(raw), header, formal=formal)
 
 
 def crosscheck(data, scope, a_raw, b_raw):
@@ -188,7 +189,9 @@ def crosscheck(data, scope, a_raw, b_raw):
         extra = set(b3.index(recovered))
         check(extra <= damaged and data["issues_sha256"] == pins[FILES[2]], "恢复项或来源错误")
         allowed = allowed | extra
-    a, b = sheet(a_raw, (*b3.COLUMNS, "果实阶段")), sheet(b_raw, b3.COLUMNS)
+    formal = data.get("approved") is True
+    a = sheet(a_raw, (*b3.COLUMNS, "果实阶段"), formal=formal)
+    b = sheet(b_raw, b3.COLUMNS, formal=formal)
     target = b3.index(data["rows"])
     check(set(a) == set(target) == allowed and all(s in b3.STAGES for s in a.values()),
           "任务一或划痕源记录未完全覆盖，或有未决阶段")

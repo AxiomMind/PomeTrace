@@ -19,8 +19,9 @@ PINS = dict(zip(p.FILES, ("a"*64, "b"*64, "c"*64)))
 EXTRA = dict(fruit_id="6_99998", week="week_07")
 
 
-def book(header, rows):
+def book(header, rows, title="Sheet"):
     wb = Workbook()
+    wb.active.title = title
     wb.active.append(header)
     for row in rows:
         wb.active.append(row)
@@ -112,6 +113,18 @@ class Synthetic(unittest.TestCase):
             with self.assertRaises(ValueError):
                 p.validate_cards(cards, self.docs, GROUPS)
 
+    def test_empty_fold_with_matching_empty_digest(self):
+        self.t.pop()
+        for doc in self.docs.values():
+            doc["truth"].pop()
+            for rows in doc["predictions"].values():
+                rows.pop()
+        for card in self.cards:
+            if card["fold"] == 5:
+                card["predictions_sha256"] = p.rows_sha([])
+        with self.assertRaisesRegex(ValueError, "空折"):
+            self.run_bundle()
+
     def test_local_protocol_only(self):
         keys = [dict(fruit_id=f"{i % 10 + 1}_{90000 + i}", week=f"week_{week:02d}")
                 for i in range(216) for week in range(1, 14 if i < 64 else 13)]
@@ -179,6 +192,19 @@ class Synthetic(unittest.TestCase):
             p.sheet(raw.getvalue(), p.b3.COLUMNS)
         with self.assertRaises(ValueError):
             self.compare([(*self.a[0][:2], '="健康期"'), *self.a[1:]], self.b)
+
+    def test_mock_titles_allowed_for_rehearsal_only(self):
+        for a_title, b_title in [("模拟数据_禁止交付", "result4"), ("模拟数据", "result4"),
+                                 ("result1", "Mock-result4")]:
+            a = book((*p.b3.COLUMNS, "果实阶段"), self.a, a_title)
+            b, info = p.b3.build_workbook(self.t, self.scope[0], BytesIO(a))
+            if b_title != "result4":
+                b = book(p.b3.COLUMNS, self.b, b_title)
+            data = dict(schema="b3-v1", purpose="delivery", approved=False, synthetic=True,
+                        protocol_sha256="a"*64, result1_sha256=p.digest(a), rows=self.t)
+            self.assertEqual(p.crosscheck(data, self.scope, a, b)["mixed"], info["mixed_with_a3"])
+            with self.subTest(a=a_title, b=b_title), self.assertRaisesRegex(ValueError, "模拟"):
+                p.crosscheck(dict(data, approved=True, synthetic=False), self.scope, a, b)
 
     def test_leak_and_config_drift(self):
         for field, value in [("fold", True), ("training_trees",[1]), ("last_fit_week",11),

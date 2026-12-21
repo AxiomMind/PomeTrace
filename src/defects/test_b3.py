@@ -107,7 +107,10 @@ class B3(unittest.TestCase):
     def test_recovered_image(self):
         self.delivery_case(True)
 
-    def delivery_case(self, recovered):
+    def test_delivery_rejects_mock_even_with_matching_digest(self):
+        self.delivery_case(False, mock=True)
+
+    def delivery_case(self, recovered, *, mock=False):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             p = root / "protocol"
@@ -118,6 +121,8 @@ class B3(unittest.TestCase):
             (p / "labels_template.jsonl").write_bytes(raw)
             sha = lambda b: hashlib.sha256(b).hexdigest()
             a = Workbook()
+            if mock:
+                a.active.title = "模拟数据_禁止交付"
             a.active.append((*b3.COLUMNS, "果实阶段"))
             extra = dict(fruit_id="2_99999", week="week_02")
             issues = json.dumps(dict(extra, issue="解码失败")).encode()
@@ -136,6 +141,12 @@ class B3(unittest.TestCase):
             def execute(pin=None, **changes):
                 doc.write_text(json.dumps(dict(data, **changes)))
                 return b3.run(root, doc, pin or sha(doc.read_bytes()), deliver=True, stage_file=stage)
+
+            if mock:
+                with self.assertRaisesRegex(ValueError, "模拟"):
+                    execute()
+                self.assertFalse((root / "final").exists())
+                return
 
             for bad in (dict(approved=False), dict(synthetic=True), dict(purpose="evaluation"),
                         dict(result1_sha256="x"), dict(protocol_sha256="wrong"), dict(pin="0"*64)):

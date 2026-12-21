@@ -110,12 +110,16 @@ def compare(truth, predictions, allowed, groups):
     return result
 
 
-def read_sheet(source, header):
+def read_sheet(source, header, *, formal=False):
     """Check all stored rows, including those beyond the declared worksheet dimensions."""
     book = load_workbook(source, read_only=True, data_only=False)
     try:
         require(len(book.sheetnames) == len(book.worksheets) == 1
                 and book.active is not None and book.active.sheet_state == "visible", "须为单一可见工作表")
+        if formal:
+            title = book.active.title.casefold()
+            require(not any(tag in title for tag in ("模拟", "禁止交付", "mock", "synthetic")),
+                    "正式交付不能使用明确标注为模拟或禁止交付的工作表")
         book.active.reset_dimensions()
         it = book.active.values
         require(next(it, None) == header, "表头或列数不符")
@@ -130,7 +134,7 @@ def read_sheet(source, header):
         book.close()
 
 
-def build_workbook(rows, allowed, stage_file=None):
+def build_workbook(rows, allowed, stage_file=None, *, formal=False):
     table = index(rows)
     require(table.keys() == allowed, "提交前需覆盖全部可读果周，缺失不能视作阴性")
     for r in table.values():
@@ -138,7 +142,7 @@ def build_workbook(rows, allowed, stage_file=None):
     positives = {k for k, r in table.items() if r["scratch"]}
     mixed = None
     if stage_file is not None:
-        stages = read_sheet(stage_file, COLUMNS + ("果实阶段",))
+        stages = read_sheet(stage_file, COLUMNS + ("果实阶段",), formal=formal)
         require(stages.keys() == allowed and all(s in STAGES for s in stages.values()),
                 "任务一范围或阶段错误")
         mixed = sum(stages[k] != STAGES[0] for k in positives)
@@ -195,7 +199,7 @@ def run(root, document, pin, *, deliver=False, stage_file=None):
         allowed.update(extra)
     stage_raw = stage_file.read_bytes()
     require(hashlib.sha256(stage_raw).hexdigest() == data["result1_sha256"], "任务一版本不符")
-    result, info = build_workbook(data["rows"], allowed, BytesIO(stage_raw))
+    result, info = build_workbook(data["rows"], allowed, BytesIO(stage_raw), formal=True)
     out = root / "final"
     require(not out.is_symlink(), "交付目录异常")
     out.mkdir(mode=0o700, exist_ok=True)
