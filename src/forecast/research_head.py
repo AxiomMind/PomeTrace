@@ -47,7 +47,7 @@ class ForecastHead(nn.Module):
     observed [B,T] 指当周是否有图，固定周网格右对齐。末周必须可见。
     只能传入截至预测起点的窗口。网络不会用未来天气、未观测图或历史人工阶段作输入。
     """
-    def __init__(self, patch_dim, met_dim=4, width=32, max_len=10):
+    def __init__(self, patch_dim, met_dim=4, width=32, max_len=10, *, calendar=False):
         super().__init__()
         self.encode = nn.Sequential(nn.LayerNorm(patch_dim), nn.Linear(patch_dim, width), nn.GELU())
         self.attn = nn.Linear(width, 2)
@@ -60,8 +60,10 @@ class ForecastHead(nn.Module):
         self.cross = nn.MultiheadAttention(width, 2, batch_first=True)
         self.predict = nn.Sequential(nn.LayerNorm(width), nn.Linear(width, width), nn.GELU(),
                                      nn.Dropout(0.15), nn.Linear(width, 2))
+        # A continuous covariate permits week 10 even though training ends at origin 9.
+        self.calendar = nn.Linear(1, width, bias=False) if calendar else None
 
-    def forward(self, patch, keep, met, observed, use_weather=True):
+    def forward(self, patch, keep, met, observed, use_weather=True, *, origin=None):
         b, t, _, _ = patch.shape
         if t > self.lags.num_embeddings or not observed[:, -1].all():
             raise ValueError('invalid length or missing origin image')
@@ -74,10 +76,14 @@ class ForecastHead(nn.Module):
         local = torch.einsum('btka,btkd->btad', weights, v)
         disease, scratch = local.unbind(dim=2)
         z = disease
+        if self.calendar is not None:
+            if origin is None or origin.shape != (b,) or not ((origin >= 3) & (origin <= 10)).all():
+                raise ValueError("expected one valid origin per sample")
+            z = z + self.calendar((origin.float()[:, None, None] - 6) / 3)
         if use_weather:
             mask = torch.isfinite(met)
             h = self.met(torch.cat([met.masked_fill(~mask, 0), mask.to(met)], dim=-1))
-            gate = self.gate(torch.cat([disease, h], dim=-1)).sigmoid()
+            gate = self.gate(torch.cat([z, h], dim=-1)).sigmoid()
             z = z + gate * h * mask.any(dim=-1,keepdim=True)
         age = torch.arange(t-1,-1,-1,device=patch.device)
         memory = z + self.lags(age)

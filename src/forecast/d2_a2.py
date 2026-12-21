@@ -1,0 +1,104 @@
+"""Read one fold of causal A2 frames, optionally joining B2 by origin and patch."""
+import hashlib
+from io import BytesIO
+import json
+import re
+
+import numpy as np
+
+from .protocol import ROOT, week
+
+
+def verified(path, digest):
+    raw = path.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != digest:
+        raise ValueError(f"Digest mismatch: {path.name}")
+    return raw
+
+
+def tree(fid):
+    if not re.fullmatch(r"(10|[1-9])_[1-9][0-9]*", fid):
+        raise ValueError("Invalid fruit")
+    return int(fid.split("_")[0])
+
+
+class A2Fold:
+    def __init__(self, path, fold, index_sha, *, b2_sha=None, pilot=False, for_training=False):
+        self.path, self.fold, self.pilot = path, fold, pilot
+        protocol = (ROOT / "protocol/folds.json").read_bytes().replace(b"\r\n", b"\n")
+        held = set(json.loads(protocol)[fold-1])
+        idx = json.loads(verified(path / "index.json", index_sha))
+        config = json.dumps(idx["config"], sort_keys=True, separators=(",", ":"),
+                            ensure_ascii=False, allow_nan=False).encode()
+        if (idx["schema"] != 1 or idx["fold"] != fold or idx["cutoff"] != 10
+                or idx["groups_sha256"] != hashlib.sha256(protocol).hexdigest()
+                or idx["config_sha256"] != hashlib.sha256(config).hexdigest()
+                or idx["config"]["support_policy"] != "training_tree_other_fruit_through_query_week"):
+            raise ValueError("Incompatible A2 fold, configuration or support policy")
+        if for_training and (pilot or idx.get("training_allowed") is not True
+                             or idx.get("purpose") in ("synthetic", "verification_only")
+                             or idx.get("synthetic", False) is not False
+                             or idx["config"].get("synthetic", False) is not False):
+            raise ValueError("A real run requires an approved non-synthetic A2 index")
+        self.meta = {k:idx[k] for k in ("fold","cutoff","weights_sha256","config_sha256")}
+        self.files = {}
+        weeks = {week(i) for i in range(1,11)}
+        for row in idx["entries"]:
+            fid, w = row["fruit_id"], row["week"]
+            role = "eval" if tree(fid) in held else "train"
+            key = f"{w}__{fid}"
+            if (w not in weeks or key in self.files or row["role"] != role
+                    or row["status"] != "ready" or row["path"] != key+".npz"
+                    or not row["support"]):
+                raise ValueError("Invalid or unreviewed A2 entry")
+            if for_training:
+                if (row.get("is_pilot") is not False or row.get("training_allowed") is not (role == "train")
+                        or (role == "eval" and (row.get("evaluation_allowed") is not True
+                                               or row.get("normal_bank_allowed") is not False
+                                               or w < week(8)))):
+                    raise ValueError("A2 row lacks role-specific permission")
+            for ref in row["support"]:
+                if (ref["fruit_id"] == fid or tree(ref["fruit_id"]) in held
+                        or ref["week"] not in weeks or ref["week"] > w):
+                    raise ValueError("A2 support leaks across fruit, tree or time")
+            self.files[key] = row["sha256"]
+        self.b2 = json.loads(verified(path/"b2/index.json", b2_sha)) if b2_sha else {}
+
+    def frame(self, origin, fid, w, residual):
+        key = f"{w}__{fid}"
+        if w > origin or origin > "week_10":
+            raise ValueError("Future image")
+        if self.pilot and key not in self.files and w < origin:
+            return np.empty((0,1025), np.float32)
+        raw = verified(self.path/(key+".npz"), self.files[key])
+        with np.load(BytesIO(raw), allow_pickle=False) as z:
+            if any(z[k].item() != v for k,v in dict(self.meta,key=key).items()):
+                raise ValueError("Wrong A2 feature identity")
+            keep = z["valid"]
+            if (keep.shape != (5,1024) or keep.dtype != np.bool_ or not keep[0].any()
+                    or not np.array_equal(keep, z["coverage"] >= .5)):
+                raise ValueError("Invalid A2 coverage")
+            x = z["patches"][keep]
+            if x.shape != (keep.sum(),1024) or not np.isfinite(x).all():
+                raise ValueError("Invalid A2 patches")
+            r = np.zeros((len(x),1), np.float32)
+            if residual:
+                name = f"{origin}/{key}.npz"
+                blob = verified(self.path/"b2"/name, self.b2[name])
+                r = join_b2(blob, self.fold, origin, key, self.files[key], keep, z["coords"][keep])
+            return np.concatenate((x,r),axis=1,dtype=np.float32)
+
+
+def join_b2(blob, fold, origin, key, sha, keep, xy):
+    views, cells = np.nonzero(keep)
+    with np.load(BytesIO(blob), allow_pickle=False) as z:
+        meta = dict(fold=fold, origin=origin, key=key, a2_sha256=sha)
+        r = z["residual"]
+        limit = z["normal_max_week"].item()
+        if (any(z[k].item()!=v for k,v in meta.items())
+                or type(limit) is not int or not 1 <= limit <= min(int(origin[-2:]),int(key[5:7]))
+                or not np.array_equal(z["view_id"],views) or not np.array_equal(z["cell"],cells)
+                or not np.array_equal(z["xy"],xy) or not np.isfinite(xy).all()
+                or r.shape != (len(views),1) or not np.isfinite(r).all()):
+            raise ValueError("B2 cache identity, time or patch alignment mismatch")
+        return r.astype(np.float32)
