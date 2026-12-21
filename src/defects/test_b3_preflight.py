@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from zipfile import ZipFile
 
 from openpyxl import Workbook
 
@@ -82,6 +83,30 @@ class Synthetic(unittest.TestCase):
             self.assertIsNone(panels["tree_2"]["metrics"]["full"]["mae"])
             self.assertIsNone(panels["fold_1"]["metrics"]["full"]["macro_f1"])
 
+    def test_paired_scratch_deltas_and_joint_miss(self):
+        doc = self.docs[17]
+        pred = doc["predictions"]["no_residual"]
+        pred[1].update(stage=0, scratch=0)  # Both symptoms missed on one mixed case.
+        pred[2]["scratch"] = 1
+        view = p.score_seed(doc, *self.scope[:2])["pooled"]
+        delta = view["full_minus"]["no_residual"]
+        for metric in ("scratch_precision", "scratch_recall", "scratch_f1"):
+            self.assertEqual(delta[metric], .5)
+        for metric in ("disease_miss_on_mixed", "scratch_miss_on_mixed", "either_missed_on_mixed"):
+            self.assertEqual(delta[metric], -1)
+        joint = view["metrics"]["no_residual"]["scratch"]["either_missed_on_mixed"]
+        self.assertEqual(joint, dict(numerator=1, denominator=1, value=1))
+
+    def test_missing_stratum_or_scratch_head(self):
+        views = p.score_seed(self.docs[17], *self.scope[:2])
+        for name in ("scratch_precision", "scratch_recall", "scratch_f1",
+                     "scratch_miss_on_mixed", "either_missed_on_mixed"):
+            self.assertIsNone(views["pooled"]["full_minus"]["no_scratch"][name])
+            self.assertIsNone(views["tree_2"]["full_minus"]["no_residual"][name])
+        empty = dict(numerator=0, denominator=0, value=None)
+        self.assertEqual(views["tree_2"]["metrics"]["full"]["scratch"]["precision"], empty)
+        self.assertEqual(views["tree_1"]["metrics"]["full"]["disease_miss_on_mixed"], empty)
+
     def test_missing_duplicated(self):
         for cards in (self.cards[:-1], self.cards + [self.cards[0]], self.cards[:-1] + self.cards[:1]):
             with self.assertRaises(ValueError):
@@ -126,6 +151,22 @@ class Synthetic(unittest.TestCase):
             seed_path.write_bytes(seed_path.read_bytes() + b"\n")
             with self.assertRaises(ValueError):
                 p.evaluate(path, p.digest(raw), self.scope)
+
+    def test_stage_duplicate_outside_declared_sheet_size(self):
+        header = (*p.b3.COLUMNS, "果实阶段")
+        raw = book(header, self.a + self.a[:1])
+        changed = BytesIO()
+        with ZipFile(BytesIO(raw)) as source, ZipFile(changed, "w") as out:
+            for name in source.namelist():
+                data = source.read(name)
+                if name == "xl/worksheets/sheet1.xml":
+                    self.assertIn(b'A1:C7', data)
+                    data = data.replace(b'A1:C7', b'A1:C6')
+                out.writestr(name, data)
+        with self.assertRaisesRegex(ValueError, "重复"):
+            p.b3.build_workbook(self.t, self.scope[0], BytesIO(changed.getvalue()))
+        with self.assertRaisesRegex(ValueError, "重复"):
+            p.sheet(changed.getvalue(), header)
 
     def test_extra_sheet_or_formula(self):
         wb = Workbook()
@@ -185,6 +226,11 @@ class Synthetic(unittest.TestCase):
     def test_mixed_retained(self):
         result = self.compare(self.a, self.b[::-1])
         self.assertEqual([result[k] for k in ("coverage","positive","mixed","pure")], [5,2,1,1])
+        self.assertEqual(result["by_stage"], {
+            "健康期": dict(positive=1, negative=1),
+            "初发期": dict(positive=1, negative=1),
+            "发病期": dict(positive=0, negative=1),
+        })
 
     def test_mixed_missing_or_extra_or_dupe(self):
         for bad in (self.b[:1], self.b+[self.a[2][:2]], self.b*2, self.b+[("week_07","1_99",1)]):

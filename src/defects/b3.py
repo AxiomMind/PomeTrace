@@ -67,6 +67,13 @@ def score(pairs, has_scratch):
     return out
 
 
+def validate_folds(groups):
+    require(isinstance(groups, list) and len(groups) == 5
+            and all(isinstance(g, list) and len(g) == 2 for g in groups)
+            and all(type(t) is int for g in groups for t in g)
+            and sorted(sum(groups, [])) == list(range(1, 11)), "五折异常")
+
+
 def validate_keys(table, allowed, groups):
     require(table.keys() <= allowed, "协议外果周")
     for (fid, _), r in table.items():
@@ -103,6 +110,26 @@ def compare(truth, predictions, allowed, groups):
     return result
 
 
+def read_sheet(source, header):
+    """Check all stored rows, including those beyond the declared worksheet dimensions."""
+    book = load_workbook(source, read_only=True, data_only=False)
+    try:
+        require(len(book.sheetnames) == len(book.worksheets) == 1
+                and book.active is not None and book.active.sheet_state == "visible", "须为单一可见工作表")
+        book.active.reset_dimensions()
+        it = book.active.values
+        require(next(it, None) == header, "表头或列数不符")
+        result = {}
+        for row in it:
+            require(len(row) == len(header), "数据列数越界或缺失")
+            k = key(dict(week=row[0], fruit_id=row[1]))
+            require(k not in result, "工作簿果周重复")
+            result[k] = row[2] if len(header) == 3 else True
+        return result
+    finally:
+        book.close()
+
+
 def build_workbook(rows, allowed, stage_file=None):
     table = index(rows)
     require(table.keys() == allowed, "提交前需覆盖全部可读果周，缺失不能视作阴性")
@@ -111,17 +138,10 @@ def build_workbook(rows, allowed, stage_file=None):
     positives = {k for k, r in table.items() if r["scratch"]}
     mixed = None
     if stage_file is not None:
-        book = load_workbook(stage_file, read_only=True, data_only=False)
-        try:
-            require(len(book.worksheets) == 1, "任务一须为单表")
-            it = book.active.values
-            require(next(it, None) == COLUMNS + ("果实阶段",), "任务一表头错误")
-            stages = index(dict(week=w, fruit_id=f, stage=s) for w, f, s in it)
-            require(stages.keys() == allowed and all(r["stage"] in STAGES for r in stages.values()),
-                    "任务一范围或阶段错误")
-            mixed = sum(stages[k]["stage"] != STAGES[0] for k in positives)
-        finally:
-            book.close()
+        stages = read_sheet(stage_file, COLUMNS + ("果实阶段",))
+        require(stages.keys() == allowed and all(s in STAGES for s in stages.values()),
+                "任务一范围或阶段错误")
+        mixed = sum(stages[k] != STAGES[0] for k in positives)
     book = Workbook()
     ws = book.active
     ws.title = "result4"
@@ -160,8 +180,7 @@ def run(root, document, pin, *, deliver=False, stage_file=None):
         group_bytes = (protocol / "folds.json").read_bytes()
         require(hashlib.sha256(group_bytes).hexdigest() == data["folds_sha256"], "分折摘要不符")
         groups = json.loads(group_bytes)
-        require(len(groups) == 5 and all(len(g) == 2 for g in groups)
-                and sorted(sum(groups, [])) == list(range(1, 11)), "五折分组异常")
+        validate_folds(groups)
         return compare(data["truth"], data["predictions"], allowed, groups)
     require(stage_file is not None, "交付须提供 A 的任务一原表交叉核对")
     recovered = data.get("recovered", [])

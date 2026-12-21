@@ -9,8 +9,6 @@ import json
 from pathlib import Path
 import re
 
-from openpyxl import load_workbook
-
 if __package__:
     from . import b3
 else:
@@ -52,10 +50,7 @@ def protocol(root=ROOT):
     directory = root / "protocol"
     data = {f: (directory / f).read_bytes() for f in FILES}
     groups = read_json(data["folds.json"])
-    check(isinstance(groups, list) and len(groups) == 5
-          and all(isinstance(g, list) and len(g) == 2 for g in groups)
-          and all(type(t) is int for g in groups for t in g)
-          and sorted(sum(groups, [])) == list(range(1, 11)), "五折异常")
+    b3.validate_folds(groups)
     keys = set(b3.index(read_json(line) for line in data[FILES[0]].splitlines()))
     issues = [read_json(line) for line in data["issues.jsonl"].splitlines()]
     damaged = [b3.key(r) for r in issues if r["issue"].startswith("解码失败")]
@@ -118,7 +113,9 @@ def differences(full, baseline):
     def values(metrics):
         scratch = metrics["scratch"]
         return dict(macro_f1=metrics["macro_f1"], mae=metrics["mae"],
-                    scratch_f1=scratch["f1"]["value"] if scratch else None,
+                    **{f"scratch_{k}": scratch[k]["value"] if scratch else None
+                       for k in ("precision", "recall", "f1", "miss_on_mixed")},
+                    either_missed_on_mixed=scratch["either_missed_on_mixed"]["value"] if scratch else None,
                     **{x: metrics[x]["value"] for x in
                        ("disease_fp_on_pure", "disease_miss_on_mixed", "early_recall")})
 
@@ -178,22 +175,7 @@ def evaluate(path, pin, scope):
 
 
 def sheet(raw, header):
-    book = load_workbook(BytesIO(raw), read_only=True, data_only=False)
-    try:
-        check(len(book.sheetnames) == len(book.worksheets) == 1
-              and book.active is not None and book.active.sheet_state == "visible", "须为单一可见工作表")
-        book.active.reset_dimensions()
-        it = book.active.values
-        check(next(it, None) == header, "表头或列数不符")
-        result = {}
-        for row in it:
-            check(len(row) == len(header), "数据列数越界或缺失")
-            k = b3.key(dict(week=row[0], fruit_id=row[1]))
-            check(k not in result, "工作簿果周重复")
-            result[k] = row[2] if len(header) == 3 else True
-        return result
-    finally:
-        book.close()
+    return b3.read_sheet(BytesIO(raw), header)
 
 
 def crosscheck(data, scope, a_raw, b_raw):
@@ -214,8 +196,12 @@ def crosscheck(data, scope, a_raw, b_raw):
           "缺失或未决划痕")
     positive = {k for k, r in target.items() if r["scratch"]}
     check(set(b) == positive, "任务四与核准阳性不一致，需核对混合病例、漏项及误增")
-    mixed = sum(a[k] != b3.STAGES[0] for k in b)
-    return dict(coverage=len(a), positive=len(b), mixed=mixed, pure=len(b)-mixed,
+    counts = {}
+    for stage in b3.STAGES:
+        keys = {k for k, s in a.items() if s == stage}
+        counts[stage] = dict(positive=len(keys & positive), negative=len(keys - positive))
+    pure = counts[b3.STAGES[0]]["positive"]
+    return dict(coverage=len(a), positive=len(b), mixed=len(b)-pure, pure=pure, by_stage=counts,
                 recovered=len(recovered), result1_sha256=digest(a_raw), result4_sha256=digest(b_raw))
 
 
