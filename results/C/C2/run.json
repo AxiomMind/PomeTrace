@@ -5594,5 +5594,16 @@
       }
     },
     "failed": []
+  },
+  "additional_validation": {
+    "commit": "810f26fba7842f82bad4df1acfedbd9de5f96c6f",
+    "command": "python -m unittest src.weather.c2.test_c2 src.weather.c2.test_reviewed src.weather.c2.test_stability src.weather.test_history",
+    "tests": 65,
+    "private_interface_tests_synthetic": 8,
+    "cluster_bootstrap_seed": 17,
+    "cluster_bootstrap_draws": 5000,
+    "private_results_included": false,
+    "extension_analyzed": false,
+    "final_stages_reconciled": false
   }
 }
