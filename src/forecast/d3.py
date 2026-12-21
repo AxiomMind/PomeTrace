@@ -11,7 +11,7 @@ from .d2 import BASE, ROOT, SEEDS, ALL, digest, score, save_probs
 from .d2_data import Windows, fixtures, read_labels
 from .d2_scope import approved_rows
 from .d2_train import train, predict, save_json
-from .protocol import load_protocol, read_rows, weather_index, weather_batches, week
+from .protocol import history_keys, load_protocol, read_rows, weather_index, weather_batches, week
 
 
 def validate_plan(cfg):
@@ -23,6 +23,23 @@ def validate_plan(cfg):
     if (cfg["folds"] != list(range(1,6)) or cfg["seeds"] != list(SEEDS)
             or sorted(cfg["variants"]) != sorted(ALL)):
         raise ValueError("Require the complete D2 experiment")
+
+
+def check_refit_cache(data, meta, rows, target):
+    """D3 uses B2 joint frames only, independently of the D2 validation layout."""
+    if (meta.get("refit_approved") is not True or meta.get("final_variant") != "full"
+            or meta.get("refit_layout") != "joint_npz"):
+        raise ValueError("Require approved full refit with refit_layout=joint_npz")
+    base = data / "fold_0"
+    if (base / "index.json").exists() or (base / "b2/index.json").exists():
+        raise ValueError("A2 indices cannot be used as fold_0 joint frames")
+    if not rows or not target or {r["fruit_id"] for r in rows} & {r["fruit_id"] for r in target}:
+        raise ValueError("Missing or overlapping refit and prediction cohorts")
+    for row in [*rows, *target]:
+        for fid, w in history_keys(row):
+            path = base / row["origin"] / f"{fid}__{w}.npz"
+            if not path.is_file() or path.resolve() != path.absolute():
+                raise ValueError(f"Missing or redirected joint frame: {path.name}")
 
 
 def refit(run):
@@ -38,8 +55,7 @@ def refit(run):
         data = BASE/"inputs"/cfg["version"]
         rows = approved_rows(data,rows,training=True)
         meta = json.loads((data/"manifest.json").read_bytes())
-        if meta.get("refit_approved") is not True or meta.get("final_variant") != "full":
-            raise ValueError("Require locked full refit and reviewed fold_0 caches")
+        check_refit_cache(data, meta, rows, target)
         labels = read_labels(data/"train.jsonl")
     else:
         labels = fixtures(rows)

@@ -67,6 +67,8 @@ def load_frame(root, fold, origin, fid, w, residual, version):
         expected = dict(held_fold=fold, origin=origin, fruit_id=fid, week=w, version=version)
         if any(z[k].item() != v for k, v in expected.items()):
             raise ValueError(f"Cache identity mismatch: {file.name}")
+        if fold == 0 and type(z["held_fold"].item()) is not int:
+            raise ValueError("Refit requires integer held_fold=0")
         limit = int(w[-2:])
         if not 1 <= z["support_max_week"].item() <= limit or w > origin:
             raise ValueError("Future support or image")
@@ -74,6 +76,9 @@ def load_frame(root, fold, origin, fid, w, residual, version):
         if (x.ndim != 2 or x.shape[1] != 1024 or keep.shape != (len(x),)
                 or keep.dtype != np.bool_ or xy.shape[0] != len(x) or not keep.any()):
             raise ValueError("Bad A2 patch shape or empty mask")
+        if fold == 0 and (not residual or xy.shape != (len(x), 4)
+                          or not np.isfinite(xy).all()):
+            raise ValueError("Expected joint refit frame with view, cell and XY")
         if residual:
             if (not np.array_equal(z["residual_xy"], xy)
                     or not 1 <= z["normal_max_week"].item() <= limit

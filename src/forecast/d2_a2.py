@@ -24,6 +24,8 @@ def tree(fid):
 
 class A2Fold:
     def __init__(self, path, fold, index_sha, *, b2_sha=None, pilot=False):
+        if type(fold) is not int or not 1 <= fold <= 5:
+            raise ValueError("A2Fold requires a held fold in 1..5; use joint NPZ for refit")
         self.path, self.fold, self.pilot = path, fold, pilot
         protocol = (ROOT / "protocol/folds.json").read_bytes().replace(b"\r\n", b"\n")
         held = set(json.loads(protocol)[fold-1])

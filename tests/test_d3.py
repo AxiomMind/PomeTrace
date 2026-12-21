@@ -62,3 +62,47 @@ class FinalChecks(unittest.TestCase):
         self.assertEqual(len(rows),20)
         for row in rows:
             self.assertEqual(row[3:],[0,0,0,100,100])
+
+    def test_refit_requires_explicit_joint_layout(self):
+        from src.forecast.d3 import check_refit_cache
+        from src.forecast.d2_a2 import A2Fold
+        from src.forecast.d2_data import load_frame
+        from src.forecast.protocol import history_keys
+        groups, rows, _, keys = load_protocol()
+        # Tree from the last fold must remain usable in full refits.
+        tr = [next(r for r in rows if r["tree"] in groups[-1])]
+        target = [dict(fruit_id=keys[0]["fruit_id"],origin="week_10",
+                       history=["week_08","week_09","week_10"])]
+        meta = dict(refit_approved=True,final_variant="full",layout="a2",refit_layout="joint_npz")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for fold in (-1,0,False,6):
+                with self.assertRaises(ValueError):
+                    A2Fold(root, fold, "")
+            with self.assertRaisesRegex(ValueError,"Missing or redirected"):
+                check_refit_cache(root,meta,tr,target)
+            for row in tr+target:
+                folder = root/"fold_0"/row["origin"]
+                folder.mkdir(parents=True,exist_ok=True)
+                for fid,w in history_keys(row):
+                    path = folder/f"{fid}__{w}.npz"
+                    xy = np.array([[0,0,5,6]])
+                    frame = dict(held_fold=0,origin=row["origin"],fruit_id=fid,week=w,version="test",
+                                 support_max_week=1,normal_max_week=1,patch=np.ones((1,1024)),
+                                 xy=xy,residual_xy=xy,keep=[True],residual=[[0.5]])
+                    np.savez(path,**frame)
+                    loaded = load_frame(root,0,row["origin"],fid,w,True,"test")
+                    self.assertEqual(loaded[0,1024],0.5)
+            check_refit_cache(root,meta,tr,target)
+            for layout in (None,"a2","legacy"):
+                with self.assertRaises(ValueError):
+                    check_refit_cache(root,dict(meta,refit_layout=layout),tr,target)
+            with self.assertRaises(ValueError):
+                check_refit_cache(root,meta,tr,tr)
+            for bad in (False,5):
+                np.savez(path,**dict(frame,held_fold=bad))
+                with self.assertRaises(ValueError):
+                    load_frame(root,0,row["origin"],fid,w,True,"test")
+            (root/"fold_0/index.json").write_text("{}")
+            with self.assertRaisesRegex(ValueError,"A2 indices"):
+                check_refit_cache(root,meta,tr,target)
