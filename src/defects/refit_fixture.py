@@ -34,7 +34,7 @@ def _frozen(groups):
     return dict(items=items, folds=folds, seed=17, per_tree=3)
 
 
-def _frames(source, config_sha, support, keys):
+def _frames(source, config_sha, support, keys, *, fold=0):
     rng = np.random.default_rng(17)
     boxes = np.array([[0, 0, 160, 160], [0, 0, 96, 96], [64, 0, 160, 96],
                       [0, 64, 96, 160], [64, 64, 160, 160]], np.int32)
@@ -49,7 +49,7 @@ def _frames(source, config_sha, support, keys):
         valid = np.zeros((5, 1024), bool)
         valid[np.arange(count), (np.arange(count) * 43 + i) % 1024] = True
         patches[valid] = rng.standard_normal((count, 1024), dtype=np.float32)
-        np.savez_compressed(path, key=key, fold=0, cutoff=10,
+        np.savez_compressed(path, key=key, fold=fold, cutoff=10,
                             weights_sha256=WEIGHT_SHA256, config_sha256=config_sha,
                             patches=patches, valid=valid, coords=coords.astype(np.float32),
                             boxes=boxes, coverage=valid.astype(np.float32),

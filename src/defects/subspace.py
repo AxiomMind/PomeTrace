@@ -109,6 +109,7 @@ class Scope:
     allowlist_sha256: str = ""
     reconstructed: bool = False
     policy_pins: tuple = ()
+    held_candidates: frozenset = frozenset()  # 双版交集中留出的键。仅用于否决越界，不能作为许可。
 
     @classmethod
     def from_files(cls, protocol, policies, fold, origin, config, *, a1_plan=None,
@@ -183,12 +184,13 @@ class Scope:
             require(keys not in versions, "不能重复使用相同内容的白名单")
             versions.add(keys)
         # 在折/周过滤前比较完整内容，避免合法的两版在当前折筛选后恰好相同。
-        allowed = frozenset((f, w) for f, w in frozenset.intersection(*versions)
-                            if tree(f) not in held and week_number(w) <= origin)
+        visible = frozenset((f, w) for f, w in frozenset.intersection(*versions)
+                            if week_number(w) <= origin)
+        allowed = frozenset((f, w) for f, w in visible if tree(f) not in held)
         require(allowed, "本折无可用训练键")
         context = [fold, origin, groups_sha, frozen_sha256, list(pins)]
         return cls(fold, origin, config, held, targets, allowed, support, groups_sha,
-                   frozen_sha256, fingerprint(context), reconstructed_for_smoke, pins)
+                   frozen_sha256, fingerprint(context), reconstructed_for_smoke, pins, visible - allowed)
 
     def check(self, fid, week):
         require((fid, week) in self.permitted and tree(fid) not in self.held
@@ -300,7 +302,7 @@ def _fit_normal(frames, scope, *, query_fruits, through, rank, per_fruit, seed, 
         audit.update(synthetic=True, training_allowed=False)
     if scope.policy_pins:
         # 真实协议的准入依据与查询范围独立留档。仅筛后键摘要无法区分不同许可版本。
-        audit.update(policy_pins=list(scope.policy_pins), allowlist_sha256=scope.allowlist_sha256,
+        audit.update(training_allowed=not synthetic_refit, policy_pins=list(scope.policy_pins), allowlist_sha256=scope.allowlist_sha256,
                      groups_sha256=scope.groups_sha256, frozen_sha256=scope.frozen_sha256,
                      through=through, query_fruits_sha256=fingerprint(sorted(query_fruits)))
     return NormalSpace(mean, axes[:rank].copy(), frozenset(by_fruit), scope, audit)
