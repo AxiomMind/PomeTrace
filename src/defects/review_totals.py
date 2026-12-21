@@ -14,6 +14,10 @@ from .provenance import LABELS, TEMPLATE, key, protocol
 
 
 def totals(records, result):
+    # JSON booleans and floats can compare equal to integer counts in Python.
+    for field in ("pending", "unflagged_primary_count"):
+        count = result.get(field)
+        require(type(count) is int and count >= 0, f"{field} 必须为非负整数")
     require(result["schema"] == "pt2-consolidated-v1" and result["review_complete"] is True
             and result["pending"] == 0 and all(result[k] is False for k in (
                 "training_allowed", "tuning_allowed", "normal_bank_allowed", "prediction_allowed",

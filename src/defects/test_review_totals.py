@@ -51,3 +51,17 @@ class ReviewTotals(unittest.TestCase):
     def test_model_release_rejected(self):
         with self.assertRaises(ValueError):
             totals(self.records, dict(self.doc, normal_bank_allowed=True))
+
+    def test_count_types(self):
+        for name, values in (("pending", (False, 0.0, "0", None, -1)),
+                             ("unflagged_primary_count", (True, 1.0, "1", None, -1))):
+            for value in values:
+                with self.subTest(field=name, value=value), self.assertRaises(ValueError):
+                    totals(self.records, {**self.doc, name: value})
+
+    def test_zero_primary_count(self):
+        reviewed = self.records[1:]
+        doc = dict(self.doc, rows=self.doc["rows"][1:], unflagged_primary_count=0)
+        self.assertEqual(totals(reviewed, doc)["frames"], 3)
+        with self.assertRaises(ValueError):
+            totals(reviewed, dict(doc, unflagged_primary_count=False))
