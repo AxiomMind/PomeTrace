@@ -106,3 +106,37 @@ class FinalChecks(unittest.TestCase):
             (root/"fold_0/index.json").write_text("{}")
             with self.assertRaisesRegex(ValueError,"A2 indices"):
                 check_refit_cache(root,meta,tr,target)
+
+    def test_refit_integer_metadata(self):
+        from src.forecast.d2_data import load_frame
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root/"fold_0/week_10/1_1__week_08.npz"
+            path.parent.mkdir(parents=True)
+            xy = np.array([[0, 0, 10, 20]])
+            frame = dict(origin="week_10", fruit_id="1_1", week="week_08", version="test",
+                         held_fold=np.uint8(0), support_max_week=np.int32(1),
+                         normal_max_week=np.uint64(8), patch=np.ones((1, 1024)), keep=[True],
+                         xy=xy, residual_xy=xy, residual=[[0.5]])
+
+            def load(values):
+                np.savez(path, **values)
+                return load_frame(root, 0, "week_10", "1_1", "week_08", True, "test")
+
+            self.assertEqual(load(frame).shape, (1, 1025))
+            for key in ("held_fold", "support_max_week", "normal_max_week"):
+                n = int(frame[key])
+                for bad in (key != "held_fold", float(n), 1.5, [n], [[n]], str(n), None):
+                    with self.subTest(key=key, bad=bad):
+                        changed = frame.copy()
+                        if bad is None:
+                            del changed[key]
+                        else:
+                            changed[key] = bad
+                        with self.assertRaisesRegex(ValueError, key):
+                            load(changed)
+            for key in ("support_max_week", "normal_max_week"):
+                for bad in (0, 9):
+                    with self.subTest(key=key, bad=bad), self.assertRaises(ValueError):
+                        load({**frame, key: bad})

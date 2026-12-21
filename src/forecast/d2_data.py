@@ -51,6 +51,13 @@ def permute_weather(rows, met, seed):
     return np.stack([[out[key] for key in history_keys(r)] for r in rows])
 
 
+def _integer_scalar(archive, key):
+    value = archive.get(key)
+    if value is None or value.ndim != 0 or value.dtype.kind not in "iu":
+        raise ValueError(f"Expected integer scalar for {key}")
+    return value.item()
+
+
 def load_frame(root, fold, origin, fid, w, residual, version):
     """One NPZ per image and origin. The A/B producer joins by patch coordinates."""
     if isinstance(root, A2Fold):
@@ -64,13 +71,15 @@ def load_frame(root, fold, origin, fid, w, residual, version):
         return np.concatenate((x, r), axis=1)
     file = root / f"fold_{fold}" / origin / f"{fid}__{w}.npz"
     with np.load(file, allow_pickle=False) as z:
-        expected = dict(held_fold=fold, origin=origin, fruit_id=fid, week=w, version=version)
-        if any(z[k].item() != v for k, v in expected.items()):
+        held = _integer_scalar(z, "held_fold")
+        support_week = _integer_scalar(z, "support_max_week")
+        if residual:
+            normal_week = _integer_scalar(z, "normal_max_week")
+        expected = dict(origin=origin, fruit_id=fid, week=w, version=version)
+        if held != fold or any(z[k].item() != v for k, v in expected.items()):
             raise ValueError(f"Cache identity mismatch: {file.name}")
-        if fold == 0 and type(z["held_fold"].item()) is not int:
-            raise ValueError("Refit requires integer held_fold=0")
         limit = int(w[-2:])
-        if not 1 <= z["support_max_week"].item() <= limit or w > origin:
+        if not 1 <= support_week <= limit or w > origin:
             raise ValueError("Future support or image")
         x, keep, xy = z["patch"], z["keep"], z["xy"]
         if (x.ndim != 2 or x.shape[1] != 1024 or keep.shape != (len(x),)
@@ -81,7 +90,7 @@ def load_frame(root, fold, origin, fid, w, residual, version):
             raise ValueError("Expected joint refit frame with view, cell and XY")
         if residual:
             if (not np.array_equal(z["residual_xy"], xy)
-                    or not 1 <= z["normal_max_week"].item() <= limit
+                    or not 1 <= normal_week <= limit
                     or z["residual"].shape != (len(x), 1)):
                 raise ValueError("B2 coordinate, normal bank cutoff or residual shape mismatch")
             r = z["residual"]
