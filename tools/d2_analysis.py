@@ -8,7 +8,8 @@ import sys
 import numpy as np
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from src.forecast.d2 import BASE, ALL, SEEDS, score, save_json, load_protocol, target_matrix
+from src.forecast.d2 import BASE, ALL, SEEDS, score, save_json
+from src.forecast.protocol import load_protocol, target_matrix
 from src.forecast.d2_data import fixtures, read_labels
 from src.forecast.d2_scope import approved_rows
 from src.forecast.evaluation import score_horizons

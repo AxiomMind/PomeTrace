@@ -5,6 +5,7 @@ from io import BytesIO
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -14,11 +15,15 @@ from src.forecast.d2_a2 import A2Fold, ROOT, join_b2
 class Handoff(unittest.TestCase):
     def test_exact_policy_pair(self):
         from src.forecast.d2_scope import development_keys
-        from src.forecast.protocol import read_rows
         groups = json.loads((ROOT/"protocol/folds.json").read_bytes())
-        ids = sorted({r["fruit_id"] for r in read_rows(ROOT/"protocol/labels_template.jsonl")
-                      if r["co_review"] is None and r["week"] == "week_01"})
-        with tempfile.TemporaryDirectory() as tmp:
+        ids = [f"{i}_10000" for i in range(1, 4)]
+        with tempfile.TemporaryDirectory() as tmp, patch("src.forecast.d2_scope.ROOT", Path(tmp)):
+            protocol = Path(tmp) / "protocol"
+            protocol.mkdir()
+            (protocol / "folds.json").write_text(json.dumps(groups))
+            (protocol / "labels_template.jsonl").write_text("\n".join(
+                json.dumps(dict(fruit_id=f, week="week_01", co_review=None)) for f in ids))
+            (protocol / "targets_11_14.jsonl").write_text("")
             policies = []
             for i in (1, 2, 3):
                 p = Path(tmp)/str(i)
