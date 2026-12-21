@@ -1,0 +1,42 @@
+name: B2 CPU regression
+on:
+  pull_request:
+    paths:
+      - .github/workflows/b2-cpu.yml
+      - src/defects/**
+      - src/forecast/research_head.py
+permissions:
+  contents: read
+jobs:
+  b2-cpu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install CPU test dependencies
+        run: |
+          python -m pip install "numpy>=1.26"
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - name: Run synthetic B2 cases including symlink, residual and two-head loss
+        run: |
+          python - <<'PY'
+          import unittest
+          import torch
+
+          print("CPU torch", torch.__version__)
+          suite = unittest.defaultTestLoader.loadTestsFromNames([
+              "src.defects.test_auxiliary", "src.defects.test_candidates",
+              "src.defects.test_refit", "src.defects.test_subspace",
+          ])
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          if not result.testsRun or not result.wasSuccessful() or result.skipped:
+              raise SystemExit("B2 requires all CPU tests to run without skips")
+          PY
