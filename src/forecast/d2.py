@@ -103,7 +103,7 @@ def fit(args):
             entry = meta["folds"][str(fold)]
             use_b = bool({"defects","full"}.intersection(args.variants))
             source = A2Fold(data / f"fold_{fold}", fold, entry["index_sha256"],
-                            b2_sha=entry["b2_sha256"] if use_b else None)
+                            b2_sha=entry["b2_sha256"] if use_b else None, for_training=True)
         tr, te = splits[fold]
         if args.limit:
             tr, te = tr[:args.limit], te[:args.limit]
