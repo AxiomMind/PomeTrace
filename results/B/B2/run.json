@@ -1,9 +1,9 @@
 {
   "task": "B2",
-  "commit": "a7f9601e4d02c9669e22de08ed571cd92a66ca26",
-  "command": "python -m src.defects.selfcheck --out local/synthetic && python -m src.defects.bridge --input local/a2 --pins local/pins-reviewed.json --out local/bridge && python src/defects/check_bridge.py --bundle local/bridge --d2 ../PomeTrace-D2 && python -m unittest discover -s src/defects -p 'test_*.py' && python tools/check.py && python tools/test_seed.py && python -m src.defects.check_refit --d3 ../PomeTrace-D3",
+  "commit": "fb741d95c674a7979fb5102b6cc22eed3a7caa62",
+  "command": "python -m src.defects.selfcheck --out local/synthetic && python -m src.defects.bridge --input local/a2 --pins local/pins-reviewed.json --out local/bridge && python src/defects/check_bridge.py --bundle local/bridge --d2 ../PomeTrace-D2 && python -m unittest discover -s src/defects -p 'test_*.py' && python tools/check.py && python tools/test_seed.py && python -m src.defects.check_refit --d3 ../PomeTrace-D3 && python -m src.defects.check_candidates --input \"$MANIFEST_DIR\" --pins \"$PINS\"",
   "environment": "Python 3.11.18, NumPy 2.4.6, PyTorch 2.16.0 CPU. A2 v2 frozen inputs, no encoder weights loaded.",
-  "split": "F1 / W10, A2 v2. Excluded two entire reserved fruits. No approved training or scoring labels. Five-fold checks use only synthetic vectors.",
+  "split": "F1 / W10, A2 v2. Excluded two entire reserved fruits. No approved training or scoring labels. Five-fold checks use only synthetic vectors. Separate index-only receipt for F1/W10 covers 773 candidate frames. No candidate tensors read.",
   "seed": 17,
   "synthetic_seeds": [
     17,
@@ -159,7 +159,36 @@
       "approvals_on_disk": false,
       "training_runs": 0,
       "real_frames_used": 0
-    }
+    },
+    "candidate_index": {
+      "mode": "index_only",
+      "declared": {
+        "fold": 1,
+        "cutoff": 10,
+        "frames": 773,
+        "fruits": 90,
+        "reviewed": 259,
+        "reencoded": 233,
+        "reused": 540,
+        "valid_patches": 3300213,
+        "updated_valid": 1001550,
+        "total_patches": 3957760,
+        "min_valid": 3204,
+        "max_valid": 4877,
+        "invalid_files": 0,
+        "support_references": 3863,
+        "review": 773,
+        "ready": 0
+      },
+      "npz_verified": 0,
+      "verified_valid_patches": 0,
+      "training_allowed": false,
+      "normal_bank_allowed": false,
+      "scoring_allowed": false,
+      "tuning_allowed": false
+    },
+    "unit_tests_at_candidate_check": 50
   },
-  "limitations": "Synthetic normal bank, interface checks only. Two single-frame histories cannot enter the D2 three-frame reader. No disease or scratch performance estimates. A1 uses a pinned reconstructed plan for this historical interface check. A must verify the full frozen manifest. Only weight digest declarations were checked. D3 refit interface verified on synthetic data only. No real refit authorization, inference or training."
+  "limitations": "Synthetic normal bank, interface checks only. Two single-frame histories cannot enter the D2 three-frame reader. No disease or scratch performance estimates. A1 uses a pinned reconstructed plan for this historical interface check. The subsequent index-only check uses the complete A1 frozen plan. No candidate NPZ files verified yet. Only weight digest declarations were checked. D3 refit interface verified on synthetic data only. No real refit authorization, inference or training.",
+  "refit_check_commit": "a7f9601e4d02c9669e22de08ed571cd92a66ca26"
 }
