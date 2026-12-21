@@ -134,7 +134,8 @@ class ResidualTests(unittest.TestCase):
         scope = replace(self.kw["scope"], config=data["config_sha256"])
         key = ("7_101", "week_08")
         data["entries"] = [dict(data["entries"][0], fruit_id=key[0], week=key[1],
-                                role="eval", path="week_08__7_101.npz")]
+                                role="eval", training_allowed=False, evaluation_allowed=True,
+                                normal_bank_allowed=False, path="week_08__7_101.npz")]
 
         def validate(approved):
             return _source(path.parent, _write(path, data), scope, False, approved)
@@ -144,6 +145,11 @@ class ResidualTests(unittest.TestCase):
         self.assertEqual(set(validate({key})), {key})
         with self.assertRaises(ValueError):
             scope.check(*key)
+        for field in ("training_allowed", "normal_bank_allowed", "evaluation_allowed"):
+            data["entries"][0][field] = not data["entries"][0][field]
+            with self.assertRaises(ValueError):
+                validate({key})
+            data["entries"][0][field] = not data["entries"][0][field]
         data["entries"][0]["role"] = "train"
         with self.assertRaises(ValueError):
             validate({key})

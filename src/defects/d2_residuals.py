@@ -43,6 +43,9 @@ def _source(source, pin, scope, synthetic, evaluation):
             and cfg.get("allowlist_sha256") == scope.allowlist_sha256
             and cfg.get("synthetic", False) is synthetic
             and index.get("training_allowed") is (not synthetic), "来源、许可或联调状态不符")
+    if not synthetic:
+        require(index.get("purpose") not in ("synthetic", "verification_only")
+                and index.get("synthetic", False) is False, "正式来源不能使用模拟或仅核对索引")
     result = {}
     for row in index["entries"]:
         f, w = k = row["fruit_id"], row["week"]
@@ -55,15 +58,21 @@ def _source(source, pin, scope, synthetic, evaluation):
             scope.check(f, w)
             role = "train"
         _check_source(row, scope, role)
+        if not synthetic:
+            require(row.get("training_allowed") is (role == "train")
+                    and (role == "train" or (row.get("evaluation_allowed") is True
+                                            and row.get("normal_bank_allowed") is False)),
+                    "行级用途未核准或与角色不符")
         result[k] = row
     return result
 
 
-def _plan(scope, entries, banks, windows, synthetic):
+def _plan(scope, entries, banks, windows, synthetic, index_sha256):
     requests = list(windows)
     require(requests and len(requests) == len(set(requests)) and set(requests) == banks.keys(),
             "窗口重复、缺失或与正常库分配不同")
-    seeds = set()
+    seeds, plans = set(), set()
+    windows_sha256 = fingerprint(sorted(requests))
     for f, t in requests:
         bank = banks[f, t]
         query = at_origin(scope, t)
@@ -80,6 +89,14 @@ def _plan(scope, entries, banks, windows, synthetic):
                                      and x not in scope.targets for x in bank.members),
                 "正常库混入查询树、留出树或目标果")
         if not synthetic:
+            require(valid_sha(a.get("plan_sha256")) and valid_sha(a.get("labels_sha256"))
+                    and a["seed"] in (17, 29, 43) and a.get("index_sha256") == index_sha256
+                    and a.get("windows_sha256") == windows_sha256
+                    and a.get("residual_export_allowed") is True
+                    and "excluded_tree" in a and a["excluded_tree"] == (None if held else tree(f))
+                    and (held or type(a["excluded_tree"]) is int),
+                    "建库计划不允许导出或与源索引、窗口、排除树不符")
+            plans.add(a["plan_sha256"])
             eligible = {fid for fid, week in query.permitted if week_number(week) <= t-2}
             require(bank.members <= eligible and a.get("training_allowed") is True
                     and a.get("policy_pins") == list(query.policy_pins)
@@ -87,6 +104,7 @@ def _plan(scope, entries, banks, windows, synthetic):
                     and type(a.get("through")) is int and a["normal_max_week"] <= a["through"] <= t-2,
                     "正常库缺少对应起点的有效凭据")
         seeds.add(a["seed"])
+    require(len(plans) <= 1, "同一份 D2 索引不能混用建库计划")
     require(len(seeds) == 1, "同一份 D2 索引不能混用正常库种子")
     return sorted(requests), seeds.pop()
 
@@ -103,7 +121,7 @@ def export_residuals(*, source, index_sha256, scope, windows, banks, version, ou
             and (not synthetic or not evaluation_keys), "留出核准范围无效")
     require(at_origin(scope, 10) == scope, "来源摘要或范围异常")
     entries = _source(source, index_sha256, scope, synthetic, evaluation_keys)
-    requests, seed = _plan(scope, entries, banks, windows, synthetic)
+    requests, seed = _plan(scope, entries, banks, windows, synthetic, index_sha256)
     files, audits = {}, {}
     out.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=out.parent) as tmp:
