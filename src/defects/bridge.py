@@ -47,7 +47,13 @@ def _check_versions(index, scope):
 def _check_entry(row, scope):
     fid, w = row["fruit_id"], row["week"]
     scope.check(fid, w)
-    require(row.get("role") == "train" and row.get("status") == "ready" and row.get("is_pilot") is False
+    _check_source(row, scope, "train")
+
+
+def _check_source(row, scope, role):
+    """核对路径、用途及逐周支持。调用者须先按用途核对果周范围。"""
+    fid, w = row["fruit_id"], row["week"]
+    require(row.get("role") == role and row.get("status") == "ready" and row.get("is_pilot") is False
             and row.get("path") == f"{w}__{fid}.npz" and valid_sha(row.get("sha256")),
             "样本角色、路径或摘要无效")
     refs = row.get("support")
@@ -106,6 +112,11 @@ def read_frame(root, row, index, scope):
     _check_versions(index, scope)
     _check_entry(row, scope)
     require(row in index["entries"], "待读条目不在已核对的 A2 索引")
+    return _read_verified(root, row, scope)
+
+
+def _read_verified(root, row, scope):
+    """索引、角色、支持及许可已在各自入口通过校验。"""
     fid, w = row["fruit_id"], row["week"]
     file = root / row["path"]
     require(not file.is_symlink(), "拒绝缓存文件重定向")
@@ -131,12 +142,7 @@ def read_frame(root, row, index, scope):
 def d2_frame(patches, xy, *, fruit_id, week, support_max_week, scope, space, version,
              evaluation_keys=None):
     """顺序为 view, cell, x, y。每个有效格点保留一次，同位置的不同视图不合并。"""
-    require(patches.ndim == 2 and patches.shape[1] == 1024 and xy.shape == (len(patches), 4)
-            and np.isfinite(xy).all() and (xy >= 0).all() and (xy[:, 0] < 5).all()
-            and (xy[:, 1] < 1024).all() and (xy[:, :2] == np.floor(xy[:, :2])).all()
-            and (np.diff(xy[:, 0] * 1024. + xy[:, 1]) > 0).all(), "坐标缺失、重复或乱序")
-    require(1 <= support_max_week <= week_number(week) <= scope.origin and version,
-            "支持图周次或版本错误")
+    require(scope.fold in range(1, 6), "全量重训请使用独立的 refit 入口")
     if evaluation_keys is None:
         scope.check(fruit_id, week)
     else:
@@ -147,8 +153,20 @@ def d2_frame(patches, xy, *, fruit_id, week, support_max_week, scope, space, ver
         require(version == "b2-interface-only", "模拟正常库不能冒用正式版本")
     else:
         require(scope == space.scope and version != "b2-interface-only", "库与用途或许可不一致")
+    return _joint_frame(patches, xy, fruit_id=fruit_id, week=week, support_max_week=support_max_week,
+                        scope=scope, space=space, version=version)
+
+
+def _joint_frame(patches, xy, *, fruit_id, week, support_max_week, scope, space, version):
+    require(patches.ndim == 2 and patches.shape[1] == 1024 and xy.shape == (len(patches), 4)
+            and np.isfinite(xy).all() and (xy >= 0).all() and (xy[:, 0] < 5).all()
+            and (xy[:, 1] < 1024).all() and (xy[:, :2] == np.floor(xy[:, :2])).all()
+            and (np.diff(xy[:, 0] * 1024. + xy[:, 1]) > 0).all(), "坐标缺失、重复或乱序")
+    require(1 <= support_max_week <= week_number(week) <= scope.origin and version,
+            "支持图周次或版本错误")
     residual = space.residual(patches, fruit_id=fruit_id, week=week, fold=scope.fold,
                               origin=scope.origin, config=scope.config)
+    require(np.isfinite(residual).all() and (residual >= 0).all(), "异常残差无效")
     return dict(held_fold=scope.fold, origin=f"week_{scope.origin:02d}", fruit_id=fruit_id,
                 week=week, version=version, support_max_week=support_max_week,
                 patch=patches, keep=np.ones(len(xy), bool), xy=xy,

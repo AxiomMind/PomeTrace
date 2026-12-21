@@ -1,0 +1,280 @@
+"""Synthetic protocol only. Never open project labels, images, or model weights."""
+from hashlib import sha256
+import json
+from pathlib import Path
+import shutil
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+
+from src.defects.refit import APPROVALS, export_refit, _windows
+from src.defects.refit_fixture import make_fixture
+from src.defects.subspace import Scope, fingerprint
+from src.defects.verify_refit import verify_refit
+
+
+def read(p):
+    return json.loads(p.read_bytes())
+
+
+def write(p, obj):
+    rows = obj if p.suffix == ".jsonl" else [obj]
+    raw = b"".join(json.dumps(row).encode() + b"\n" for row in rows)
+    p.write_bytes(raw)
+    return sha256(raw).hexdigest()
+
+
+class RefitTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.temp = TemporaryDirectory()
+        cls.addClassCleanup(cls.temp.cleanup)
+        cls.template = make_fixture(Path(cls.temp.name).resolve())
+
+    def setUp(self):
+        dest = TemporaryDirectory()
+        self.addCleanup(dest.cleanup)
+        self.root = Path(dest.name).resolve()
+        self.kw = dict(self.template)
+        for k in ("protocol", "source"):
+            self.kw[k] = Path(shutil.copytree(self.template[k], self.root / k))
+        self.out = self.kw["out"] = self.root / "synthetic"
+        self.src, self.protocol = self.kw["source"], self.kw["protocol"]
+        self.plan = read(self.src / "plan.json")
+        self.index = read(self.src / "index.json")
+        self.target = next(e for e in self.index["entries"] if e["role"] == "inference")
+
+    def update(self):
+        self.plan["index_sha256"] = write(self.src / "index.json", self.index)
+        self.kw["plan_sha256"] = write(self.src / "plan.json", self.plan)
+
+    def reject_before_loading(self):
+        self.update()
+        with patch("src.defects.refit._read_verified", side_effect=AssertionError("premature NPZ")):
+            with self.assertRaises(ValueError):
+                export_refit(**self.kw)
+        self.assertFalse(self.out.exists())
+
+    def test_full_refit_and_inference_round_trip(self):
+        meta = export_refit(**self.kw)
+        self.assertEqual(meta, read(self.out / "manifest.json"))
+        self.assertEqual((meta["refit_layout"], meta["final_variant"]), ("joint_npz", "full"))
+        self.assertTrue(meta["synthetic_bank"])
+        self.assertTrue(all(meta[k] is False for k in APPROVALS))
+        self.assertEqual((meta["refit_windows"], meta["prediction_windows"]), (4, 17))
+        base = self.out / "fold_0"
+        self.assertFalse(list(base.rglob("index.json")))
+        self.assertEqual(len(list(base.rglob("*.npz"))), 63)
+        audit = read(self.out / "refit_audit.json")
+        expected = {(e["fruit_id"], e["week"]) for e in self.index["entries"]
+                    if e["role"] == "inference"}
+        self.assertEqual(len(expected), 51)
+        self.assertEqual({p.stem for p in (base / "week_10").glob("*.npz")},
+                         {f"{f}__{w}" for f, w in expected})
+        targets = {f for f, w in expected}
+        self.assertEqual(len(targets), 17)
+        self.assertFalse(targets.intersection(r["fruit_id"] for r in self.labels()))
+        for bank, info in audit["banks"].items():
+            self.assertEqual(fingerprint(info["audit"]), bank)
+            self.assertTrue(info["audit"]["synthetic"])
+            self.assertFalse(info["audit"]["training_allowed"])
+            self.assertFalse(targets.intersection(f for f, w in info["members"]))
+        banks = {}
+        for name, info in audit["frames"].items():
+            file = self.out / name
+            self.assertEqual(sha256(file.read_bytes()).hexdigest(), info["sha256"])
+            f, w = file.stem.split("__")
+            origin = file.parent.name
+            self.assertEqual(f in targets, info["role"] == "inference")
+            self.assertEqual(f in targets, origin == "week_10")
+            with np.load(file, allow_pickle=False) as z:
+                for k in ("held_fold", "support_max_week", "normal_max_week"):
+                    self.assertEqual(z[k].shape, ())
+                    self.assertIn(z[k].dtype.kind, "iu")
+                self.assertEqual(z["held_fold"].item(), 0)
+                self.assertEqual(z["role"].item(), info["role"])
+                self.assertIs(z["synthetic_bank"].item(), True)
+                self.assertIs(z["training_allowed"].item(), False)
+                self.assertEqual(z["origin"].item(), origin)
+                self.assertLessEqual(z["normal_max_week"].item(), int(origin[-2:])-2)
+                self.assertLessEqual(z["support_max_week"].item(), int(w[-2:]))
+                self.assertTrue(z["keep"].all() and z["keep"].dtype == np.bool_)
+                n = len(z["keep"])
+                self.assertEqual(z["patch"].shape, (n, 1024))
+                self.assertEqual(z["residual"].shape, (n, 1))
+                self.assertTrue(np.isfinite(z["residual"]).all() and (z["residual"] >= 0).all())
+                np.testing.assert_array_equal(z["xy"], z["residual_xy"])
+                self.assertEqual(z["xy"].shape, (n, 4))
+                self.assertEqual(banks.setdefault((f, origin), info["bank_sha256"]),
+                                 z["bank_sha256"].item())
+                if (f, w) == (self.target["fruit_id"], "week_08"):
+                    with np.load(self.src / self.target["path"], allow_pickle=False) as inp:
+                        v, c = np.nonzero(inp["valid"])
+                        np.testing.assert_array_equal(z["patch"], inp["patches"][v, c])
+                        np.testing.assert_array_equal(z["xy"], np.column_stack((v, c, inp["coords"][v, c])))
+        with self.assertRaises(ValueError):
+            export_refit(**self.kw)
+
+    def labels(self):
+        return [json.loads(line) for line in (self.src / "train.jsonl").read_bytes().splitlines()]
+
+    def test_no_implicit_fold_zero_and_all_support_trees(self):
+        policies = [(self.src / n, pin) for n, pin in self.plan["policies"].items()]
+        with self.assertRaises(ValueError):
+            Scope.from_files(self.protocol, policies, 0, 10, self.plan["config_sha256"])
+        scope = Scope.for_refit(self.protocol, policies, self.plan["config_sha256"],
+                                a1_plan=self.src / "a1.json", a1_plan_sha256=self.plan["a1_sha256"])
+        self.assertFalse(scope.held)
+        self.assertEqual(len(scope.support), 10)
+        self.assertEqual(len(scope.permitted), 18)
+        for f in scope.targets:
+            for w in ("week_01", "week_08", "week_10"):
+                with self.assertRaises(ValueError):
+                    scope.check(f, w)
+
+    def test_supervision_must_be_in_both_policies(self):
+        from types import SimpleNamespace
+        files = {n: (self.protocol / n).read_bytes() for n in self.plan["protocol"]}
+        keys = {(r["fruit_id"], r["week"]) for r in self.labels()} - {("3_101", "week_08")}
+        train, _ = _windows(files, SimpleNamespace(targets=set(), permitted=keys))
+        self.assertNotIn(("3_101", 4), train)
+        self.assertIn(("3_101", 3), train)
+
+    def test_target_in_training_or_normal_labels(self):
+        for normal in (False, True):
+            rows = self.labels()
+            rows.append(dict(rows[0], fruit_id=self.target["fruit_id"], stage=0, normal_eligible=normal))
+            self.plan["labels_sha256"] = write(self.src / "train.jsonl", rows)
+            self.reject_before_loading()
+
+    def test_target_in_training_windows(self):
+        p = self.protocol / "train_joint.jsonl"
+        rows = [json.loads(s) for s in p.read_bytes().splitlines()]
+        rows.append(dict(rows[0], fruit_id=self.target["fruit_id"]))
+        self.plan["protocol"][p.name] = write(p, rows)
+        self.reject_before_loading()
+
+    def test_target_in_support_or_wrong_role(self):
+        self.target["support"][0]["fruit_id"] = self.target["fruit_id"]
+        self.reject_before_loading()
+        self.target["support"] = self.index["entries"][0]["support"]
+        self.target["role"] = "train"
+        self.reject_before_loading()
+
+    def test_target_in_one_policy(self):
+        p = self.src / "candidate.json"
+        doc = read(p)
+        doc["allowed"][self.target["fruit_id"]] = ["week_08"]
+        self.plan["policies"][p.name] = write(p, doc)
+        self.reject_before_loading()
+
+    def test_missing_or_duplicate_prediction_weeks(self):
+        p = self.protocol / "targets_11_14.jsonl"
+        rows = [json.loads(s) for s in p.read_bytes().splitlines()]
+        for altered in (rows[:-1], rows + rows[:1], rows[4:]):
+            self.plan["protocol"][p.name] = write(p, altered)
+            self.reject_before_loading()
+
+    def test_inference_history_exact_set(self):
+        for w in ("week_07", "week_11", "week_10"):
+            self.target["week"] = w
+            self.reject_before_loading()
+        self.index["entries"].remove(self.target)
+        self.reject_before_loading()
+
+    def test_reject_foreign_fold_index_and_duplicate_support(self):
+        for value in (False, 0., 1, 5):
+            self.index["fold"] = value
+            self.reject_before_loading()
+        self.index["fold"] = 0
+        self.target["support"].append(self.target["support"][0])
+        self.reject_before_loading()
+
+    def test_bad_bank_and_labels(self):
+        original = self.labels()
+        for change in (dict(stage=1), dict(scratch=1), dict(reviewed=False),
+                       dict(stage=False), dict(training_allowed=True)):
+            rows = [dict(r, **change) if r["normal_eligible"] else r for r in original]
+            self.plan["labels_sha256"] = write(self.src / "train.jsonl", rows)
+            self.reject_before_loading()
+
+    def test_approval_flags_and_stale_pins(self):
+        for flag in APPROVALS:
+            self.plan[flag] = True
+            self.reject_before_loading()
+            self.plan[flag] = False
+        self.plan["version"] = "private_v1"
+        self.kw["out"] = self.root / self.plan["version"]
+        self.plan["synthetic_bank"] = False
+        self.reject_before_loading()
+        with self.assertRaises(ValueError):
+            export_refit(**dict(self.kw, plan_sha256="0"*64))
+
+    def test_partial_output_never_published(self):
+        p = self.src / self.target["path"]
+        p.write_bytes(b"truncated")
+        with self.assertRaises(ValueError):
+            export_refit(**self.kw)
+        self.assertFalse(self.out.exists())
+
+    def test_target_in_frozen_support_plan(self):
+        p = self.src / "a1.json"
+        plan = read(p)
+        old = "week_01__1_501"
+        new = "week_01__" + self.target["fruit_id"]
+        plan["items"][new] = plan["items"].pop(old)
+        for fold in plan["folds"]:
+            fold["support"] = [new if k == old else k for k in fold["support"]]
+        self.plan["a1_sha256"] = write(p, plan)
+        self.reject_before_loading()
+
+    def test_cannot_use_future_or_self_as_only_normal_source(self):
+        rows = self.labels()
+        for k in (("3_101", "week_04"), ("3_101", "week_01")):
+            altered = [dict(r, normal_eligible=(r["fruit_id"], r["week"]) == k,
+                            stage=0) for r in rows]
+            self.plan["labels_sha256"] = write(self.src / "train.jsonl", altered)
+            self.index["entries"] = [r for r in self.index["entries"]
+                                     if r["fruit_id"] not in {"1_201", "2_201"}]
+            self.reject_before_loading()
+
+    def test_delivery_audit_and_locked_d2_metadata(self):
+        self.plan["layout"] = "a2"
+        self.plan["folds"] = {str(i): dict(index_sha256=fingerprint(i), b2_sha256=fingerprint(-i))
+                              for i in range(1, 6)}
+        self.update()
+        export_refit(**self.kw)
+        pin = sha256((self.out / "manifest.json").read_bytes()).hexdigest()
+        self.assertEqual(verify_refit(self.out, pin)["folds"], self.plan["folds"])
+        with self.assertRaises(ValueError):
+            verify_refit(self.out, "0"*64)
+        wrong = self.out / "fold_0/index.json"
+        wrong.write_text("{}")
+        with self.assertRaises(ValueError):
+            verify_refit(self.out, pin)
+        wrong.unlink()
+        for p in (self.out / "train.jsonl", self.out / "refit_audit.json",
+                  next((self.out / "fold_0/week_10").glob("*.npz"))):
+            contents = p.read_bytes()
+            p.write_bytes(contents + b"extra")
+            with self.assertRaises(ValueError):
+                verify_refit(self.out, pin)
+            p.write_bytes(contents)
+
+    def test_reject_bad_layout_and_config(self):
+        for layout in ("legacy_npz", "a2"):
+            self.plan["layout"] = layout
+            self.reject_before_loading()
+        self.plan["layout"] = "legacy"
+        self.index["config"]["synthetic"] = False
+        self.index["config_sha256"] = self.plan["config_sha256"] = fingerprint(self.index["config"])
+        self.reject_before_loading()
+
+    def test_redirected_input(self):
+        p = self.src / "index.json"
+        alternate = p.rename(self.src / "original-index.json")
+        p.symlink_to(alternate)
+        with self.assertRaises(ValueError):
+            export_refit(**self.kw)

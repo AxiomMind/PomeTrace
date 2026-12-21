@@ -87,7 +87,10 @@ def _a1_keys(plan, groups, valid, blocked, fold, reconstructed):
             expected = {k for k, t in trees.items() if (t in held) == (role == "evaluation")}
             require(isinstance(split[role], list) and sorted(split[role]) == sorted(expected),
                     "A1 支持/验收树不符合协议")
-    supports = frozenset(tuple(k.split("__")[::-1]) for k in plan["folds"][fold-1]["support"])
+    # 全量重训没有留出树。显式选冻结计划的支持项，绝不访问 folds[-1]。
+    keys = ([k for k, r in items.items() if r["role"] == "support"]
+            if fold == 0 else plan["folds"][fold-1]["support"])
+    supports = frozenset(tuple(k.split("__")[::-1]) for k in keys)
     return all_fruits, supports
 
 
@@ -111,6 +114,19 @@ class Scope:
     def from_files(cls, protocol, policies, fold, origin, config, *, a1_plan=None,
                    a1_plan_sha256=None, frozen_sha256=None, reconstructed_for_smoke=False):
         """核对独立摘要。过渡期须使用两份不同的许可，重建 A1 计划只供历史联调。"""
+        require(type(fold) is int and 1 <= fold <= 5, "常规入口只接受第 1 至 5 折")
+        return cls._load(protocol, policies, fold, origin, config, a1_plan, a1_plan_sha256,
+                         frozen_sha256, reconstructed_for_smoke)
+
+    @classmethod
+    def for_refit(cls, protocol, policies, config, *, a1_plan, a1_plan_sha256):
+        """D3 全开发树范围。目标果仍被排除，只有独立推理出口可以读取三周特征。"""
+        return cls._load(protocol, policies, 0, 10, config, a1_plan, a1_plan_sha256,
+                         a1_plan_sha256, False)
+
+    @classmethod
+    def _load(cls, protocol, policies, fold, origin, config, a1_plan, a1_plan_sha256,
+              frozen_sha256, reconstructed_for_smoke):
         try:
             policies = tuple(policies)
         except TypeError as exc:
@@ -122,7 +138,7 @@ class Scope:
                     and valid_sha(entry[1]), "开发许可必须包含路径和独立 SHA-256")
         pins = tuple(sorted(pin for _, pin in policies))
         require(pins[0] != pins[1], "开发许可摘要重复")
-        require(type(fold) is int and 1 <= fold <= 5 and type(origin) is int
+        require(type(fold) is int and 0 <= fold <= 5 and type(origin) is int
                 and 1 <= origin <= 10 and valid_sha(config),
                 "缺少有效折、起点或特征版本")
         require(a1_plan and valid_sha(a1_plan_sha256) and valid_sha(frozen_sha256)
@@ -132,9 +148,13 @@ class Scope:
         groups_raw = (protocol / "folds.json").read_bytes().replace(b"\r\n", b"\n")
         groups_sha = sha256(groups_raw).hexdigest()
         groups = _groups(parse_json(groups_raw))
-        held = frozenset(groups[fold-1])
+        held = frozenset() if fold == 0 else frozenset(groups[fold-1])
         target_keys, _ = _protocol_keys(protocol, "targets_11_14.jsonl", targets=True)
         targets = frozenset(fid for fid, _ in target_keys)
+        if fold == 0:
+            require(len(targets) == 17 and target_keys ==
+                    {(f, f"week_{t}") for f in targets for t in range(11, 15)},
+                    "全量重训要求协议中恰好 17 颗目标果，每果 4 个预测周")
         valid, pilot = _protocol_keys(protocol, "labels_template.jsonl")
         require(targets.isdisjoint(fid for fid, _ in valid), "目标果不能进入开发协议")
         raw = Path(a1_plan).read_bytes()
@@ -226,6 +246,13 @@ class NormalSpace:
 
 def fit_normal(frames, scope, *, query_fruits, through, rank=16, per_fruit=256, seed=17):
     """每颗果贡献相同数量。through 不晚于待处理最早图像周，输入必须全部合格。"""
+    return _fit_normal(frames, scope, query_fruits=query_fruits, through=through, rank=rank,
+                       per_fruit=per_fruit, seed=seed, synthetic_refit=False)
+
+
+def _fit_normal(frames, scope, *, query_fruits, through, rank, per_fruit, seed, synthetic_refit):
+    require(type(synthetic_refit) is bool and (not synthetic_refit or scope.fold == 0),
+            "模拟重训不得进入常规折")
     require(not scope.reconstructed, "重建的 A1 只允许历史联调，禁止真实正常库拟合")
     require(query_fruits is not None and not isinstance(query_fruits, (str, bytes)), "查询果须为集合")
     query_fruits = frozenset(query_fruits)
@@ -243,7 +270,7 @@ def fit_normal(frames, scope, *, query_fruits, through, rank=16, per_fruit=256, 
                 and (r.fold, r.origin, r.config) == (scope.fold, scope.origin, scope.config)
                 and key not in seen and r.fruit_id not in query_fruits and week_number(r.week) <= through,
                 "重复帧、查询果、时间或版本冲突")
-        require(r.reviewed is True and r.training_allowed is True and type(r.stage) is int
+        require(r.reviewed is True and r.training_allowed is (not synthetic_refit) and type(r.stage) is int
                 and type(r.scratch) is int and r.stage == r.scratch == 0, "仅允许授权、审定的健康无划痕帧")
         unit(r.patches)
         by_fruit[r.fruit_id].append(r.patches)
@@ -269,6 +296,8 @@ def fit_normal(frames, scope, *, query_fruits, through, rank=16, per_fruit=256, 
                  frames=len(seen), per_fruit=n, count=len(x), keys_sha256=fingerprint(sorted(seen)),
                  selection_sha256=fingerprint(indices), policy_sha256=fingerprint(sorted(scope.permitted)),
                  vectors_sha256=sha256(x.tobytes()).hexdigest())
+    if synthetic_refit:
+        audit.update(synthetic=True, training_allowed=False)
     if scope.policy_pins:
         # 真实协议的准入依据与查询范围独立留档。仅筛后键摘要无法区分不同许可版本。
         audit.update(policy_pins=list(scope.policy_pins), allowlist_sha256=scope.allowlist_sha256,
