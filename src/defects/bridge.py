@@ -56,6 +56,12 @@ def _check_source(row, scope, role):
     require(row.get("role") == role and row.get("status") == "ready" and row.get("is_pilot") is False
             and row.get("path") == f"{w}__{fid}.npz" and valid_sha(row.get("sha256")),
             "样本角色、路径或摘要无效")
+    _check_support(row, scope)
+
+
+def _check_support(row, scope):
+    """只核对支持关系，不授予帧读取或训练权限。"""
+    fid, w = row["fruit_id"], row["week"]
     refs = row.get("support")
     require(isinstance(refs, list) and refs and all(isinstance(r, dict) for r in refs),
             "缺少支持图清单")
