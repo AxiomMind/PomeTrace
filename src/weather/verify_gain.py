@@ -1,0 +1,265 @@
+"""Audit one frozen D2 suite in place. Output contains aggregated metrics only."""
+import argparse
+import csv
+from hashlib import sha256
+import json
+from pathlib import Path
+import re
+
+import numpy as np
+
+from .gain import CONTRASTS, SEEDS, VARIANTS, paired, require, scores
+
+FOLDS = list(range(1,6))
+D_PAIRS = set(CONTRASTS)-{("weather_shuffle","calendar")}
+
+
+def digest(path):
+    return sha256(path.read_bytes()).hexdigest()
+
+
+def unique(pairs):
+    obj = dict(pairs)
+    require(len(obj)==len(pairs),"duplicate JSON key")
+    return obj
+
+
+def read(p):
+    return json.loads(p.read_bytes(),object_pairs_hook=unique)
+
+
+def lines(path):
+    for line in path.read_bytes().splitlines():
+        if line.strip():
+            yield json.loads(line,object_pairs_hook=unique)
+
+
+def same(a,b):
+    if isinstance(a,dict):
+        require(isinstance(b,dict) and set(a)==set(b),"different metric keys")
+        for k,v in a.items():
+            same(v,b[k])
+    elif isinstance(a,list):
+        require(isinstance(b,list) and len(a)==len(b),"different list sizes")
+        for x,z in zip(a,b):
+            same(x,z)
+    elif isinstance(a,float):
+        require(type(b) in (int,float) and np.isfinite(b) and abs(a-b)<1e-10,"metric mismatch")
+    else:
+        require(a==b and type(a)==type(b),"value mismatch")
+
+
+def permitted(data,groups,labels):
+    meta = read(data/"manifest.json")
+    require(meta["version"]==data.name and meta.get("synthetic_bank") is False
+            and all(meta.get(k) is True for k in
+                    ("training_allowed","policies_confirmed","reviewed","fold_isolation_checked")),
+            "D input permissions not confirmed")
+    pilot = {r["fruit_id"] for r in labels if r["co_review"] is not None}
+    valid = {(r["fruit_id"],r["week"]) for r in labels
+             if r["fruit_id"] not in pilot and r["week"]<="week_10"}
+    require(set(meta["policies"])=={"original.json","candidate.json"},"expected both policies")
+    sets = []
+    for name,pin in meta["policies"].items():
+        require(digest(data/name)==pin,"policy digest")
+        doc = read(data/name)
+        require(set(doc)=={"allowed","version","groups"} and doc["version"]=="B1-holdout-v1"
+                and doc["groups"]==groups,"policy mismatch")
+        raw = []
+        for fid,weeks in doc["allowed"].items():
+            require(isinstance(weeks,list) and weeks,"empty policy entry")
+            raw.extend((fid,w) for w in weeks)
+        require(len(set(raw))==len(raw) and set(raw)<=valid,"unauthorized key")
+        sets.append(set(raw))
+    require(sets[0]!=sets[1] and sets[0]&sets[1],"invalid permission intersection")
+    return sets[0]&sets[1]
+
+
+def check_run(root,folder,mode,pred_pin):
+    lock = read(folder/"config.json")
+    cfg_hash = digest(folder/"config.json")
+    if mode=="real":
+        require(pred_pin==digest(folder/"predictions.json"),"independent frozen run digest required")
+    pred = read(folder/"predictions.json")
+    require(pred["config"]==cfg_hash and mode==lock["mode"] and lock["limit"]==0
+            and lock["folds"]==FOLDS and lock["seeds"]==list(SEEDS)
+            and len(lock["variants"])==len(VARIANTS) and set(lock["variants"])==set(VARIANTS)
+            and lock["epochs"]>0 and lock["batch"]>0 and lock["lr"]>0,"unexpected experiment")
+    version = lock["version"]
+    require(re.fullmatch("[a-zA-Z0-9_-]+",version) and (mode=="smoke")==(version=="synthetic")
+            and version!="b2-interface-only","unapproved version")
+    data = root/"local/d2/inputs"/version
+    required = {"protocol/"+n for n in ("folds.json","test_joint.jsonl","train_joint.jsonl",
+                                        "targets_11_14.jsonl","labels_template.jsonl")}
+    required.update(["src/weather/history.py","local/weather_all.jsonl"])
+    required.update(str(p.relative_to(root).as_posix()) for p in (root/"src/forecast").glob("*.py"))
+    require("src/forecast/d2.py" in required,"D checkout missing")
+    if mode=="real":
+        required.update(f"local/d2/inputs/{version}/{n}" for n in
+                        ("manifest.json","original.json","candidate.json","train.jsonl"))
+    require(set(lock["hashes"])==required,"D input inventory changed")
+    for name in required:
+        require(digest(root/name)==lock["hashes"][name],"D inputs or code changed")
+    expected = {}
+    for f in FOLDS:
+        done = read(folder/f"fold{f}/complete.json")
+        names = {f"fold{f}/seed{s}/{v}.npz" for s in SEEDS for v in VARIANTS}
+        require(done["config"]==cfg_hash and set(done["files"])==names,"incomplete fold")
+        expected.update(done["files"])
+    require(expected==pred["files"],"fold records disagree with frozen files")
+    for name,pin in expected.items():
+        require(digest(folder/name)==pin,"prediction bytes changed")
+    return lock,data
+
+
+def cohort(root, mode, data, simulated_subset):
+    proto = root/"protocol"
+    groups = read(proto/"folds.json")
+    require(groups==read(Path(__file__).resolve().parents[2]/"protocol/folds.json")
+            and len(groups)==5 and sorted(sum(groups,[]))==list(range(1,11)),"wrong fold assignment")
+    labels = list(lines(proto/"labels_template.jsonl"))
+    known = {(r["fruit_id"],r["week"]) for r in labels}
+    require(len(known)==len(labels),"duplicated protocol image")
+    targets = {r["fruit_id"] for r in lines(proto/"targets_11_14.jsonl")}
+    require(len(targets)==17 and not targets.intersection(fid for fid,_ in known),"target overlap")
+    keys = None
+    if mode=="real":
+        require(not simulated_subset,"mock scope cannot score real predictions")
+        keys = permitted(data,groups,labels)
+    elif simulated_subset:
+        mock = read(root/"local/mock_scope.json")
+        require(mock["mode"]=="smoke","expected synthetic key subset")
+        keys = set(map(tuple,mock["keys"]))
+        require(keys<=known and all(w<="week_10" for _,w in keys),"invalid simulation")
+    test = list(lines(proto/"test_joint.jsonl"))
+    require(len({r["fruit_id"] for r in test})==len(test)==183,"test protocol incomplete")
+    selected = []
+    for row in test:
+        fid,fold = row["fruit_id"],row["fold"]
+        history = [(fid,f"week_{t:02}") for t in range(8,11)]
+        future = [f"week_{t}" if (fid,f"week_{t}") in known else None for t in range(11,15)]
+        require(type(fold) is int and fold in FOLDS and row["tree"]==int(fid.split("_")[0])
+                and row["tree"] in groups[fold-1] and row["origin"]=="week_10"
+                and row["history"]==[w for _,w in history] and set(history)<=known
+                and row["target_weeks"]==future and any(future),"invalid horizon or tree")
+        if keys is None or set(history)<=keys:
+            selected.append(row)
+    rows = [r for f in FOLDS for r in selected if r["fold"]==f]
+    require({r["fold"] for r in rows}==set(FOLDS),"empty fold")
+    if simulated_subset:
+        require([sum(r["fold"]==f for r in rows) for f in FOLDS]==mock["sizes"][5:],
+                "synthetic cohort size mismatch")
+    return rows
+
+
+def truth_matrix(rows,mode,data,truth_pin):
+    if mode=="smoke":
+        def label(fid,w):
+            raw = sha256(f"stage|{fid}|{w}".encode()).digest()
+            return int.from_bytes(raw[:8],"little")%3
+        truth_id = "SYNTHETIC_ONLY"
+    else:
+        file = data/"outer.jsonl"
+        truth_id = digest(file)
+        require(truth_pin==truth_id,"independent locked score-label digest required")
+        values = {}
+        for x in lines(file):
+            k = (x["fruit_id"],x["week"])
+            require(x.get("reviewed") is True and k not in values and k[1] in
+                    ("week_11","week_12","week_13","week_14")
+                    and type(x["stage"]) is int and x["stage"] in (-1,0,1,2),"bad scoring truth")
+            values[k] = x["stage"]
+        def label(fid,w):
+            return values.get((fid,w),-1)
+    y = np.array([[label(r["fruit_id"],w) if w else -1 for w in r["target_weeks"]] for r in rows])
+    return y,truth_id
+
+
+def compare_paired(path,mode,table):
+    expected = {(r["model"],r["reference"],r["horizon"]):r for r in table
+                if (r["model"],r["reference"]) in D_PAIRS}
+    with path.open(encoding="utf-8-sig",newline="") as f:
+        report = csv.DictReader(f)
+        require(report.fieldnames==["mode","model","reference","horizon","delta_macro_f1",
+                                    "lo95","hi95","valid","draws"],"unexpected paired table")
+        for row in report:
+            key = (row["model"],row["reference"],int(row["horizon"]))
+            require(row["mode"]==mode and key in expected,"unpaired or repeated contrast")
+            item = expected.pop(key)
+            for col in ("delta_macro_f1","lo95","hi95"):
+                same(item[col],float(row[col]) if row[col] else None)
+            for col in ("draws","valid"):
+                same(item[col],int(row[col]))
+    require(not expected,"missing contrast")
+
+
+def verify(root,run,mode,*,simulated_subset=False,pred_pin=None,truth_pin=None):
+    require(mode in ("real","smoke") and re.fullmatch("[A-Za-z0-9_-]+",run),"bad mode or run")
+    folder = root/"local/d2/runs"/run
+    cfg,data = check_run(root,folder,mode,pred_pin)
+    rows = cohort(root,mode,data,simulated_subset)
+    y,truth = truth_matrix(rows,mode,data,truth_pin)
+    trees = np.array([r["tree"] for r in rows])
+    original = read(folder/"scores.json")
+    require(original["mode"]==mode and original["truth"]==truth and len(original["results"])==150,
+            "different score inputs")
+    probabilities = {s:{v:[] for v in VARIANTS} for s in SEEDS}
+    folds = []
+    for f in FOLDS:
+        test = [r for r in rows if r["fold"]==f]
+        yy = y[[r["fold"]==f for r in rows]]
+        folds.append(dict(fold=f,trees=len({r["tree"] for r in test}),rows=len(test),
+                          valid=(yy>=0).sum(0).tolist()))
+        for seed in SEEDS:
+            for v in VARIANTS:
+                name = f"fold{f}/seed{seed}/{v}"
+                with np.load(folder/(name+".npz"),allow_pickle=False) as z:
+                    require(set(z.files)=={"fruit_id","origin","prob"} and
+                            all(z[k].tolist()==[r[k] for r in test] for k in ("fruit_id","origin")),
+                            "wrong or misordered held predictions")
+                    p = z["prob"]
+                same(scores(yy,p),original["results"][name])
+                probabilities[seed][v].append(p)
+    by_seed = {s:{v:np.concatenate(parts) for v,parts in models.items()}
+               for s,models in probabilities.items()}
+    point,table = paired(y,by_seed,trees)
+    ensemble = read(folder/"ensemble.json")
+    require(ensemble["mode"]==mode and ensemble["n_trees"]==len(set(trees)),"tree count mismatch")
+    same(point,ensemble["scores"])
+    compare_paired(folder/"paired.csv",mode,table)
+    return dict(mode=mode,simulation=mode=="smoke",seeds=SEEDS,epochs=cfg["epochs"],batch=cfg["batch"],
+                trees=len(set(trees)),folds=folds,n=len(y),files=150,d_paired_verified=20,
+                scores=point,contrasts=table,predictions_sha256=digest(folder/"predictions.json"))
+
+
+def export(result,out):
+    out.mkdir(exist_ok=True,parents=True)
+    (out/"gain.json").write_text(json.dumps(result,ensure_ascii=False,indent=2,allow_nan=False),
+                                encoding="utf8")
+    with (out/"paired-audit.csv").open("w",encoding="utf-8-sig",newline="") as fp:
+        writer = csv.writer(fp)
+        writer.writerow(["mode","model","reference","horizon","week","n","missing","trees","all_trees",
+                         "n0","n1","n2","macro_f1","reference_f1","delta_macro_f1","lo95","hi95",
+                         "valid","draws","active_lo95","active_hi95","active_valid","stable_interval",
+                         "delta_seed17","delta_seed29","delta_seed43"])
+        for r in result["contrasts"]:
+            writer.writerow([result["mode"],*[r[k] for k in
+                ("model","reference","horizon","week","n","missing","trees","all_trees")],
+                *r["support"],*[r[k] for k in
+                ("macro_f1","reference_f1","delta_macro_f1","lo95","hi95","valid","draws")],
+                *[r["active"][k] for k in ("lo95","hi95","valid")],r["stable_interval"],*r["seed_delta"]])
+
+
+if __name__=="__main__":
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("checkout",type=Path)
+    cli.add_argument("run")
+    cli.add_argument("--mode",choices=("smoke","real"),required=True)
+    cli.add_argument("--simulated-subset",action="store_true")
+    cli.add_argument("--predictions-sha256")
+    cli.add_argument("--truth-sha256")
+    a = cli.parse_args()
+    result = verify(a.checkout.resolve(),a.run,a.mode,simulated_subset=a.simulated_subset,
+                    pred_pin=a.predictions_sha256,truth_pin=a.truth_sha256)
+    export(result,Path("local")/"gain"/a.mode/a.run/result["predictions_sha256"][:16])
+    print({k:result[k] for k in ("mode","trees","n","files","epochs","d_paired_verified")})

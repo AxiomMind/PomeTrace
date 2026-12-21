@@ -1,0 +1,251 @@
+"""C verification against a separate checkout of D. No label values or model training."""
+import argparse
+from collections import Counter
+import json
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+
+import numpy as np
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def check_scale(weather, table, train, held, fold, protocol):
+    scale = weather.fit(train, held_fold=fold)
+    def history(row):
+        end = int(row["origin"][-2:])
+        return [(row["fruit_id"], f"week_{week:02}") for week in range(end-2, end+1)]
+    keys = sorted({key for row in train for key in history(row)})
+    require(max(k[1] for k in keys) < "week_10", "cutoff leak")
+    require(len(keys)==scale.n_keys, "wrong reference key count")
+    raw = np.array([table[k] for k in keys], float)
+    mean, sd = np.nanmean(raw,axis=0), np.nanstd(raw,axis=0)
+    sd[sd==0] = 1
+    np.testing.assert_allclose(scale.mean, mean, atol=1e-10)
+    np.testing.assert_allclose(scale.std, sd, atol=1e-10)
+    other = protocol.weather_batches(train, held, table)
+    for rows, ref in zip((train, held), other):
+        spectral, mask = weather.batch(rows, scale=scale, held_fold=fold)
+        x = np.array([[table[k] for k in history(r)] for r in rows],float)
+        np.testing.assert_array_equal(mask, np.isnan(x))
+        np.testing.assert_allclose(spectral, (x-mean)/sd, atol=1e-6)
+        np.testing.assert_allclose(spectral, ref, atol=1e-6)
+    return scale
+
+
+def expected(rows, group, keys, training):
+    result = []
+    for row in rows:
+        if (row["tree"] in group) == training:
+            continue
+        end = int(row["origin"][-2:])
+        need = {f"week_{i:02}" for i in range(end-2,end+1)}
+        if training:
+            need.update(w for w in row["target_weeks"] if w is not None)
+        if all((row["fruit_id"],w) in keys for w in need):
+            result.append(row)
+    return result
+
+
+def check_shuffle(module, rows, x, seed):
+    # Reconstruct the null distribution at the fruit-week level. Repeated rows
+    # must receive the same vector, including its missing cells.
+    shuffled = module.permute_weather(rows,x,seed)
+    np.testing.assert_array_equal(shuffled,module.permute_weather(rows,x,seed))
+    def by_week(values):
+        by = {}
+        for row,block in zip(rows,values,strict=True):
+            for w,vec in zip(row["history"],block,strict=True):
+                items = by.setdefault(w,{})
+                val = tuple(None if np.isnan(i) else float(i) for i in vec)
+                require(items.setdefault(row["fruit_id"],val)==val,"inconsistent repeated key")
+        return {w:Counter(items.values()) for w,items in by.items()}
+    require(by_week(x)==by_week(shuffled),"shuffle moved a vector outside its week or role")
+
+
+def policy_test(tmp, groups, keys, labels, scope):
+    from hashlib import sha256
+    # Synthetic policies only. Neither policy includes any pilot observations.
+    others = sorted({(r["fruit_id"],r["week"]) for r in labels
+                     if not r["co_review"] and r["week"]<="week_10"}-keys)
+    pins = []
+    for i in (0,1):
+        allowed = {}
+        for fid,w in sorted(keys|{others[i]}):
+            allowed.setdefault(fid,[]).append(w)
+        file = tmp/f"mock{i}.json"
+        file.write_text(json.dumps(dict(groups=groups,allowed=allowed,version="B1-holdout-v1")),
+                        encoding="utf8")
+        pins.append((file,sha256(file.read_bytes()).hexdigest()))
+    require(scope.development_keys(pins,None,10)==keys,"wrong policy intersection")
+    return pins
+
+
+def check_variants(module,rows,x,fold,seed,training):
+    """Compare visual, calendar and training targets before any optimizer step."""
+    import torch
+    from src.forecast.d2_train import USE_WEEK, USE_WEATHER
+    from src.forecast.research_head import ForecastHead
+    names = ("calendar","weather","weather_shuffle")
+    require(set(names)<=USE_WEEK and set(names)&USE_WEATHER==set(names[1:]),"variant mismatch")
+    ids = list(range(min(10,len(rows))))
+    labels = module.fixtures(rows) if training else None
+    base = None
+    for name in names:
+        ds = module.Windows(rows,x,fold,seed,name,labels=labels)
+        inputs,targets = ds.batch(ids,torch.device("cpu"))
+        require((targets is not None)==training,"training labels in held inputs")
+        if base is None:
+            base,truth = inputs,targets
+        for k in ("patch","keep","observed","origin"):
+            torch.testing.assert_close(inputs[k],base[k],rtol=0,atol=0)
+        if training:
+            for actual,ref in zip(targets,truth,strict=True):
+                torch.testing.assert_close(actual,ref)
+        if name!="weather_shuffle":
+            np.testing.assert_array_equal(inputs["met"].numpy(),x[ids])
+    torch.manual_seed(seed)
+    model = ForecastHead(1025,calendar=True).eval()
+    changed = dict(base,met=torch.full_like(base["met"],123.0))
+    with torch.no_grad():
+        def calc(data,flag):
+            return model(**data,use_weather=flag)["prob"]
+        torch.testing.assert_close(calc(base,False),calc(changed,False),rtol=0,atol=0)
+        require(not torch.equal(calc(base,True),calc(changed,True)),"weather branch disconnected")
+
+
+def check_refit(protocol,train,targets,table,keys):
+    tr = expected(train,[],keys,True)
+    pred = [dict(fruit_id=f,origin="week_10",history=["week_08","week_09","week_10"])
+            for f in sorted({r["fruit_id"] for r in targets})]
+    require(not {r["fruit_id"] for r in tr}&{r["fruit_id"] for r in pred},"external overlap")
+    hist = {k for r in tr for k in protocol.history_keys(r)}
+    keep = hist | {k for r in pred for k in protocol.history_keys(r)}
+    raw = np.asarray([table[k] for k in sorted(hist)],float)
+    mean,std = np.nanmean(raw,0),np.nanstd(raw,0)
+    std[std==0] = 1.
+    x,y = protocol.weather_batches(tr,pred,table)
+    for rows,batch in ((tr,x),(pred,y)):
+        w = np.asarray([[table[k] for k in protocol.history_keys(r)] for r in rows],float)
+        np.testing.assert_allclose((w-mean)/std,batch,rtol=1e-6,atol=1e-6)
+    stripped = {k:table[k] for k in keep}
+    a,b = protocol.weather_batches(tr,pred,stripped)
+    np.testing.assert_array_equal(x,a)
+    np.testing.assert_array_equal(y,b)
+    return dict(training_windows=len(tr),target_windows=len(pred),scale_keys=len(hist))
+
+
+def run(d_root, synthetic=False):
+    sys.path.insert(0,str(d_root.resolve()))
+    from src.forecast import protocol, d2, d2_data, d2_scope
+    from src.weather.history import WeatherHistory, FIELDS
+    require(protocol.ROOT.resolve()==d_root.resolve(), "wrong checkout")
+    require(FIELDS==protocol.WEATHER==("temp","rh","precip_rate","solar_rad"),"field order")
+    groups, train, test, targets = protocol.load_protocol()
+    raw = protocol.read_rows(d_root/"local/weather_all.jsonl")
+    table = protocol.weather_index(raw)
+    weather = WeatherHistory()
+    universe = {k for row in train+test for k in protocol.history_keys(row)}
+    universe |= {(r["fruit_id"],w) for r in train for w in r["target_weeks"] if w}
+    split, sizes, errors = Counter(), Counter(), Counter()
+    fixed = hasattr(d2,"prepare_splits")
+    def choose(fold,keys):
+        if fixed:
+            return d2.prepare_splits(train,test,[fold],keys)[fold]
+        # Pre-fix: emulate approval first, then pass only eligible windows to split_fold.
+        tr = expected(train,[],keys,True)
+        te = expected(test,range(1,11),keys,False)
+        return protocol.split_fold(tr,te,fold)
+    count, summary, refit = 0,[],None
+    with TemporaryDirectory() as td:
+        tmp = Path(td)
+        cohorts = [("ten",universe)]
+        cohorts += [("nine",{k for k in universe if int(k[0].split("_")[0])!=omit})
+                    for omit in range(1,11)]
+        if synthetic:
+            spec = json.loads((d_root/"local/mock_scope.json").read_bytes())
+            require(fixed and spec["mode"]=="smoke","requires repaired D smoke fixture")
+            mock = set(map(tuple,spec["keys"]))
+            require(mock<=universe,"unknown synthetic key")
+            labels = protocol.read_rows(d_root/"protocol/labels_template.jsonl")
+            pins = policy_test(tmp,groups,mock,labels,d2_scope)
+            cohorts.append(("mock",mock))
+            refit = check_refit(protocol,train,targets,table,mock)
+            require(len({r["tree"] for r in expected(test,range(1,11),mock,False)})==9,
+                    "not a nine-tree fixture")
+        for fold, trees in enumerate(groups,1):
+            if fixed:
+                for invalid in (set(),{k for k in universe if int(k[0].split("_")[0]) not in trees},
+                                {k for k in universe if int(k[0].split("_")[0]) in trees}):
+                    try:
+                        choose(fold,invalid)
+                    except ValueError:
+                        continue
+                    raise AssertionError("empty role was accepted")
+                # A missing future training stage must exclude a window even if all history is present.
+                example = next(r for r in train if r["tree"] not in trees)
+                key = example["fruit_id"],next(w for w in example["target_weeks"] if w)
+                reduced = universe-{key}
+                require(choose(fold,reduced)==(expected(train,trees,reduced,True),
+                                               expected(test,trees,reduced,False)),"target permission leak")
+            for tag,keys in cohorts:
+                a,b = expected(train,trees,keys,True),expected(test,trees,keys,False)
+                size = len({r["tree"] for r in a}), len({r["tree"] for r in b})
+                require(not {r["tree"] for r in a} & {r["tree"] for r in b},"tree overlap")
+                if tag!="mock":
+                    sizes[str(size)] += 1
+                try:
+                    tr,te = choose(fold,keys)
+                except ValueError as exc:
+                    errors[str(exc)] += 1
+                    split[tag+"_rejected"] += 1
+                else:
+                    require(tr==a and te==b,"changed row identity/order or membership")
+                    split[tag+"_ok"] += 1
+                original = check_scale(weather,table,a,b,fold,protocol)
+                train_keys = {key for r in a for key in protocol.history_keys(r)}
+                altered = tmp/"altered.jsonl"
+                with altered.open("w",encoding="utf8") as fp:
+                    for row in raw:
+                        if (row["fruit_id"],row["week"]) not in train_keys:
+                            row = dict(row, **{f:987654.0 for f in protocol.WEATHER})
+                        fp.write(json.dumps(row)+"\n")
+                changed = WeatherHistory(altered)
+                alt = changed.fit(a,held_fold=fold)
+                for field in ("mean","std"):
+                    np.testing.assert_array_equal(getattr(alt,field),getattr(original,field))
+                np.testing.assert_array_equal(weather.batch(a,scale=original,held_fold=fold)[0],
+                                              changed.batch(a,scale=alt,held_fold=fold)[0])
+                if tag=="mock":
+                    approved = d2_scope.development_keys(pins,fold,10)
+                    require(train_keys<=approved,"non-training key in standardization")
+                    for rows in (a,b):
+                        x,_ = weather.batch(rows,scale=original,held_fold=fold)
+                        for seed in (17,29,43):
+                            check_shuffle(d2_data,rows,x,seed)
+                            check_variants(d2_data,rows,x,fold,seed,rows is a)
+                    summary.append(dict(fold=fold,train=len(a),held=len(b),tree_counts=size,
+                                        scale_keys=original.n_keys))
+                count += 1
+    return dict(subsets="synthetic permissions only",api="prepare_splits" if fixed else "split_fold",
+                sizes=dict(sizes),split=dict(split),scale_and_perturbation_ok=count,
+                mock=summary,refit_weather=refit,errors=dict(errors))
+
+
+if __name__=="__main__":
+    cli=argparse.ArgumentParser()
+    cli.add_argument("checkout",type=Path)
+    cli.add_argument("--synthetic",action="store_true")
+    cli.add_argument("--out",type=Path)
+    args=cli.parse_args()
+    report=run(args.checkout,args.synthetic)
+    info=json.dumps(report,ensure_ascii=False,indent=2)
+    print(info)
+    if args.out:
+        args.out.write_text(info+"\n",encoding="utf8")
+    if report["errors"]:
+        raise SystemExit(1)

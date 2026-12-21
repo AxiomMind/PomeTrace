@@ -11,7 +11,7 @@ def interval(m, term):
     return f"{mid:.3f} [{lo:.3f}, {hi:.3f}]"
 
 
-def build(src, out):
+def build(src, out, stability=None):
     r, lag, images = load_inputs(src)
     m = r["models"]
     fits = [*m.values(), *lag.values()]
@@ -56,7 +56,7 @@ def build(src, out):
 
 ## 周内与周间差异
 
-仅对同期天气做分解。先计算当周所有有观测值的试标果的气象中位数，作为周间水平。各果实测值减去该中位数得到周内偏差。模型同时纳入这两项。每次移除一周及以该周为前值的配对，独立重新标准化，并将中位数换算到全样本标准差。
+这里先分解同期天气。先计算当周所有有观测值的试标果的气象中位数，作为周间水平。各果实测值减去该中位数得到周内偏差。模型同时纳入这两项。每次移除一周及以该周为前值的配对，独立重新标准化，并将中位数换算到全样本标准差。
 
 | 因子 | 完整果数及配对 | 完整序列周间 / 周内中位数 | 删周周间范围 | 删周周内范围 | 可估计次数 |
 |---|---:|---:|---:|---:|---:|""")
@@ -73,7 +73,7 @@ def build(src, out):
     if missing:
         lines.append(f"\n剔除第 {missing} 周时（每次仅删一周），第 9 周不再作为响应周参与拟合。它是第 2 至 14 周中唯一降水率中位数非零的周，因此周间项变为常数，无法估计完整分解模型，记为 NA。")
     if m["rh_5"]["intervals"]["between"][2]<0 and m["rh_5"]["intervals"]["within"][0]<0<m["rh_5"]["intervals"]["within"][2]:
-        lines.append("\n在同期分解中，相对湿度的周间系数区间低于零，周内偏差系数区间覆盖零。该分解没有检验滞后湿度的周间和周内差异，也不足以给单颗果实划定湿度风险阈值。")
+        lines.append("\n在同期分解中，相对湿度的周间系数区间低于零，周内偏差系数区间覆盖零。单凭同期分解无法给单颗果实划定湿度风险阈值。")
     lines.append("""
 ![完整序列和逐周剔除](sensitivity.png)
 
@@ -91,7 +91,7 @@ def build(src, out):
     lines.append(f"""
 ## 采样和适用范围
 
-固定系数采用 Normal(0, 0.75)，树、果实随机截距的尺度为 HalfNormal(0.5)。切点中心采用 Normal(0, 1.5)，半间距采用 LogNormal(0, 0.5)。PyMC 建模，NUTS 四链，目标接受率 0.93，每链预热 800 次、保留 1,200 次。诊断未达标时加长至 1,600 和 3,600 次。主流程 {len(m)} 组可估计，{len(r['unavailable'])} 组不可估计。含追加检查共 {len(fits)} 组有效拟合，其中 {sum('initial' in v for v in fits)} 组加长。最终最大 R-hat 为 {max(d['rhat_max'] for d in diags):.6f}，最小 bulk / tail ESS 为 {min(d['ess_bulk_min'] for d in diags):.1f} / {min(d['ess_tail_min'] for d in diags):.1f}，无发散。
+固定系数采用 Normal(0, 0.75)，树、果实随机截距的尺度为 HalfNormal(0.5)。切点中心采用 Normal(0, 1.5)，半间距采用 LogNormal(0, 0.5)。PyMC 建模，NUTS 四链，目标接受率 0.93，每链预热 800 次、保留 1,200 次。诊断未达标时加长至 1,600 和 3,600 次。主流程 {len(m)} 组可估计，{len(r['unavailable'])} 组不可估计。计入先前两项探索性滞后检查后共 {len(fits)} 组有效拟合，其中 {sum('initial' in v for v in fits)} 组加长。最终最大 R-hat 为 {max(d['rhat_max'] for d in diags):.6f}，最小 bulk / tail ESS 为 {min(d['ess_bulk_min'] for d in diags):.1f} / {min(d['ess_tail_min'] for d in diags):.1f}，无发散。
 
 主流程可估计设计中，标准化自变量的最大绝对相关系数为 {max(v["design"]["max_abs_r"] for v in m.values()):.3f}，最大条件数为 {max(v["design"]["condition"] for v in m.values()):.3f}。同期降水率只有 {m['precip_rate_3']['varying_weeks']} 个响应周存在周内差异，分解结果需谨慎解读。
 
@@ -100,6 +100,19 @@ def build(src, out):
 ## 预测增益待核验
 
 事后面板仅用于关联分析。预测增益须另取 D 的正式留出结果，在相同树折、果周和有效标签上，比较视觉加周次与再加入天气的四步 Macro-F1，并按树配对重采样。同周打乱天气仅检验周内匹配信息。未获得正式回测前不报告增益。""")
+    if stability is not None:
+        from . import supplement
+        from .extra_plots import render_figures
+        full,short = supplement.load(src,stability,r)
+        addition = supplement.render(full,short)
+        lines[-1] = lines[-1].replace("## 预测增益待核验",addition+"\n## 预测增益待核验")
+        lines.append("""
+第 10 周末只能使用第 8、9、10 周相应照片的气温、相对湿度、降水率和太阳辐射。每折只用许可过滤后的训练历史果周估计均值和标准差，重叠窗口中的同一果周计一次。第 11 至 14 周实测天气排除在预测输入之外。
+
+保留原五折树分组，按实际留出树和各跨度有效标签统计。先在相同留出果实上平均三个种子的类别概率，再分类。主对照为加入气象与仅用视觉和周次的 Macro-F1 之差。另比较同周打乱气象，从全部实际留出树中整树有放回抽样 5,000 次，按跨度另报有有效标签的树数和仅抽取这些树的敏感性区间。缺类时三分类宏平均值记为缺失。模拟运行仅检查上述流程，不计入本报告的真实结果。""")
+        images.update(render_figures(full,short))
+        images["effect-details.csv"] = supplement.estimates(full,short)
+        lines[0] = lines[0].replace("**主要发现**","**首轮审定样本分析 · 待完成最终分期核对与正式回测**\n\n**主要发现**")
     files = {"task2.md": ("\n".join(lines)+"\n").encode("utf8"), **images}
     out.mkdir(exist_ok=True, parents=True)
     for name, raw in files.items():
@@ -112,4 +125,6 @@ def build(src, out):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("source", type=Path)
-    build(parser.parse_args().source, Path("final"))
+    parser.add_argument("--stability",type=Path)
+    args = parser.parse_args()
+    build(args.source,Path("final"),args.stability)
