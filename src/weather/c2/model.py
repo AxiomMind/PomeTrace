@@ -1,4 +1,4 @@
-"""One PyMC graph reused for different pilot designs. Each NUTS fit starts afresh."""
+"""One PyMC graph reused for matched panel designs. Each NUTS fit starts afresh."""
 import arviz as az
 import numpy as np
 import nutpie
@@ -10,8 +10,11 @@ from .data import design
 
 def inputs(p, x):
     # Zero columns have independent, prior-only coefficients; omit them from output.
-    if p.empty or p.tree.nunique() > 10 or p.fruit.nunique() > 20:
-        raise ValueError("超出试标模型的树或果实容量")
+    if (x.ndim != 2 or x.shape[0] != len(p) or not 1 <= x.shape[1] <= 4
+            or not np.isfinite(x).all()):
+        raise ValueError("设计矩阵形状或取值错误")
+    if p.empty or not p.tree.isin(range(1,11)).all() or p.tree.nunique() > 10:
+        raise ValueError("面板为空或超过 10 棵协议树")
     if not p.stage.isin([0, 1, 2]).all() or not p.stage_lag.isin([0, 1, 2]).all():
         raise ValueError("阶段编码错误，不能截断为整数")
     if p.fruit.isna().any() or p.tree.isna().any() or (p.groupby("fruit").tree.nunique() != 1).any():
@@ -24,12 +27,14 @@ def inputs(p, x):
 
 def compile_model(p):
     arrays = inputs(p, np.zeros((len(p), 4)))
+    # Preserve the 20-fruit pilot graph. A larger panel needs one index per fruit.
+    capacity = max(20, p.fruit.nunique())
     with pm.Model() as model:
         data = {name: pm.Data(name, v) for name, v in arrays.items()}
         beta = pm.Normal("beta", 0, .75, shape=4)
         # Noncentred intercepts. Fruit IDs already contain the tree number.
         tree = pm.HalfNormal("sd_tree", .5) * pm.Normal("z_tree", 0, 1, shape=10)
-        fruit = pm.HalfNormal("sd_fruit", .5) * pm.Normal("z_fruit", 0, 1, shape=20)
+        fruit = pm.HalfNormal("sd_fruit", .5) * pm.Normal("z_fruit", 0, 1, shape=capacity)
         eta = pt.dot(data["X"], beta) + tree[data["ti"]] + fruit[data["fi"]]
         mid = pm.Normal("mid", 0, 1.5)
         half = pm.LogNormal("half", 0, .5)
