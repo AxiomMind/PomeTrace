@@ -1,0 +1,248 @@
+"""Read-only B3 checks. No training, workbook generation, or approvals."""
+from __future__ import annotations
+
+import argparse
+from hashlib import sha256
+from io import BytesIO
+from itertools import product
+import json
+from pathlib import Path
+import re
+
+from openpyxl import load_workbook
+
+if __package__:
+    from . import b3
+else:
+    import b3
+
+ROOT = Path(__file__).resolve().parents[2]
+check = b3.require
+SEEDS = (17, 29, 43)
+FLAGS = {"no_residual": (False, True), "no_scratch": (True, False), "full": (True, True)}
+FILES = ("labels_template.jsonl", "folds.json", "issues.jsonl")
+CONTROL = ("training_keys_sha256", "a2_sha256", "common_config_sha256")
+KEYS = ("fruit_id", "week", "fold", "stage", "scratch")
+
+
+def digest(data):
+    return sha256(data).hexdigest()
+
+
+def reject_number(s):
+    raise ValueError(f"非法数字 {s}")
+
+
+def read_json(raw):
+    return json.loads(raw, object_pairs_hook=b3.unique, parse_constant=reject_number)
+
+
+def checked(raw, pin):
+    check(digest(raw) == pin, "原始字节摘要不符")
+    return read_json(raw)
+
+
+def rows_sha(rows):
+    """Canonical per-fold predictions or full truth, invariant to input order."""
+    data = [[r[k] for k in KEYS] for r in sorted(rows, key=b3.key)]
+    return digest(json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+
+
+def protocol(root=ROOT):
+    directory = root / "protocol"
+    data = {f: (directory / f).read_bytes() for f in FILES}
+    groups = read_json(data["folds.json"])
+    check(isinstance(groups, list) and len(groups) == 5
+          and all(isinstance(g, list) and len(g) == 2 for g in groups)
+          and all(type(t) is int for g in groups for t in g)
+          and sorted(sum(groups, [])) == list(range(1, 11)), "五折异常")
+    keys = set(b3.index(read_json(line) for line in data[FILES[0]].splitlines()))
+    issues = [read_json(line) for line in data["issues.jsonl"].splitlines()]
+    damaged = [b3.key(r) for r in issues if r["issue"].startswith("解码失败")]
+    check(len(keys) == 2656 and len(damaged) == len(set(damaged)) == 3
+          and keys.isdisjoint(damaged), "可读范围或解码失败范围与本轮冻结不符")
+    return keys, groups, set(damaged), {k: digest(v) for k, v in data.items()}
+
+
+def approved(d, schema, purpose):
+    check(d.get("schema") == schema and d.get("purpose") == purpose
+          and d.get("approved") is True and d.get("synthetic") is False, "未核准、模拟或用途错误")
+
+
+def validate_cards(cards, docs, groups):
+    """Check 45 declared runs against the actual per-fold prediction arrays."""
+    todo = set(product(SEEDS, range(1, 6), FLAGS))
+    check(isinstance(cards, list) and len(cards) == len(todo), "需要 45 条运行记录")
+    bases, residuals = {}, {}
+    for row in cards:
+        seed, f, v = row["seed"], row["fold"], row["variant"]
+        check(type(seed) is type(f) is int and isinstance(v, str)
+              and (seed, f, v) in todo, "重复或非法种子、折、对照")
+        todo.remove((seed, f, v))
+        check(row["residual"] is FLAGS[v][0] and row["scratch_supervision"] is FLAGS[v][1],
+              "消融开关与组名不符")
+        check(row["threshold_source"] == "inner_train"
+              and type(row["last_fit_week"]) is int and 1 <= row["last_fit_week"] <= 10,
+              "须在训练折内部定阈值，建模周不得超过第十周")
+        trees = row["training_trees"]
+        check(isinstance(trees, list) and trees and all(type(t) is int for t in trees)
+              and len(trees) == len(set(trees))
+              and set(trees) <= set(range(1, 11)) - set(groups[f-1]), "训练树为空、越界、重复或含留出树")
+        for name in CONTROL + (("b2_sha256",) if row["residual"] else ()):
+            check(isinstance(row[name], str) and re.fullmatch(r"[a-f0-9]{64}", row[name]),
+                  "上游摘要格式错误")
+        base = (sorted(trees), row["last_fit_week"], *(row[k] for k in CONTROL))
+        check(bases.setdefault(f, base) == base, "同折各组或各种子的训练键、配置或 A2 版本不同")
+        if row["residual"]:
+            check(residuals.setdefault((seed, f), row["b2_sha256"]) == row["b2_sha256"],
+                  "同折同种子使用了不同残差")
+        else:
+            check(row["b2_sha256"] is None, "去残差组仍绑定残差")
+        rows = [r for r in docs[seed]["predictions"][v] if r["fold"] == f]
+        check(rows_sha(rows) == row["predictions_sha256"], "折内预测与运行记录不匹配")
+
+
+def stage_stats(pairs):
+    labels = []
+    for s in range(3):
+        n = sum(y["stage"] == s for y, _ in pairs)
+        pred = sum(p["stage"] == s for _, p in pairs)
+        tp = sum(y["stage"] == p["stage"] == s for y, p in pairs)
+        labels.append(dict(support=n, predicted=pred, tp=tp, f1=2*tp/(n+pred) if n else None))
+    return dict(classes=labels, macro_f1=(sum(c["f1"] for c in labels) / 3
+                                        if all(c["support"] for c in labels) else None),
+                mae=sum(abs(y["stage"]-p["stage"]) for y, p in pairs) / len(pairs) if pairs else None)
+
+
+def differences(full, baseline):
+    def values(metrics):
+        scratch = metrics["scratch"]
+        return dict(macro_f1=metrics["macro_f1"], mae=metrics["mae"],
+                    scratch_f1=scratch["f1"]["value"] if scratch else None,
+                    **{x: metrics[x]["value"] for x in
+                       ("disease_fp_on_pure", "disease_miss_on_mixed", "early_recall")})
+
+    a, b = values(full), values(baseline)
+    return {k: None if a[k] is None or b[k] is None else a[k] - b[k] for k in a}
+
+
+def score_seed(doc, allowed, groups):
+    result = b3.compare(doc["truth"], doc["predictions"], allowed, groups)
+    truth = b3.index(doc["truth"])
+    views = {"pooled": list(truth)}
+    for f, trees in enumerate(groups, 1):
+        views[f"fold_{f}"] = [k for k in truth if truth[k]["fold"] == f]
+        for t in trees:
+            views[f"tree_{t}"] = [k for k in truth if k[0].startswith(f"{t}_")]
+    preds = {v: b3.index(doc["predictions"][v]) for v in FLAGS}
+    out = {}
+    for name, keys in views.items():
+        metrics = {}
+        for v in FLAGS:
+            pairs = [(truth[k], preds[v][k]) for k in keys]
+            if name == "pooled":
+                score = result[v]["pooled"]
+            elif name.startswith("fold_"):
+                score = result[v]["by_fold"][name[5:]]
+            else:
+                score = b3.score(pairs, v != "no_scratch")
+            metrics[v] = {**score, **stage_stats(pairs)}
+        delta = {v: differences(metrics["full"], metrics[v]) for v in FLAGS if v != "full"}
+        out[name] = dict(metrics=metrics, full_minus=delta)
+    return out
+
+
+def bundle(rows, docs, truth_pin, scope):
+    allowed, groups, _, pins = scope
+    check(set(docs) == set(SEEDS), "种子不全")
+    for seed, d in docs.items():
+        check(type(d["seed"]) is int and d["seed"] == seed, "种子文件错配")
+        check(d["protocol_sha256"] == pins[FILES[0]] and d["folds_sha256"] == pins[FILES[1]],
+              "协议或划分版本不匹配")
+        check(rows_sha(d["truth"]) == truth_pin, "审定真值或评分子集不匹配")
+    validate_cards(rows, docs, groups)
+    return {s: score_seed(docs[s], allowed, groups) for s in SEEDS}
+
+
+def evaluate(path, pin, scope):
+    manifest = checked(path.read_bytes(), pin)
+    approved(manifest, "b3-paired-v1", "evaluation")
+    files = manifest["inputs_sha256"]
+    check(isinstance(files, dict) and set(files) == {str(s) for s in SEEDS}, "需要三个独立种子文件")
+    docs = {}
+    for s in SEEDS:
+        raw = path.with_name(f"evaluation-{s}.json").read_bytes()
+        docs[s] = checked(raw, files[str(s)])
+        approved(docs[s], "b3-v1", "evaluation")
+    return bundle(manifest["runs"], docs, manifest["truth_sha256"], scope)
+
+
+def sheet(raw, header):
+    book = load_workbook(BytesIO(raw), read_only=True, data_only=False)
+    try:
+        check(len(book.sheetnames) == len(book.worksheets) == 1
+              and book.active is not None and book.active.sheet_state == "visible", "须为单一可见工作表")
+        book.active.reset_dimensions()
+        it = book.active.values
+        check(next(it, None) == header, "表头或列数不符")
+        result = {}
+        for row in it:
+            check(len(row) == len(header), "数据列数越界或缺失")
+            k = b3.key(dict(week=row[0], fruit_id=row[1]))
+            check(k not in result, "工作簿果周重复")
+            result[k] = row[2] if len(header) == 3 else True
+        return result
+    finally:
+        book.close()
+
+
+def crosscheck(data, scope, a_raw, b_raw):
+    allowed, _, damaged, pins = scope
+    check(data["protocol_sha256"] == pins[FILES[0]] and digest(a_raw) == data["result1_sha256"],
+          "A 表或交付协议版本不符")
+    recovered = data.get("recovered", [])
+    check(isinstance(recovered, list), "恢复项必须为数组")
+    if recovered:
+        extra = set(b3.index(recovered))
+        check(extra <= damaged and data["issues_sha256"] == pins[FILES[2]], "恢复项或来源错误")
+        allowed = allowed | extra
+    a, b = sheet(a_raw, (*b3.COLUMNS, "果实阶段")), sheet(b_raw, b3.COLUMNS)
+    target = b3.index(data["rows"])
+    check(set(a) == set(target) == allowed and all(s in b3.STAGES for s in a.values()),
+          "任务一或划痕源记录未完全覆盖，或有未决阶段")
+    check(all(type(r["scratch"]) is int and r["scratch"] in (0, 1) for r in target.values()),
+          "缺失或未决划痕")
+    positive = {k for k, r in target.items() if r["scratch"]}
+    check(set(b) == positive, "任务四与核准阳性不一致，需核对混合病例、漏项及误增")
+    mixed = sum(a[k] != b3.STAGES[0] for k in b)
+    return dict(coverage=len(a), positive=len(b), mixed=mixed, pure=len(b)-mixed,
+                recovered=len(recovered), result1_sha256=digest(a_raw), result4_sha256=digest(b_raw))
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    modes = cli.add_subparsers(dest="mode", required=True)
+    modes.add_parser("status")
+    for purpose in ("evaluation", "delivery"):
+        sub = modes.add_parser(purpose)
+        sub.add_argument("input", type=Path)
+        sub.add_argument("sha256")
+        if purpose == "delivery":
+            sub.add_argument("result1", type=Path)
+            sub.add_argument("result4", type=Path)
+    args = cli.parse_args()
+    scope = protocol()
+    if args.mode == "status":
+        keys, groups, damaged, pins = scope
+        return dict(mode="protocol-only", keys=len(keys), fruits=len({f for f, _ in keys}),
+                    folds=[sum(int(f.split("_")[0]) in g for f, _ in keys) for g in groups],
+                    decode_failures=len(damaged), sha256=pins)
+    if args.mode == "evaluation":
+        return evaluate(args.input, args.sha256, scope)
+    d = checked(args.input.read_bytes(), args.sha256)
+    approved(d, "b3-v1", "delivery")
+    return crosscheck(d, scope, args.result1.read_bytes(), args.result4.read_bytes())
+
+
+if __name__ == "__main__":
+    print(json.dumps(main(), ensure_ascii=False, indent=2, allow_nan=False))

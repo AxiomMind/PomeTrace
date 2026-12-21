@@ -1,0 +1,212 @@
+"""Invented keys, in-memory workbooks. No real labels, outputs or approvals."""
+from copy import deepcopy
+from io import BytesIO
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from openpyxl import Workbook
+
+if __package__:
+    from . import b3_preflight as p
+else:
+    import b3_preflight as p
+
+GROUPS = [[1, 2], [3, 4], [5, 6], [7, 8], [9, 10]]
+PINS = dict(zip(p.FILES, ("a"*64, "b"*64, "c"*64)))
+EXTRA = dict(fruit_id="6_99998", week="week_07")
+
+
+def book(header, rows):
+    wb = Workbook()
+    wb.active.append(header)
+    for row in rows:
+        wb.active.append(row)
+    buf = BytesIO()
+    wb.save(buf)
+    wb.close()
+    return buf.getvalue()
+
+
+class Synthetic(unittest.TestCase):
+    def setUp(self):
+        t = [dict(fruit_id=f"{g[0]}_99999", week="week_03", fold=i, stage=s, scratch=h,
+                  reviewed=True, evaluation_allowed=True)
+             for i, (g, (s, h)) in enumerate(zip(GROUPS, [(0,1), (1,1), (2,0), (0,0), (1,0)]), 1)]
+        self.t = t
+        self.scope = set(p.b3.index(t)), GROUPS, {p.b3.key(EXTRA)}, PINS
+        self.docs, self.cards = {}, []
+        for seed in p.SEEDS:
+            predictions = {}
+            for variant, (residual, scratch) in p.FLAGS.items():
+                pred = [{k: r[k] for k in p.KEYS} for r in t]
+                if not scratch:
+                    for r in pred:
+                        r["scratch"] = None
+                if not residual:
+                    pred[0]["stage"] = 1
+                predictions[variant] = pred
+                for row in pred:
+                    f = row["fold"]
+                    self.cards.append(dict(seed=seed, fold=f, variant=variant,
+                        residual=residual, scratch_supervision=scratch, last_fit_week=9,
+                        training_trees=sorted(set(range(1,11))-set(GROUPS[f-1])),
+                        threshold_source="inner_train", a2_sha256="d"*64,
+                        b2_sha256="e"*64 if residual else None, common_config_sha256="f"*64,
+                        training_keys_sha256="1"*64, predictions_sha256=p.rows_sha([row])))
+            self.docs[seed] = dict(seed=seed, truth=deepcopy(t), predictions=predictions,
+                                   protocol_sha256="a"*64, folds_sha256="b"*64)
+        self.a = [(r["week"], r["fruit_id"], p.b3.STAGES[r["stage"]]) for r in t]
+        self.b = [row[:2] for row in self.a[:2]]
+
+    def run_bundle(self):
+        return p.bundle(self.cards, self.docs, p.rows_sha(self.t), self.scope)
+
+    def compare(self, a, b, **overrides):
+        raw = book((*p.b3.COLUMNS, "果实阶段"), a)
+        d = dict(protocol_sha256="a"*64, result1_sha256=p.digest(raw), rows=self.t)
+        d.update(overrides)
+        return p.crosscheck(d, self.scope, raw, book(p.b3.COLUMNS, b))
+
+    def test_pairs_not_pooled_across_seeds(self):
+        self.docs[17]["truth"].reverse()
+        self.docs[29]["predictions"]["no_scratch"].reverse()
+        scores = self.run_bundle()
+        self.assertEqual(len(scores), 3)
+        for panels in scores.values():
+            full = panels["pooled"]["metrics"]["full"]
+            self.assertEqual((full["n"], full["macro_f1"], full["mae"]), (5,1,0))
+            self.assertEqual(panels["pooled"]["full_minus"]["no_residual"]["disease_fp_on_pure"], -1)
+            self.assertIsNone(panels["pooled"]["full_minus"]["no_scratch"]["scratch_f1"])
+            self.assertIsNone(panels["tree_2"]["metrics"]["full"]["mae"])
+            self.assertIsNone(panels["fold_1"]["metrics"]["full"]["macro_f1"])
+
+    def test_missing_duplicated(self):
+        for cards in (self.cards[:-1], self.cards + [self.cards[0]], self.cards[:-1] + self.cards[:1]):
+            with self.assertRaises(ValueError):
+                p.validate_cards(cards, self.docs, GROUPS)
+
+    def test_local_protocol_only(self):
+        keys = [dict(fruit_id=f"{i % 10 + 1}_{90000 + i}", week=f"week_{week:02d}")
+                for i in range(216) for week in range(1, 14 if i < 64 else 13)]
+        failures = [dict(k, week="week_14", issue="解码失败") for k in keys[::1000]]
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            directory = root / "protocol"
+            directory.mkdir()
+            for name, rows in [(p.FILES[0], keys), (p.FILES[2], failures)]:
+                (directory / name).write_bytes(b"\n".join(json.dumps(r).encode() for r in rows))
+            folds = directory / p.FILES[1]
+            folds.write_bytes(json.dumps(GROUPS).encode())
+            allowed, groups, damaged, pins = p.protocol(root)
+            self.assertEqual((len(allowed), len(damaged), groups), (2656, 3, GROUPS))
+            self.assertEqual(pins[p.FILES[1]], p.digest(folds.read_bytes()))
+            folds.write_bytes(json.dumps([[True, 2], *GROUPS[1:]]).encode())
+            with self.assertRaises(ValueError):
+                p.protocol(root)
+
+    def test_manifest_and_seed_files(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "paired.json"
+            files = {}
+            for seed, doc in self.docs.items():
+                raw = json.dumps(dict(doc, schema="b3-v1", purpose="evaluation",
+                                      approved=True, synthetic=False)).encode()
+                path.with_name(f"evaluation-{seed}.json").write_bytes(raw)
+                files[str(seed)] = p.digest(raw)
+            raw = json.dumps(dict(schema="b3-paired-v1", purpose="evaluation", approved=True,
+                                  synthetic=False, inputs_sha256=files, truth_sha256=p.rows_sha(self.t),
+                                  runs=self.cards)).encode()
+            path.write_bytes(raw)
+            self.assertEqual(p.evaluate(path, p.digest(raw), self.scope), self.run_bundle())
+            with self.assertRaises(ValueError):
+                p.evaluate(path, "0" * 64, self.scope)
+            seed_path = path.with_name("evaluation-17.json")
+            seed_path.write_bytes(seed_path.read_bytes() + b"\n")
+            with self.assertRaises(ValueError):
+                p.evaluate(path, p.digest(raw), self.scope)
+
+    def test_extra_sheet_or_formula(self):
+        wb = Workbook()
+        wb.active.append(p.b3.COLUMNS)
+        wb.create_sheet("extra").sheet_state = "hidden"
+        raw = BytesIO()
+        wb.save(raw)
+        wb.close()
+        with self.assertRaises(ValueError):
+            p.sheet(raw.getvalue(), p.b3.COLUMNS)
+        with self.assertRaises(ValueError):
+            self.compare([(*self.a[0][:2], '="健康期"'), *self.a[1:]], self.b)
+
+    def test_leak_and_config_drift(self):
+        for field, value in [("fold", True), ("training_trees",[1]), ("last_fit_week",11),
+                             ("threshold_source","outer"), ("a2_sha256","2"*64),
+                             ("training_keys_sha256","2"*64), ("common_config_sha256","2"*64),
+                             ("residual",True), ("b2_sha256","2"*64), ("scratch_supervision",False)]:
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                p.validate_cards([dict(self.cards[0], **{field:value})]+self.cards[1:], self.docs, GROUPS)
+
+    def test_residual_drift(self):
+        self.cards[-1]["b2_sha256"] = "3"*64
+        with self.assertRaises(ValueError):
+            self.run_bundle()
+
+    def test_seed_drift(self):
+        self.docs[43]["seed"] = 17
+        with self.assertRaises(ValueError):
+            self.run_bundle()
+
+    def test_truth_or_scope_drift(self):
+        self.docs[29]["truth"].pop()
+        with self.assertRaises(ValueError):
+            self.run_bundle()
+
+    def test_wrong_prediction_binding(self):
+        self.docs[17]["predictions"]["full"][0]["scratch"] = 0
+        with self.assertRaises(ValueError):
+            self.run_bundle()
+
+    def test_truth_without_approval(self):
+        self.docs[17]["truth"][0]["reviewed"] = False
+        with self.assertRaises(ValueError):
+            self.run_bundle()
+
+    def test_untrusted_bytes(self):
+        with self.assertRaises(ValueError):
+            p.checked(b'{}',"0"*64)
+        for payload in (b'{"x":1,"x":2}', b'{"x":NaN}'):
+            with self.assertRaises(ValueError):
+                p.checked(payload, p.digest(payload))
+        with self.assertRaises(ValueError):
+            p.approved(dict(schema="b3-v1", purpose="delivery", approved=False, synthetic=True),
+                       "b3-v1","delivery")
+
+    def test_mixed_retained(self):
+        result = self.compare(self.a, self.b[::-1])
+        self.assertEqual([result[k] for k in ("coverage","positive","mixed","pure")], [5,2,1,1])
+
+    def test_mixed_missing_or_extra_or_dupe(self):
+        for bad in (self.b[:1], self.b+[self.a[2][:2]], self.b*2, self.b+[("week_07","1_99",1)]):
+            with self.assertRaises(ValueError):
+                self.compare(self.a, bad)
+
+    def test_wrong_a_version_or_keys_or_stage(self):
+        with self.assertRaises(ValueError):
+            self.compare(self.a, self.b, result1_sha256="0"*64)
+        with self.assertRaises(ValueError):
+            self.compare(self.a[:-1], self.b)
+        with self.assertRaises(ValueError):
+            self.compare([self.a[0][:2]+("待定",)] + self.a[1:], self.b)
+
+    def test_verified_recovery_only(self):
+        more = self.a + [(EXTRA["week"], EXTRA["fruit_id"], p.b3.STAGES[1])]
+        payload = dict(rows=self.t + [dict(EXTRA, scratch=1)], issues_sha256="c"*64)
+        b = self.b + [more[-1][:2]]
+        self.assertEqual(self.compare(more, b, recovered=[EXTRA], **payload)["mixed"], 2)
+        with self.assertRaises(ValueError):
+            self.compare(more,b,recovered=[dict(EXTRA,week="week_08")],**payload)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
