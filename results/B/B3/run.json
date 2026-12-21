@@ -1,13 +1,23 @@
 {
   "task": "B3",
-  "commit": "3dd549e2cd6f33e7e8d85e5ec744cd8cd636f9de",
+  "commit": "4792a786f9e65edf344e4dfd65864d129c210d37",
   "command": "python -m unittest discover -s src/defects -p \"test_*.py\" && python -m src.defects.b3_preflight status",
   "environment": "Python 3.11.18, openpyxl 3.1.5, CPU, no weights",
   "split": "计数用例每折 1 个虚构果周，配对用例模拟 5 折、3 个种子、3 组。另在本地只读核查冻结协议，未加载真实标签或折外预测。",
   "seed": 0,
   "metrics": {
-    "unit_tests": 30,
-    "passed": 30,
+    "unit_tests": 33,
+    "passed": 33,
+    "synthetic_sheet_check": {
+      "a3_commit": "6a753745e4886cc9256361fb389294ba387e6ad5",
+      "matched_keys": 2656,
+      "positive": 532,
+      "pure": 178,
+      "mixed": 354,
+      "recovered": 0,
+      "empty_fold_rejected": true,
+      "marked_sheet_rejected_for_delivery": true
+    },
     "protocol_only": {
       "fruits": 216,
       "readable_fruit_weeks": 2656,
