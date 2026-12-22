@@ -12,6 +12,7 @@ from tempfile import TemporaryDirectory
 import numpy as np
 
 from .bridge import _check_source, _check_versions, _read_verified, d2_frame
+from .refit import BANK_SEED
 from .subspace import fingerprint, parse_json, require, tree, valid_sha, week_number
 
 
@@ -90,7 +91,7 @@ def _plan(scope, entries, banks, windows, synthetic, index_sha256):
                 "正常库混入查询树、留出树或目标果")
         if not synthetic:
             require(valid_sha(a.get("plan_sha256")) and valid_sha(a.get("labels_sha256"))
-                    and a["seed"] in (17, 29, 43) and a.get("index_sha256") == index_sha256
+                    and a["seed"] == BANK_SEED and a.get("index_sha256") == index_sha256
                     and a.get("windows_sha256") == windows_sha256
                     and a.get("residual_export_allowed") is True
                     and "excluded_tree" in a and a["excluded_tree"] == (None if held else tree(f))

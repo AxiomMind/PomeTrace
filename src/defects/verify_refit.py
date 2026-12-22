@@ -6,8 +6,8 @@ import re
 
 import numpy as np
 
-from .refit import (APPROVALS, _checked, _check_use, _exclusions_pin, _groups, _normal_masks,
-                    _week)
+from .refit import (APPROVALS, BANK_GROUPING, _checked, _check_sampling, _check_use,
+                    _exclusions_pin, _groups, _normal_masks, _week)
 from .subspace import Scope, fingerprint, parse_json, require, tree, valid_sha, week_number
 
 
@@ -45,6 +45,35 @@ def _grants(rows, real, windows, targets, normal):
     return sources
 
 
+def _audit_groups(windows, audit, real):
+    if audit.get("grouping") == BANK_GROUPING:
+        return _groups(windows)
+    # Historical simulation only. Its W10 queries shared one bank across all trees.
+    require(not real and "grouping" not in audit, "Missing query-tree grouping")
+    groups = _groups((f, t) for f, t in windows if t != 10)
+    groups[10, None] = [f for f, t in windows if t == 10]
+    return groups
+
+
+def _verify_sampling(members, sources, normal, meta, record):
+    """Replay the order and random draw, without loading any original patch vectors."""
+    lengths = {}
+    for f, w in members:
+        count = sources[f, w].get("valid_patches")
+        blocked = normal[f, w]
+        require(type(count) is int and len(blocked) < count <= 5*1024
+                and all(i < count for i in blocked), "Invalid quality exclusion")
+        lengths.setdefault(f, []).append(count - len(blocked))
+    n = min(meta["per_fruit"], min(map(sum, lengths.values())))
+    require(record["per_fruit"] == n, "Sampling count does not reflect exclusions")
+    rng = np.random.default_rng(meta["seed"])
+    indices = []
+    for f, sizes in lengths.items():
+        chosen = np.sort(rng.choice(sum(sizes), size=n, replace=False))
+        indices.append((f, sizes, chosen.tolist()))
+    require(record["selection_sha256"] == fingerprint(indices), "Sampling digest mismatch")
+
+
 def verify_refit(root, manifest_sha256):
     root = Path(root)
     meta = parse_json(_checked(root / "manifest.json", manifest_sha256))
@@ -56,13 +85,14 @@ def verify_refit(root, manifest_sha256):
             and meta["final_variant"] == "full" and meta["synthetic_bank"] is (not real)
             and meta.get("normal_bank_allowed", False) is real
             and valid_sha(meta.get("index_sha256"))
-            and type(meta.get("seed")) is int and meta["seed"] >= 0
             and all(meta.get(k) is real for k in APPROVALS), "Invalid version or approvals")
+    _check_sampling(meta, real)
     audit = parse_json(_checked(root / "refit_audit.json", meta["refit_audit_sha256"]))
     frames, banks = audit["frames"], audit["banks"]
     windows = _inventory(root, frames)
     targets = frozenset(f for f, t in windows if t == 10)
-    require(len(targets) == meta["prediction_windows"] == 17
+    require(type(meta["prediction_windows"]) is int and type(meta["refit_windows"]) is int
+            and len(targets) == meta["prediction_windows"] == 17
             and len(windows)-17 == meta["refit_windows"] > 0, "Incorrect cohort sizes")
     pins = meta["policies"]
     require(set(pins) == {"original.json", "candidate.json"}, "Invalid policies")
@@ -73,31 +103,30 @@ def verify_refit(root, manifest_sha256):
     scope = Scope(0, 10, meta["config_sha256"], frozenset(), targets, allowed[0] & allowed[1])
     normal = _normal_masks(_checked(root / "train.jsonl", meta["labels_sha256"]), scope, real)
     # Prior synthetic bundles had no permissions or per-patch quality overrides.
-    legacy = (not real and "sources" not in audit and not any(normal.values())
+    legacy = (not real and "grouping" not in audit and "sources" not in audit and not any(normal.values())
               and all("exclusions_sha256" not in info["audit"] for info in banks.values()))
     sources = {} if legacy else _grants(audit.get("sources", []), real, windows, targets, normal)
+    groups = _audit_groups(windows, audit, real)
+    require(len(banks) == len(groups), "Missing or extra query-tree bank")
     used = set()
-    for (t, held), fruits in _groups(windows).items():
+    for (t, held), fruits in groups.items():
         inference = t == 10
         members = sorted([f, w] for f, w in normal if tree(f) != held and week_number(w) <= t-2)
         bank = frames[f"fold_0/{_week(t)}/{fruits[0]}__{_week(t)}.npz"]["bank_sha256"]
-        require(bank in banks and members and banks[bank]["members"] == members, "Wrong bank members")
+        require(bank in banks and bank not in used and members
+                and banks[bank]["members"] == members, "Wrong or reused bank members")
         used.add(bank)
         a = banks[bank]["audit"]
+        require(type(a.get("excluded_tree")) is type(held)
+                and all(type(a.get(k)) is int for k in
+                        ("fold", "origin", "seed", "rank", "count", "per_fruit", "fruits",
+                         "frames", "through", "normal_max_week")), "Invalid bank metadata")
         if not legacy:
             require(a.get("index_sha256") == meta["index_sha256"]
                     and a.get("labels_sha256") == meta["labels_sha256"]
                     and a.get("exclusions_sha256") == _exclusions_pin(members, normal),
                     "Unbound source, labels or patch exclusions")
-            remaining = {}
-            for f, w in members:
-                count = sources[f, w].get("valid_patches")
-                blocked = normal[f, w]
-                require(type(count) is int and len(blocked) < count <= 5*1024
-                        and all(i < count for i in blocked), "Invalid quality exclusion")
-                remaining[f] = remaining.get(f, 0) + count - len(blocked)
-            require(a["per_fruit"] == min(meta["per_fruit"], min(remaining.values())),
-                    "Sampling count does not reflect exclusions")
+            _verify_sampling(members, sources, normal, meta, a)
         allowlist = fingerprint([0, 10, a["groups_sha256"], meta["a1_sha256"], sorted(pins.values())])
         require(fingerprint(a) == bank and a["fold"] == 0 and a["origin"] == t
                 and a["seed"] == meta["seed"] and a["rank"] == meta["rank"] < a["count"]
@@ -123,7 +152,9 @@ def verify_refit(root, manifest_sha256):
                         and (legacy or sources[f, w]["sha256"] == entry["source_sha256"]),
                         "Invalid role, bank or source")
                 with np.load(BytesIO(_checked(root / key, entry["sha256"])), allow_pickle=False) as z:
-                    flags = dict(role=entry["role"], bank_sha256=bank,
+                    flags = dict(role=entry["role"], bank_sha256=bank, fruit_id=f, week=w,
+                                 origin=_week(t), held_fold=0, version=meta["version"],
+                                 normal_max_week=a["normal_max_week"], config_sha256=scope.config,
                                  training_allowed=real and not inference, synthetic_bank=not real)
                     for field, expected in flags.items():
                         value = z[field] if field in z else None

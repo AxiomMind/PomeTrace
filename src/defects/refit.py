@@ -15,6 +15,8 @@ from .subspace import (NormalFrame, Scope, fingerprint, _fit_normal, parse_json,
                        tree, valid_sha, week_number)
 
 
+BANK_SEED = 29
+BANK_GROUPING = "origin_query_tree_v1"
 APPROVALS = ("reviewed", "policies_confirmed", "fold_isolation_checked", "training_allowed",
              "refit_approved", "target_inference_allowed")
 PROTOCOL = {"folds.json", "train_joint.jsonl", "targets_11_14.jsonl", "labels_template.jsonl"}
@@ -30,6 +32,14 @@ def _checked(path, pin):
 
 def _week(t):
     return f"week_{t:02d}"
+
+
+def _check_sampling(plan, real):
+    seed = plan.get("seed")
+    require(type(seed) is int and seed >= 0 and (not real or seed == BANK_SEED),
+            "Invalid normal bank seed")
+    require(all(type(plan.get(k)) is int and plan[k] > 0 for k in ("rank", "per_fruit")),
+            "Invalid normal bank sampling parameters")
 
 
 def _plan(protocol, source, out, plan_sha256):
@@ -52,7 +62,7 @@ def _plan(protocol, source, out, plan_sha256):
         require(set(folds) == set("12345") and
                 all(valid_sha(row.get(k)) for row in folds.values()
                     for k in ("index_sha256", "b2_sha256")), "Incomplete D2 index pins")
-    require(type(plan["seed"]) is int and plan["seed"] >= 0, "Invalid seed")
+    _check_sampling(plan, real)
     require(set(plan["protocol"]) == PROTOCOL
             and set(plan["policies"]) == {"original.json", "candidate.json"}, "Incomplete pins")
     files = {name: _checked(protocol / name, pin) for name, pin in plan["protocol"].items()}
@@ -187,11 +197,10 @@ def _sources(source, plan, scope, windows, normal):
 
 
 def _groups(windows):
-    # Development queries leave their entire tree out of the reference bank.
-    # The final queries share one reference bank built from development fruit only.
+    """The query tree is excluded even for the prediction-only W10 windows."""
     groups = defaultdict(list)
     for f, t in windows:
-        groups[t, tree(f) if t != 10 else None].append(f)
+        groups[t, tree(f)].append(f)
     return groups
 
 
@@ -207,12 +216,14 @@ def _generate(dest, source, scope, plan, entries, normal, windows):
                         normal_bank_allowed=r.get("normal_bank_allowed", False),
                         target_inference_allowed=r.get("target_inference_allowed", False))
               for key, r in entries.items()}
-    for (t, held_tree), fruits in _groups(windows).items():
+    groups = _groups(windows)
+    for (t, held_tree), fruits in groups.items():
         through = t - 2
         context = replace(scope, origin=t)
         members = sorted((f, w) for f, w in normal
                          if tree(f) != held_tree and week_number(w) <= through)
-        require(members and not any(f in scope.targets or f in fruits for f, _ in members),
+        require(members and all(tree(f) == held_tree for f in fruits)
+                and not any(f in scope.targets or f in fruits for f, _ in members),
                 "No disjoint causal normal bank")
         normals = []
         for f, w in members:
@@ -255,9 +266,10 @@ def _generate(dest, source, scope, plan, entries, normal, windows):
                 frames[path.relative_to(dest).as_posix()] = dict(
                     sha256=sha256(path.read_bytes()).hexdigest(), role=entry["role"],
                     source_sha256=entry["sha256"], bank_sha256=bank)
+    require(len(banks) == len(groups), "Missing query-tree bank")
     require(len(frames) == 3 * len(windows)
             and sum(r["role"] == "inference" for r in frames.values()) == 51, "Incomplete export")
-    _write(dest / "refit_audit.json", dict(frames=frames, banks=banks,
+    _write(dest / "refit_audit.json", dict(frames=frames, banks=banks, grouping=BANK_GROUPING,
                                             sources=[grants[k] for k in sorted(grants)]))
     return sha256((dest / "refit_audit.json").read_bytes()).hexdigest()
 

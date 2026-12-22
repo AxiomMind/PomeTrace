@@ -9,10 +9,11 @@ from unittest.mock import patch
 
 import numpy as np
 
-from src.defects.refit import APPROVALS, _check_use, _normal_keys, _plan, export_refit, _windows
+from src.defects.refit import (APPROVALS, _check_sampling, _check_use, _normal_keys, _plan,
+                               export_refit, _windows)
 from src.defects.refit_fixture import make_fixture
-from src.defects.subspace import Scope, fingerprint
-from src.defects.verify_refit import verify_refit
+from src.defects.subspace import Scope, fingerprint, tree
+from src.defects.verify_refit import _audit_groups, verify_refit
 
 
 def read(p):
@@ -67,6 +68,73 @@ class RefitTests(unittest.TestCase):
             self.assertEqual({b["audit"]["seed"] for b in audit["banks"].values()}, {29})
             pin = sha256((dest / "manifest.json").read_bytes()).hexdigest()
             self.assertEqual(verify_refit(dest, pin), meta)
+
+    def test_target_banks_exclude_the_whole_query_tree(self):
+        export_refit(**self.kw)
+        audit = read(self.out / "refit_audit.json")
+        by_tree = {}
+        for name, entry in audit["frames"].items():
+            if entry["role"] != "inference":
+                continue
+            fid = Path(name).stem.split("__")[0]
+            current = tree(fid)
+            bank = entry["bank_sha256"]
+            self.assertEqual(by_tree.setdefault(current, bank), bank)
+            info = audit["banks"][bank]
+            self.assertEqual(info["audit"]["excluded_tree"], current)
+            self.assertTrue(info["members"])
+            self.assertNotIn(current, {tree(f) for f, w in info["members"]})
+        self.assertEqual(len(by_tree), 10)
+        self.assertEqual(len(set(by_tree.values())), 10)
+
+    def test_target_with_empty_disjoint_pool_aborts_export(self):
+        # Development trees 3 and 5 both have a usable pool. Tree 1 at W10 has none.
+        rows = [r if r["fruit_id"] != "2_201" else dict(r, normal_eligible=False)
+                for r in self.labels()]
+        self.index["entries"] = [r for r in self.index["entries"] if r["fruit_id"] != "2_201"]
+        self.plan["labels_sha256"] = write(self.src / "train.jsonl", rows)
+        self.update()
+        with self.assertRaisesRegex(ValueError, "disjoint causal"):
+            export_refit(**self.kw)
+        self.assertFalse(self.out.exists())
+
+    def test_missing_group_same_tree_and_rehashed_sampling_rejected(self):
+        meta = export_refit(**self.kw)
+        path = self.out / "refit_audit.json"
+        original = path.read_bytes()
+        for change, error in (("missing", "query-tree bank"), ("same-tree", "bank members"),
+                              ("selection", "Sampling digest"), ("type", "metadata")):
+            audit = json.loads(original)
+            key = "fold_0/week_10/1_301__week_08.npz"
+            bank = audit["frames"][key]["bank_sha256"]
+            ref = audit["banks"][bank]
+            if change == "missing":
+                del audit["banks"][bank]
+            elif change == "same-tree":
+                ref["members"].insert(0, ["1_201", "week_01"])
+            elif change == "selection":
+                ref["audit"]["selection_sha256"] = "e"*64
+            else:
+                ref["audit"]["excluded_tree"] = True
+            meta["refit_audit_sha256"] = write(path, audit)
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, error):
+                verify_refit(self.out, write(self.out / "manifest.json", meta))
+
+    def test_legacy_shared_tree_is_simulation_only(self):
+        windows = [("3_101", 3), ("1_301", 10), ("2_302", 10)]
+        self.assertEqual(_audit_groups(windows, {}, False)[10, None], ["1_301", "2_302"])
+        with self.assertRaisesRegex(ValueError, "grouping"):
+            _audit_groups(windows, {}, True)
+        with self.assertRaisesRegex(ValueError, "grouping"):
+            _audit_groups(windows, {"grouping": "unknown"}, False)
+
+    def test_production_sampling_requires_the_bank_seed(self):
+        plan = dict(seed=29, per_fruit=256, rank=16)
+        _check_sampling(plan, True)
+        _check_sampling(dict(plan, seed=17), False)
+        for change in (dict(seed=17), dict(seed=43), dict(seed=29.0), dict(rank=True), dict(per_fruit=0)):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                _check_sampling(dict(plan, **change), True)
 
     def test_full_refit_and_inference_round_trip(self):
         meta = export_refit(**self.kw)
@@ -293,7 +361,7 @@ class RefitTests(unittest.TestCase):
     def test_exclusions_bind_receipt_and_do_not_shrink_queries(self):
         rows = self.labels()
         query = next(r for r in rows if (r["fruit_id"], r["week"]) == ("3_101", "week_01"))
-        query.update(stage=0, normal_eligible=True, excluded_patches=[1, 2])
+        query.update(stage=0, normal_eligible=True, excluded_patches=[1])
         self.plan["labels_sha256"] = write(self.src / "train.jsonl", rows)
         self.plan["seed"] = 29
         self.update()
@@ -301,11 +369,11 @@ class RefitTests(unittest.TestCase):
         audit = read(self.out / "refit_audit.json")
         info = audit["frames"]["fold_0/week_10/" + self.target["fruit_id"] + "__week_08.npz"]
         bank = audit["banks"][info["bank_sha256"]]["audit"]
-        self.assertEqual((bank["seed"], bank["per_fruit"]), (29, 1))
+        self.assertEqual((bank["seed"], bank["per_fruit"]), (29, 2))
         with np.load(self.out / "fold_0/week_03/3_101__week_01.npz", allow_pickle=False) as z:
             self.assertEqual(z["patch"].shape, (3, 1024))
         verify_refit(self.out, sha256((self.out / "manifest.json").read_bytes()).hexdigest())
-        query["excluded_patches"] = [0, 1]
+        query["excluded_patches"] = [0]
         meta["labels_sha256"] = write(self.out / "train.jsonl", rows)
         with self.assertRaisesRegex(ValueError, "Unbound source"):
             verify_refit(self.out, write(self.out / "manifest.json", meta))

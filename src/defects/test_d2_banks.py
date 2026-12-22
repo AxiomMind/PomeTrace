@@ -33,7 +33,7 @@ class BankPlanTests(unittest.TestCase):
         self.rows = [dict(fruit_id=f, week=w, stage=0, scratch=0, reviewed=True,
                           training_allowed=True, normal_eligible=True, normal_bank_allowed=True,
                           excluded_patches=[0]) for f, w in sorted(permitted)]
-        self.cfg = dict(fold=1, residual_export_allowed=True, schema="b2-d2-banks-v1", seed=17, allowlist_sha256=ctx,
+        self.cfg = dict(fold=1, residual_export_allowed=True, schema="b2-d2-banks-v1", seed=29, allowlist_sha256=ctx,
                         index_sha256="6"*64, normal_bank_allowed=True, training_allowed=True,
                         quality_reviewed=True, fold_isolation_checked=True, synthetic_bank=False,
                         windows=self.windows, evaluation_keys=sorted(self.held), evaluation_allowed=True,
@@ -71,6 +71,7 @@ class BankPlanTests(unittest.TestCase):
         with patch.object(db, "_source") as read:
             for change in [dict(normal_bank_allowed=1), dict(residual_export_allowed=1), dict(training_allowed=False), dict(fold=True),
                            dict(quality_reviewed=False), dict(seed=23), dict(synthetic_bank=True),
+                           dict(seed=17), dict(seed=43), dict(seed=29.0),
                            dict(allowlist_sha256="7"*64), dict(labels_sha256="0"*64),
                            dict(inner_trees=[7]), dict(inner_trees=[True]), dict(inner_trees=[2,4,5]),
                            dict(windows=self.windows*2), dict(evaluation_allowed=False),
@@ -150,7 +151,7 @@ class BankPlanTests(unittest.TestCase):
         pin = self.cfg["index_sha256"]
         def check(mapping, src=pin):
             return _plan(self.scope, self.entries, mapping, list(mapping), False, src)
-        self.assertEqual(check(banks), (sorted(keys), 17))
+        self.assertEqual(check(banks), (sorted(keys), 29))
         with self.assertRaises(ValueError):
             check(banks, "8"*64)
         with self.assertRaises(ValueError):
@@ -171,7 +172,7 @@ class BankPlanTests(unittest.TestCase):
                     for k,b in banks.items()}
             with self.subTest(missing=missing), self.assertRaises(ValueError):
                 _plan(self.scope, self.entries, bare, self.windows, False, self.cfg["index_sha256"])
-        for change in [dict(seed=100), dict(residual_export_allowed=False)]:
+        for change in [dict(seed=17), dict(seed=43), dict(seed=100), dict(residual_export_allowed=False)]:
             bad = {k:replace(b, audit=dict(b.audit, **change)) for k,b in banks.items()}
             with self.subTest(change=change), self.assertRaises(ValueError):
                 _plan(self.scope, self.entries, bad, self.windows, False, self.cfg["index_sha256"])

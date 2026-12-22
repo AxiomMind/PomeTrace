@@ -4,7 +4,7 @@ from pathlib import Path
 
 from .bridge import _read_verified
 from .d2_residuals import _source, at_origin
-from .refit import _checked, _normal_masks, _quality_patches
+from .refit import BANK_SEED, _checked, _normal_masks, _quality_patches
 from .subspace import NormalFrame, fingerprint, fit_normal, parse_json, require, tree, valid_sha, week_number
 
 
@@ -59,7 +59,7 @@ def build_banks(*, source, scope, plan_file, plan_sha256, labels_file):
     require(type(plan.get("residual_export_allowed")) is bool, "Missing residual decision")
     pin = plan["index_sha256"]
     seed = plan["seed"]
-    require(valid_sha(pin) and type(seed) is int and seed in (17, 29, 43), "Invalid index or seed")
+    require(valid_sha(pin) and type(seed) is int and seed == BANK_SEED, "Invalid index or seed")
     require(isinstance(plan.get("windows"), list) and isinstance(plan.get("evaluation_keys"), list)
             and all(isinstance(pair, list) and len(pair) == 2 and isinstance(pair[0], str)
                     for pair in plan["windows"] + plan["evaluation_keys"]), "Invalid key list")
