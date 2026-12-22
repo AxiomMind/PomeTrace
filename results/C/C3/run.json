@@ -1,20 +1,21 @@
 {
   "task": "C3",
-  "commit": "951e114f4bf3e72728bf967564035880a87d4efe",
-  "command": "python -m src.weather.task2 ../C2/local/c2_formal_verified --stability ../C2/local/c2_stability",
-  "public_tests": "python -m unittest src.weather.test_gain src.weather.test_supplement src.weather.test_task2 src.weather.test_history",
+  "commit": "9a3723172a171b8895dcb65b89bc0e0e435b5b8c",
+  "command": "python -m src.weather.verify_gain local/sim9 sim9 --mode smoke --simulated-subset",
+  "public_tests": "python -m unittest src.weather.test_window_plan src.weather.test_gain src.weather.test_supplement src.weather.test_task2 src.weather.test_history",
   "simulation": [
-    "python tools/simulate_d_gain.py ../D-fixed local/sim9 --omit 1",
+    "python tools/simulate_d_gain.py ../D2 local/sim9 --omit 1",
     "python tools/check_d_folds.py local/sim9 --synthetic",
+    "python tools/check_d_scope.py local/sim9 --self-test --omit 1",
     "python -m src.weather.verify_gain local/sim9 sim9 --mode smoke --simulated-subset"
   ],
-  "environment": "Python 3.13, Windows CPU, C2 810f26f, separate D CPU environment for simulations",
-  "split": "Private pilot-only retrospective report. Synthetic forecasts with frozen tree groups and a separate repaired D checkout based on 08fa0ea.",
+  "environment": "Windows CPU, Python 3.13.11. D2 synthetic run with torch 2.16.0+cpu, numpy 2.5.5. C3 audit with numpy 2.3.5 and matplotlib 3.10.9.",
+  "split": "Frozen D2 groups. Native 10-tree smoke plus two synthetic 9-tree cohorts. No new real observations.",
   "seed": 17,
   "metrics": {
     "report_figures_verified": 6,
     "archive_files_verified": 8,
-    "public_tests_passed": 36,
+    "public_tests_passed": 45,
     "baseline_rejected_nine_tree_cases": 50,
     "corrected_ten_tree_cases": 5,
     "corrected_nine_tree_cases": 50,
@@ -37,11 +38,17 @@
       43
     ],
     "paired_draws": 5000,
-    "real_prediction_gain": null
+    "real_prediction_gain": null,
+    "d2_tests_passed": 30,
+    "native_smoke_holdouts": 183,
+    "synthetic_role_seed_permutation_checks": 30,
+    "paired_sensitivity_rows": 12,
+    "synthetic_tampering_rejected": 13,
+    "formal_scoring_performed": false
   },
-  "limitations": "Synthetic screens verify software only. Policy identities not independently verified. No additional retrospective grant, final A reconciliation or formal D scores.",
+  "limitations": "Synthetic tests only. C has not verified real policy identities, received an extended retrospective grant, reconciled final A results or scored formal D predictions.",
   "scope_validation": {
-    "commit": "dbdd2c986db0f37719b14033ebf9db0ff2dffede",
+    "commit": "9a3723172a171b8895dcb65b89bc0e0e435b5b8c",
     "command": "python tools/check_d_scope.py local/sim9 --self-test --omit 1",
     "synthetic_scenarios": 2,
     "rejected": [
@@ -49,6 +56,15 @@
       "wrong absent tree",
       "missing policy pins"
     ],
-    "real_lists_opened": false
+    "real_lists_opened": false,
+    "api": "d2_scope.preview_counts"
+  },
+  "report_build_commit": "951e114f4bf3e72728bf967564035880a87d4efe",
+  "report_command": "python -m src.weather.task2 ../C2/local/c2_formal_verified --stability ../C2/local/c2_stability",
+  "d2_commit": "1f40c1bddeb07b7388d13dbf887b83f1e3fda3ba",
+  "simulation_plot": {
+    "commit": "e69d4a4ab39cecf4dfd2eab24bdd0489e7982f86",
+    "command": "python -m src.weather.plot_gain_check local/gain/smoke/sim9/<digest-prefix>/gain.json",
+    "invalid_inputs_rejected": 4
   }
 }
