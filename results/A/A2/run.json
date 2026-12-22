@@ -1,5 +1,29 @@
 {
   "task": "A2",
+  "extraction_f2_w10": {
+    "revision": "dd0dee1c897e5406f4d2bbad091d09bf92849be8",
+    "fold": 2,
+    "cutoff": 10,
+    "version": "candidate-v1",
+    "status": "review",
+    "frames": 909,
+    "fruits": 104,
+    "ready": 0,
+    "support_references": 3730,
+    "valid_patches": 3866770,
+    "total_patches": 4654080,
+    "min_valid": 2833,
+    "max_valid": 4822,
+    "elapsed_seconds": 1741.955,
+    "peak_allocated_mib": 3051.12,
+    "npz_bytes": 9597239372,
+    "cache_bytes": 9598227457,
+    "automatic_readback": 909,
+    "manual_reviewed": 0,
+    "training_allowed": false,
+    "publication_allowed": false,
+    "archive_verified": false
+  },
   "fold_release_check": {
     "mode": "temporary_synthetic_only",
     "label_sources": [
