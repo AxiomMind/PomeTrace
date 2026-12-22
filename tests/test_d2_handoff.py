@@ -5,6 +5,7 @@ from io import BytesIO
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -14,11 +15,15 @@ from src.forecast.d2_a2 import A2Fold, ROOT, join_b2
 class Handoff(unittest.TestCase):
     def test_exact_policy_pair(self):
         from src.forecast.d2_scope import development_keys
-        from src.forecast.protocol import read_rows
         groups = json.loads((ROOT/"protocol/folds.json").read_bytes())
-        ids = sorted({r["fruit_id"] for r in read_rows(ROOT/"protocol/labels_template.jsonl")
-                      if r["co_review"] is None and r["week"] == "week_01"})
-        with tempfile.TemporaryDirectory() as tmp:
+        ids = [f"{i}_10000" for i in range(1, 4)]
+        with tempfile.TemporaryDirectory() as tmp, patch("src.forecast.d2_scope.ROOT", Path(tmp)):
+            protocol = Path(tmp) / "protocol"
+            protocol.mkdir()
+            (protocol / "folds.json").write_text(json.dumps(groups))
+            (protocol / "labels_template.jsonl").write_text("\n".join(
+                json.dumps(dict(fruit_id=f, week="week_01", co_review=None)) for f in ids))
+            (protocol / "targets_11_14.jsonl").write_text("")
             policies = []
             for i in (1, 2, 3):
                 p = Path(tmp)/str(i)
@@ -79,3 +84,39 @@ class Handoff(unittest.TestCase):
                 row["support"] = [{**ref, **change}]
                 with self.assertRaises(ValueError):
                     load()
+
+    def test_readable_mock_does_not_authorize_training(self):
+        protocol = (ROOT / "protocol/folds.json").read_bytes().replace(b"\r\n", b"\n")
+        held = json.loads(protocol)[0]
+        dev = next(i for i in range(1, 11) if i not in held)
+        def entry(t, role):
+            return dict(fruit_id=f"{t}_1", week="week_08", role=role, is_pilot=False,
+                        training_allowed=role == "train", normal_bank_allowed=False,
+                        evaluation_allowed=role == "eval", status="ready", sha256="placeholder",
+                        path=f"week_08__{t}_1.npz", support=[dict(fruit_id=f"{dev}_2", week="week_01")])
+        train, heldout = entry(dev, "train"), entry(held[0], "eval")
+        with tempfile.TemporaryDirectory() as tmp:
+            def load(*, purpose="released", approved=True, synthetic=False, strict=True):
+                cfg = dict(support_policy="training_tree_other_fruit_through_query_week",
+                           synthetic=synthetic)
+                raw = json.dumps(cfg, sort_keys=True, separators=(",", ":")).encode()
+                idx = dict(schema=1, fold=1, cutoff=10, weights_sha256="abc", purpose=purpose,
+                           training_allowed=approved, groups_sha256=hashlib.sha256(protocol).hexdigest(),
+                           entries=[train, heldout], config=cfg, config_sha256=hashlib.sha256(raw).hexdigest())
+                data = json.dumps(idx).encode()
+                (Path(tmp) / "index.json").write_bytes(data)
+                return A2Fold(Path(tmp), 1, hashlib.sha256(data).hexdigest(), for_training=strict)
+            self.assertEqual(len(load().files), 2)
+            self.assertEqual(len(load(purpose="synthetic", approved=False, synthetic=True,
+                                      strict=False).files), 2)
+            for kw in (dict(purpose="synthetic"), dict(approved=1), dict(approved=False),
+                       dict(purpose="verification_only"), dict(synthetic=True)):
+                with self.assertRaises(ValueError):
+                    load(**kw)
+            for row, key in [(heldout, "evaluation_allowed"), (heldout, "training_allowed"),
+                             (heldout, "normal_bank_allowed"), (train, "training_allowed"),
+                             (train, "is_pilot")]:
+                row[key] = not row[key]
+                with self.assertRaises(ValueError):
+                    load()
+                row[key] = not row[key]

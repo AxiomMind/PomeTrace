@@ -23,7 +23,7 @@ def tree(fid):
 
 
 class A2Fold:
-    def __init__(self, path, fold, index_sha, *, b2_sha=None, pilot=False):
+    def __init__(self, path, fold, index_sha, *, b2_sha=None, pilot=False, for_training=False):
         if type(fold) is not int or not 1 <= fold <= 5:
             raise ValueError("A2Fold requires a held fold in 1..5; use joint NPZ for refit")
         self.path, self.fold, self.pilot = path, fold, pilot
@@ -37,6 +37,11 @@ class A2Fold:
                 or idx["config_sha256"] != hashlib.sha256(config).hexdigest()
                 or idx["config"]["support_policy"] != "training_tree_other_fruit_through_query_week"):
             raise ValueError("Incompatible A2 fold, configuration or support policy")
+        if for_training and (pilot or idx.get("training_allowed") is not True
+                             or idx.get("purpose") in ("synthetic", "verification_only")
+                             or idx.get("synthetic", False) is not False
+                             or idx["config"].get("synthetic", False) is not False):
+            raise ValueError("A real run requires an approved non-synthetic A2 index")
         self.meta = {k:idx[k] for k in ("fold","cutoff","weights_sha256","config_sha256")}
         self.files = {}
         weeks = {week(i) for i in range(1,11)}
@@ -48,6 +53,12 @@ class A2Fold:
                     or row["status"] != "ready" or row["path"] != key+".npz"
                     or not row["support"]):
                 raise ValueError("Invalid or unreviewed A2 entry")
+            if for_training:
+                if (row.get("is_pilot") is not False or row.get("training_allowed") is not (role == "train")
+                        or (role == "eval" and (row.get("evaluation_allowed") is not True
+                                               or row.get("normal_bank_allowed") is not False
+                                               or w < week(8)))):
+                    raise ValueError("A2 row lacks role-specific permission")
             for ref in row["support"]:
                 if (ref["fruit_id"] == fid or tree(ref["fruit_id"]) in held
                         or ref["week"] not in weeks or ref["week"] > w):

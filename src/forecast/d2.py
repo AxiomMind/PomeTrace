@@ -10,12 +10,12 @@ import numpy as np
 import torch
 
 from src.weather.history import WeatherHistory
-from .d2_scope import approved_rows
+from .d2_scope import plan_folds
 from .d2_a2 import A2Fold
 from .d2_data import Windows, fixtures, read_labels
 from .d2_train import VARIANTS, atomic_save, predict, save_json, train
 from .evaluation import fit_week_only, persistence, score_horizons, week_only
-from .protocol import ROOT, load_protocol, split_fold, target_matrix
+from .protocol import ROOT, target_matrix
 
 BASE = ROOT / "local/d2"
 SEEDS = (17, 29, 43)
@@ -59,17 +59,17 @@ def fit(args):
             raise ValueError("Real runs require reviewed fold-local inputs and no smoke limit")
         if meta.get("layout", "legacy") not in ("legacy", "a2"):
             raise ValueError("Unknown feature layout")
-        labels = read_labels(data / "train.jsonl")
     dev = torch.device(args.device)
     if dev.type == "cuda" and not (torch.cuda.is_available() and torch.cuda.is_bf16_supported()):
         raise RuntimeError("This run requires a BF16 GPU")
     torch.set_num_threads(2)
-    _, train_rows, test_rows, _ = load_protocol()
+    splits, coverage = plan_folds(args.folds, data)
     if data:
-        train_rows = approved_rows(data,train_rows,training=True)
-        test_rows = approved_rows(data,test_rows,training=False)
+        labels = read_labels(data / "train.jsonl")
     weather = WeatherHistory()
     cfg = config(args, data)
+    if data:
+        cfg["tree_windows"] = coverage
     out.mkdir(parents=True, exist_ok=args.resume)
     lock = out / "config.json"
     if lock.exists():
@@ -103,8 +103,8 @@ def fit(args):
             entry = meta["folds"][str(fold)]
             use_b = bool({"defects","full"}.intersection(args.variants))
             source = A2Fold(data / f"fold_{fold}", fold, entry["index_sha256"],
-                            b2_sha=entry["b2_sha256"] if use_b else None)
-        tr, te = split_fold(train_rows, test_rows, fold)
+                            b2_sha=entry["b2_sha256"] if use_b else None, for_training=True)
+        tr, te = splits[fold]
         if args.limit:
             tr, te = tr[:args.limit], te[:args.limit]
         scale = weather.fit(tr, held_fold=fold)
@@ -161,18 +161,20 @@ def score(run):
             or any(digest(out / p) != h for p,h in frozen["files"].items())
             or any(digest(ROOT / p) != h for p,h in cfg["hashes"].items())):
         raise ValueError("Inputs, code or frozen predictions changed")
-    _, _, test, _ = load_protocol()
-    if cfg["mode"] == "real":
-        test = approved_rows(BASE/"inputs"/cfg["version"],test,training=False)
-        truth_path = BASE / "inputs" / cfg["version"] / "outer.jsonl"
+    data = BASE / "inputs" / cfg["version"] if cfg["mode"] == "real" else None
+    splits, coverage = plan_folds(cfg["folds"], data)
+    if data:
+        if coverage != cfg.get("tree_windows"):
+            raise ValueError("Fold coverage changed since training")
+        truth_path = data / "outer.jsonl"
         truth, _ = read_labels(truth_path, scoring=True)
         truth_id = digest(truth_path)
     else:
-        truth, _ = fixtures(test, scoring=True)
+        truth, _ = fixtures([r for _, test in splits.values() for r in test], scoring=True)
         truth_id = "SYNTHETIC_ONLY"
     report = {}
     for f in cfg["folds"]:
-        rows = [r for r in test if r["fold"] == f]
+        _, rows = splits[f]
         if cfg["limit"]:
             rows = rows[:cfg["limit"]]
         y = target_matrix(rows, truth)
