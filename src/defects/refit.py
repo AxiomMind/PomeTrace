@@ -42,6 +42,7 @@ def _plan(protocol, source, out, plan_sha256):
     real = version != "synthetic"
     mode = "real" if real else "smoke"
     require(plan.get("mode", mode) == mode and plan.get("synthetic_bank") is (not real)
+            and plan.get("normal_bank_allowed", False) is real
             and all(plan.get(flag) is real for flag in APPROVALS), "Missing or mixed approvals")
     # D2 locks this same manifest before any backtest. Its layout is independent of fold_0.
     layout = plan.get("layout", "legacy")
@@ -93,8 +94,9 @@ def _windows(files, scope):
     return sorted(train), [(f, 10) for f in sorted(scope.targets)]
 
 
-def _normal_keys(raw, scope, real):
-    labels, normal = set(), set()
+def _normal_masks(raw, scope, real):
+    """Quality decisions are offsets in the A2 valid-patch sequence, before sampling."""
+    labels, normal = set(), {}
     for r in map(parse_json, raw.splitlines()):
         key = r["fruit_id"], r["week"]
         scope.check(*key)
@@ -106,14 +108,63 @@ def _normal_keys(raw, scope, real):
         labels.add(key)
         if r["normal_eligible"]:
             require(r["stage"] == r["scratch"] == 0, "Ineligible normal frame")
-            normal.add(key)
+            # Older reviewed exports omit quality_status. A pending row cannot override its own hold.
+            if real and "quality_status" in r:
+                require(r["quality_status"] == "approved", "Normal frame quality not approved")
+            blocked = r.get("excluded_patches", None if real else [])
+            require(r.get("normal_bank_allowed", False) is real and isinstance(blocked, list)
+                    and all(type(i) is int and i >= 0 for i in blocked)
+                    and len(set(blocked)) == len(blocked), "Missing eligibility or bad patch exclusions")
+            normal[key] = blocked
+        elif "normal_bank_allowed" in r:
+            require(type(r["normal_bank_allowed"]) is bool and (real or not r["normal_bank_allowed"]),
+                    "Invalid normal bank permission")
     require(labels == scope.permitted and normal, "Missing development labels or empty bank")
     return normal
+
+
+def _normal_keys(raw, scope, real):
+    return set(_normal_masks(raw, scope, real))
+
+
+def _quality_patches(x, blocked):
+    if not blocked:
+        return x
+    require(max(blocked) < len(x) and len(blocked) < len(x), "Invalid quality exclusion")
+    return np.delete(x, blocked, axis=0)
+
+
+def _exclusions_pin(members, normal):
+    return fingerprint([(f, w, normal[f, w]) for f, w in members])
+
+
+def _check_use(row, real, role=None, *, normal=False):
+    """Check source index (role=None) or one row. Missing mock flags are closed."""
+    require(type(real) is bool and role in (None, "train", "inference")
+            and not (normal and role == "inference"),
+            "Invalid source role")
+    train = real and role != "inference"
+    infer = real and role != "train"
+    bank = row.get("normal_bank_allowed", None if real else False)
+    if role is None or normal:
+        require(bank is real, "Missing or inconsistent bank permission")
+    require(row.get("training_allowed", None if real else False) is train
+            and row.get("target_inference_allowed", False) is infer
+            and type(bank) is bool and (not bank or train)
+            and row.get("evaluation_allowed", False) is False
+            and row.get("scoring_allowed", False) is False
+            and row.get("synthetic", not real) is (not real)
+            and (row.get("purpose") not in ("synthetic", "verification_only", "review") if real
+                 else row.get("purpose", "synthetic") == "synthetic"),
+            "Incompatible fold_0 source permission")
 
 
 def _sources(source, plan, scope, windows, normal):
     index = parse_json(_checked(source / "index.json", plan["index_sha256"]))
     _check_versions(index, scope)
+    require(type(plan["synthetic_bank"]) is bool, "Invalid source mode")
+    real = not plan["synthetic_bank"]
+    _check_use(index, real)
     cfg = index["config"]
     require(cfg.get("revision") == "refit-v1" and cfg.get("synthetic") is plan["synthetic_bank"]
             and cfg.get("support_policy") == "training_tree_other_fruit_through_query_week",
@@ -129,6 +180,7 @@ def _sources(source, plan, scope, windows, normal):
         else:
             scope.check(f, w)
             _check_source(r, scope, "train")
+        _check_use(r, real, r["role"], normal=k in normal)
         entries[k] = r
     require(entries.keys() == required, "Incomplete development or inference cache")
     return entries
@@ -150,6 +202,11 @@ def _write(path, value):
 
 def _generate(dest, source, scope, plan, entries, normal, windows):
     banks, frames = {}, {}
+    grants = {key: dict(fruit_id=key[0], week=key[1], role=r["role"], sha256=r["sha256"],
+                        training_allowed=r.get("training_allowed", False),
+                        normal_bank_allowed=r.get("normal_bank_allowed", False),
+                        target_inference_allowed=r.get("target_inference_allowed", False))
+              for key, r in entries.items()}
     for (t, held_tree), fruits in _groups(windows).items():
         through = t - 2
         context = replace(scope, origin=t)
@@ -161,6 +218,8 @@ def _generate(dest, source, scope, plan, entries, normal, windows):
         for f, w in members:
             context.check(f, w)
             x, _ = _read_verified(source, entries[f, w], scope)
+            grants[f, w]["valid_patches"] = len(x)
+            x = _quality_patches(x, normal[f, w])
             normals.append(NormalFrame(f, w, 0, t, scope.config, x, 0, 0, True,
                                        plan["training_allowed"]))
         space = _fit_normal(normals, context, query_fruits=set(fruits) | scope.targets,
@@ -168,7 +227,9 @@ def _generate(dest, source, scope, plan, entries, normal, windows):
                            seed=plan["seed"], synthetic_refit=plan["synthetic_bank"])
         del normals
         space.audit.update(synthetic=plan["synthetic_bank"], training_allowed=plan["training_allowed"],
-                           excluded_tree=held_tree)
+                           excluded_tree=held_tree, index_sha256=plan["index_sha256"],
+                           labels_sha256=plan["labels_sha256"],
+                           exclusions_sha256=_exclusions_pin(members, normal))
         bank = fingerprint(space.audit)
         banks[bank] = dict(audit=space.audit, members=members)
         directory = dest / "fold_0" / _week(t)
@@ -196,7 +257,8 @@ def _generate(dest, source, scope, plan, entries, normal, windows):
                     source_sha256=entry["sha256"], bank_sha256=bank)
     require(len(frames) == 3 * len(windows)
             and sum(r["role"] == "inference" for r in frames.values()) == 51, "Incomplete export")
-    _write(dest / "refit_audit.json", dict(frames=frames, banks=banks))
+    _write(dest / "refit_audit.json", dict(frames=frames, banks=banks,
+                                            sources=[grants[k] for k in sorted(grants)]))
     return sha256((dest / "refit_audit.json").read_bytes()).hexdigest()
 
 
@@ -207,8 +269,8 @@ def export_refit(*, protocol, source, out, plan_sha256):
             "Refusing existing or redirected destination")
     plan, scope, files, raw = _plan(protocol, source, out, plan_sha256)
     train, targets = _windows(files, scope)
-    normal = _normal_keys(raw["train.jsonl"], scope, plan["training_allowed"])
-    entries = _sources(source, plan, scope, train + targets, normal)
+    normal = _normal_masks(raw["train.jsonl"], scope, plan["training_allowed"])
+    entries = _sources(source, plan, scope, train + targets, set(normal))
     out.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=out.parent) as tmp:
         stage = Path(tmp) / out.name

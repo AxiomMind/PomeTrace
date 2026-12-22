@@ -2,11 +2,9 @@
 from collections import defaultdict
 from pathlib import Path
 
-import numpy as np
-
 from .bridge import _read_verified
 from .d2_residuals import _source, at_origin
-from .refit import _checked, _normal_keys
+from .refit import _checked, _normal_masks, _quality_patches
 from .subspace import NormalFrame, fingerprint, fit_normal, parse_json, require, tree, valid_sha, week_number
 
 
@@ -72,19 +70,10 @@ def build_banks(*, source, scope, plan_file, plan_sha256, labels_file):
             and plan.get("evaluation_allowed") is bool(evaluation), "Invalid evaluation approval")
     require(at_origin(scope, 10) == scope, "Invalid W10 scope")
     raw = _checked(Path(labels_file), plan["labels_sha256"])
-    normal = _normal_keys(raw, scope, real=True)
-    # A quality decision applies to the fitting pool only. Never drop query patches.
-    masks = {}
-    for r in map(parse_json, raw.splitlines()):
-        if r["normal_eligible"]:
-            blocked = r.get("excluded_patches")
-            require(r.get("normal_bank_allowed") is True and isinstance(blocked, list)
-                    and all(type(i) is int and i >= 0 for i in blocked)
-                    and len(set(blocked)) == len(blocked), "Missing eligibility or bad patch exclusions")
-            masks[r["fruit_id"], r["week"]] = blocked
+    masks = _normal_masks(raw, scope, real=True)
     inner = plan.get("inner_trees")
     require(isinstance(inner, list) and len(inner) == len(set(inner)), "Invalid inner trees")
-    groups = bank_groups(scope, windows, normal, inner_trees=inner, evaluation_keys=evaluation)
+    groups = bank_groups(scope, windows, masks, inner_trees=inner, evaluation_keys=evaluation)
     source = Path(source)
     entries = _source(source, pin, scope, False, evaluation)
     required = {(f, f"week_{w:02d}") for f, t in windows for w in range(t - 2, t + 1)}
@@ -99,10 +88,7 @@ def build_banks(*, source, scope, plan_file, plan_sha256, labels_file):
         frames = []
         for f, w in members:
             x, _ = _read_verified(source, entries[f, w], scope)
-            blocked = masks[f, w]
-            if blocked:
-                require(max(blocked) < len(x) and len(blocked) < len(x), "Invalid quality exclusion")
-                x = np.delete(x, blocked, axis=0)
+            x = _quality_patches(x, masks[f, w])
             frames.append(NormalFrame(f, w, scope.fold, t, scope.config, x, 0, 0, True, True))
         bank = fit_normal(frames, at_origin(scope, t), query_fruits=queries, through=t - 2, seed=seed)
         del frames

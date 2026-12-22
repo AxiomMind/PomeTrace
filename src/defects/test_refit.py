@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-from src.defects.refit import APPROVALS, export_refit, _windows
+from src.defects.refit import APPROVALS, _check_use, _normal_keys, _plan, export_refit, _windows
 from src.defects.refit_fixture import make_fixture
 from src.defects.subspace import Scope, fingerprint
 from src.defects.verify_refit import verify_refit
@@ -200,8 +200,130 @@ class RefitTests(unittest.TestCase):
             self.plan["labels_sha256"] = write(self.src / "train.jsonl", rows)
             self.reject_before_loading()
 
+    def test_real_grants_checked_with_metadata_only(self):
+        _, scope, _, _ = _plan(**self.kw)
+        rows = [dict(r, training_allowed=True, normal_bank_allowed=r["normal_eligible"],
+                     excluded_patches=[]) for r in self.labels()]
+
+        def check():
+            raw = b"\n".join(json.dumps(r).encode() for r in rows)
+            return _normal_keys(raw, scope, True)
+
+        self.assertEqual(len(check()), 2)
+        candidate = next(r for r in rows if r["normal_eligible"])
+        for key, value in (("normal_bank_allowed", False), ("normal_bank_allowed", 1),
+                           ("normal_bank_allowed", None), ("excluded_patches", None),
+                           ("excluded_patches", [0, 0]), ("excluded_patches", [True]),
+                           ("excluded_patches", [1.5]), ("excluded_patches", [-1])):
+            with self.subTest(key=key, value=value):
+                old = candidate.pop(key)
+                if value is not None:
+                    candidate[key] = value
+                with self.assertRaises(ValueError):
+                    check()
+                candidate[key] = old
+
+    def test_pending_quality_cannot_be_overridden_by_eligibility(self):
+        _, scope, _, _ = _plan(**self.kw)
+        rows = [dict(r, training_allowed=True, normal_bank_allowed=r["normal_eligible"],
+                     excluded_patches=[], quality_status="approved") for r in self.labels()]
+        candidate = next(r for r in rows if r["normal_eligible"])
+
+        def read():
+            raw = b"\n".join(json.dumps(r).encode() for r in rows)
+            return _normal_keys(raw, scope, True)
+
+        self.assertEqual(len(read()), 2)
+        for state in ("pending", "rejected", None, True):
+            candidate["quality_status"] = state
+            with self.subTest(state=state), self.assertRaisesRegex(ValueError, "quality"):
+                read()
+
+    def test_real_source_grants_are_per_role(self):
+        index = dict(training_allowed=True, normal_bank_allowed=True, target_inference_allowed=True)
+        train = dict(index, target_inference_allowed=False)
+        target = dict(index, training_allowed=False, normal_bank_allowed=False)
+        _check_use(index, True)
+        _check_use(train, True, "train", normal=True)
+        _check_use(target, True, "inference")
+        for role, doc in ((None, index), ("train", train), ("inference", target)):
+            for flag, approved in doc.items():
+                with self.subTest(role=role, flag=flag):
+                    with self.assertRaises(ValueError):
+                        _check_use(dict(doc, **{flag: not approved}), True, role,
+                                   normal=role == "train")
+            for change in (dict(purpose="verification_only"), dict(synthetic=True),
+                           dict(scoring_allowed=True), dict(evaluation_allowed=True)):
+                with self.assertRaises(ValueError):
+                    _check_use(dict(doc, **change), True, role)
+        del target["target_inference_allowed"]
+        with self.assertRaises(ValueError):
+            _check_use(target, True, "inference")
+
+    def test_mock_source_cannot_grant_real_uses(self):
+        for doc in (self.index, self.target, self.index["entries"][0]):
+            for flag in ("training_allowed", "normal_bank_allowed", "target_inference_allowed",
+                         "scoring_allowed", "evaluation_allowed"):
+                doc[flag] = True
+                self.reject_before_loading()
+                del doc[flag]
+
+    def test_reject_out_of_bounds_and_empty_fitting_frame(self):
+        rows = self.labels()
+        for blocked in ([3], [0, 1, 2]):
+            altered = [dict(r, excluded_patches=blocked) if r["fruit_id"] == "2_201" else r
+                       for r in rows]
+            self.plan["labels_sha256"] = write(self.src / "train.jsonl", altered)
+            self.update()
+            with self.assertRaisesRegex(ValueError, "quality exclusion"):
+                export_refit(**self.kw)
+            self.assertFalse(self.out.exists())
+
+    def test_exclusions_bind_receipt_and_do_not_shrink_queries(self):
+        rows = self.labels()
+        query = next(r for r in rows if (r["fruit_id"], r["week"]) == ("3_101", "week_01"))
+        query.update(stage=0, normal_eligible=True, excluded_patches=[1, 2])
+        self.plan["labels_sha256"] = write(self.src / "train.jsonl", rows)
+        self.plan["seed"] = 29
+        self.update()
+        meta = export_refit(**self.kw)
+        audit = read(self.out / "refit_audit.json")
+        info = audit["frames"]["fold_0/week_10/" + self.target["fruit_id"] + "__week_08.npz"]
+        bank = audit["banks"][info["bank_sha256"]]["audit"]
+        self.assertEqual((bank["seed"], bank["per_fruit"]), (29, 1))
+        with np.load(self.out / "fold_0/week_03/3_101__week_01.npz", allow_pickle=False) as z:
+            self.assertEqual(z["patch"].shape, (3, 1024))
+        verify_refit(self.out, sha256((self.out / "manifest.json").read_bytes()).hexdigest())
+        query["excluded_patches"] = [0, 1]
+        meta["labels_sha256"] = write(self.out / "train.jsonl", rows)
+        with self.assertRaisesRegex(ValueError, "Unbound source"):
+            verify_refit(self.out, write(self.out / "manifest.json", meta))
+
+    def test_receipt_refuses_rehashed_target_permission(self):
+        meta = export_refit(**self.kw)
+        audit = read(self.out / "refit_audit.json")
+        row = next(r for r in audit["sources"] if r["role"] == "inference")
+        row["normal_bank_allowed"] = True
+        meta["refit_audit_sha256"] = write(self.out / "refit_audit.json", audit)
+        with self.assertRaisesRegex(ValueError, "source permission"):
+            verify_refit(self.out, write(self.out / "manifest.json", meta))
+
+    def test_reject_rehashed_inference_npz_training_flag(self):
+        meta = export_refit(**self.kw)
+        audit = read(self.out / "refit_audit.json")
+        name = next(k for k, r in audit["frames"].items() if r["role"] == "inference")
+        path = self.out / name
+        with np.load(path, allow_pickle=False) as z:
+            arrays = dict(z)
+        arrays["training_allowed"] = True
+        np.savez(path, **arrays)
+        audit["frames"][name]["sha256"] = sha256(path.read_bytes()).hexdigest()
+        meta["refit_audit_sha256"] = write(self.out / "refit_audit.json", audit)
+        with self.assertRaisesRegex(ValueError, "frame metadata"):
+            verify_refit(self.out, write(self.out / "manifest.json", meta))
+
     def test_approval_flags_and_stale_pins(self):
-        for flag in APPROVALS:
+        for flag in (*APPROVALS, "normal_bank_allowed"):
             self.plan[flag] = True
             self.reject_before_loading()
             self.plan[flag] = False

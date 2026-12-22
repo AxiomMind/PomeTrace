@@ -1,9 +1,13 @@
 """Read-only verification of a B2 joint cache against an independently supplied manifest pin."""
 import argparse
+from io import BytesIO
 from pathlib import Path
 import re
 
-from .refit import APPROVALS, _checked, _groups, _normal_keys, _week
+import numpy as np
+
+from .refit import (APPROVALS, _checked, _check_use, _exclusions_pin, _groups, _normal_masks,
+                    _week)
 from .subspace import Scope, fingerprint, parse_json, require, tree, valid_sha, week_number
 
 
@@ -27,6 +31,20 @@ def _inventory(root, frames):
     return windows
 
 
+def _grants(rows, real, windows, targets, normal):
+    required = {(f, _week(i)) for f, t in windows for i in range(t-2, t+1)} | set(normal)
+    sources = {}
+    for r in rows:
+        key = r["fruit_id"], r["week"]
+        role = "inference" if key[0] in targets else "train"
+        require(key in required and key not in sources and r["role"] == role
+                and valid_sha(r["sha256"]), "Invalid source receipt")
+        _check_use(r, real, role, normal=key in normal)
+        sources[key] = r
+    require(sources.keys() == required, "Missing source receipt")
+    return sources
+
+
 def verify_refit(root, manifest_sha256):
     root = Path(root)
     meta = parse_json(_checked(root / "manifest.json", manifest_sha256))
@@ -36,6 +54,9 @@ def verify_refit(root, manifest_sha256):
             and meta.get("mode", mode) == mode and valid_sha(meta["plan_sha256"])
             and root.name != "b2-interface-only" and meta["refit_layout"] == "joint_npz"
             and meta["final_variant"] == "full" and meta["synthetic_bank"] is (not real)
+            and meta.get("normal_bank_allowed", False) is real
+            and valid_sha(meta.get("index_sha256"))
+            and type(meta.get("seed")) is int and meta["seed"] >= 0
             and all(meta.get(k) is real for k in APPROVALS), "Invalid version or approvals")
     audit = parse_json(_checked(root / "refit_audit.json", meta["refit_audit_sha256"]))
     frames, banks = audit["frames"], audit["banks"]
@@ -50,7 +71,11 @@ def verify_refit(root, manifest_sha256):
     allowed = [frozenset((f, w) for f, weeks in p.items() for w in weeks) for p in policies]
     require(allowed[0] != allowed[1], "Duplicate policies")
     scope = Scope(0, 10, meta["config_sha256"], frozenset(), targets, allowed[0] & allowed[1])
-    normal = _normal_keys(_checked(root / "train.jsonl", meta["labels_sha256"]), scope, real)
+    normal = _normal_masks(_checked(root / "train.jsonl", meta["labels_sha256"]), scope, real)
+    # Prior synthetic bundles had no permissions or per-patch quality overrides.
+    legacy = (not real and "sources" not in audit and not any(normal.values())
+              and all("exclusions_sha256" not in info["audit"] for info in banks.values()))
+    sources = {} if legacy else _grants(audit.get("sources", []), real, windows, targets, normal)
     used = set()
     for (t, held), fruits in _groups(windows).items():
         inference = t == 10
@@ -59,6 +84,20 @@ def verify_refit(root, manifest_sha256):
         require(bank in banks and members and banks[bank]["members"] == members, "Wrong bank members")
         used.add(bank)
         a = banks[bank]["audit"]
+        if not legacy:
+            require(a.get("index_sha256") == meta["index_sha256"]
+                    and a.get("labels_sha256") == meta["labels_sha256"]
+                    and a.get("exclusions_sha256") == _exclusions_pin(members, normal),
+                    "Unbound source, labels or patch exclusions")
+            remaining = {}
+            for f, w in members:
+                count = sources[f, w].get("valid_patches")
+                blocked = normal[f, w]
+                require(type(count) is int and len(blocked) < count <= 5*1024
+                        and all(i < count for i in blocked), "Invalid quality exclusion")
+                remaining[f] = remaining.get(f, 0) + count - len(blocked)
+            require(a["per_fruit"] == min(meta["per_fruit"], min(remaining.values())),
+                    "Sampling count does not reflect exclusions")
         allowlist = fingerprint([0, 10, a["groups_sha256"], meta["a1_sha256"], sorted(pins.values())])
         require(fingerprint(a) == bank and a["fold"] == 0 and a["origin"] == t
                 and a["seed"] == meta["seed"] and a["rank"] == meta["rank"] < a["count"]
@@ -80,9 +119,17 @@ def verify_refit(root, manifest_sha256):
                 if not inference:
                     scope.check(f, w)
                 require(entry["role"] == ("inference" if inference else "train")
-                        and entry["bank_sha256"] == bank and valid_sha(entry["source_sha256"]),
+                        and entry["bank_sha256"] == bank and valid_sha(entry["source_sha256"])
+                        and (legacy or sources[f, w]["sha256"] == entry["source_sha256"]),
                         "Invalid role, bank or source")
-                _checked(root / key, entry["sha256"])
+                with np.load(BytesIO(_checked(root / key, entry["sha256"])), allow_pickle=False) as z:
+                    flags = dict(role=entry["role"], bank_sha256=bank,
+                                 training_allowed=real and not inference, synthetic_bank=not real)
+                    for field, expected in flags.items():
+                        value = z[field] if field in z else None
+                        require(value is not None and value.shape == ()
+                                and type(value.item()) is type(expected) and value.item() == expected,
+                                "Inconsistent frame metadata")
     require(used == banks.keys(), "Unreferenced bank")
     return meta
 
