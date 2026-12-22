@@ -10,6 +10,11 @@ import tempfile
 
 import numpy as np
 
+if __package__:
+    from .c_weather_plan import check_a1_support
+else:
+    from c_weather_plan import check_a1_support
+
 
 def require(ok, message):
     if not ok:
@@ -35,7 +40,7 @@ def roles(root, tmp, groups, api):
     checks = 0
     open_issues = set()
     for fold, held in enumerate(groups, 1):
-        tr, sup, omitted = sorted(set(range(1, 11))-set(held))[:3]
+        tr, sup, other = sorted(set(range(1, 11))-set(held))[:3]
 
         def entry(t, train):
             return dict(fruit_id=f"{t}_1", week="week_08", role="train" if train else "eval",
@@ -55,6 +60,10 @@ def roles(root, tmp, groups, api):
             return api.A2Fold(tmp, fold, pin(path), for_training=True)
 
         require(len(load(idx).files) == 2, "Positive train/eval fixture rejected")
+        # The synthetic support fruit is absent from the query index by design.
+        frozen = [(f"{sup}_2", "week_06")]
+        require(check_a1_support(idx["entries"],held,frozen)["references"]==2,
+                "Independent A1 source rejected")
         for i, updates in (
             (0, dict(role="eval")), (1, dict(role="train")), (1, dict(training_allowed=True)),
             (0, dict(training_allowed=False)), (1, dict(evaluation_allowed=False)),
@@ -80,13 +89,16 @@ def roles(root, tmp, groups, api):
         if not refused(lambda: load(dict(idx, fold=float(fold)))):
             open_issues.add("A2 index floating fold accepted")
         unsupported = deepcopy(idx)
-        unsupported["entries"][0]["support"][0]["fruit_id"] = f"{omitted}_1"
+        unsupported["entries"][0]["support"][0]["fruit_id"] = f"{other}_1"
+        require(refused(lambda: check_a1_support(unsupported["entries"],held,frozen)),
+                "Substituted support not detected")
         if not refused(lambda: load(unsupported)):
-            open_issues.add("A2 support membership in private intersection needs provider audit")
+            open_issues.add("Verify support against the independent frozen A1 list at release")
     for bad in (True, False, 0, 6, 1.0, "1", -1):
         require(refused(lambda: api.A2Fold(tmp, bad, "")), "Invalid held-fold argument")
         checks += 1
-    return dict(folds=5, rejected=checks, observations=sorted(open_issues))
+    return dict(folds=5, rejected=checks, independent_support_checks=5,
+                rejected_support_substitutions=5, observations=sorted(open_issues))
 
 
 def weather(rows, targets, api):

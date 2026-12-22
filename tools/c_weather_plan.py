@@ -2,6 +2,7 @@
 from collections import Counter
 from hashlib import sha256
 import json
+import re
 
 
 def require(ok,why):
@@ -22,6 +23,51 @@ def check_replay_config(cfg):
             and cfg["folds"]==list(range(1,6)) and cfg["seeds"]==[17,29,43]
             and all(type(x) is int for x in cfg["folds"]+cfg["seeds"]),
             "Only the complete CPU simulation is accepted")
+
+
+def check_a1_support(entries, held, frozen_support, *, inner=None):
+    """Check a fold's separate A1 support keys, never infer them from the query scope.
+
+    The caller must authenticate the A1 source and separately check query permissions.
+    A provisional inner tree is diagnostic only. It must not change the outer fold.
+    """
+    require(len(held)==2 and len(set(held))==2 and
+            all(type(t) is int and 1<=t<=10 for t in held),"Invalid outer trees")
+    if inner is not None:
+        require(type(inner) is int and 1<=inner<=10 and inner not in held,"Invalid inner tree")
+
+    def key(fid,w):
+        require(isinstance(fid,str) and re.fullmatch(r"(?:10|[1-9])_[1-9][0-9]*",fid)
+                and isinstance(w,str) and re.fullmatch(r"week_(?:0[1-9]|10)",w),
+                "Invalid A1 support or query key")
+        return fid,w
+
+    def tree(fid):
+        return int(fid.split("_")[0])
+
+    support = {key(f,w) for f,w in frozen_support}
+    require(support and len(support)==len(frozen_support)
+            and all(tree(f) not in held for f,_ in support),"Invalid or held-out A1 support")
+    seen = set()
+    references = touching = outside = 0
+    for row in entries:
+        fid,w = key(row["fruit_id"],row["week"])
+        role = "eval" if tree(fid) in held else "train"
+        require((fid,w) not in seen and row["role"]==role
+                and (role=="train" or w>="week_08"),"Wrong query role or repeated query")
+        seen.add((fid,w))
+        refs = [key(r["fruit_id"],r["week"]) for r in row["support"]]
+        expected = {(f,t) for f,t in support if f!=fid and t<=w}
+        require(refs and len(refs)==len(expected) and set(refs)==expected,
+                "Missing, extra, duplicate or ineligible frozen A1 support")
+        references += len(refs)
+        if role=="train" and inner is not None and any(tree(f)==inner for f,_ in refs):
+            touching += 1
+            outside += tree(fid)!=inner
+    require(seen,"Empty query index")
+    return dict(queries=len(seen),support_keys=len(support),references=references,
+                inner_support_queries=touching if inner is not None else None,
+                other_train_tree_queries=outside if inner is not None else None)
 
 
 def validate_coverage(actual,expected):

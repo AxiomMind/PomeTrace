@@ -4,7 +4,7 @@ import unittest
 
 import numpy as np
 
-from tools.c_weather_plan import check_replay_config, reconstruct, validate_coverage
+from tools.c_weather_plan import check_a1_support, check_replay_config, reconstruct, validate_coverage
 from .gain import SEEDS, scores, sensitivity
 
 
@@ -19,6 +19,39 @@ def fixture():
                          target_weeks=["week_11",None,"week_13","week_14"]))
     keys = {(r["fruit_id"],w) for r in train+test if r["tree"]!=1 for w in r["history"]}
     return groups,train,test,keys
+
+
+class Support(unittest.TestCase):
+    def setUp(self):
+        self.frozen=[("2_2","week_01"),("3_2","week_08")]
+        self.refs=[dict(fruit_id=f,week=w) for f,w in self.frozen]
+        self.rows=[dict(fruit_id="1_1",week="week_07",role="train",support=self.refs[:1]),
+                   dict(fruit_id="1_1",week="week_08",role="train",support=self.refs),
+                   dict(fruit_id="3_1",week="week_09",role="train",support=self.refs),
+                   dict(fruit_id="4_1",week="week_08",role="eval",support=self.refs)]
+
+    def test_separate_frozen_pool_and_inner_exposure(self):
+        s=check_a1_support(self.rows,[4,5],self.frozen,inner=3)
+        self.assertEqual(s,dict(queries=4,support_keys=2,references=7,
+                               inner_support_queries=2,other_train_tree_queries=1))
+        self.assertIsNone(check_a1_support(self.rows,[4,5],self.frozen)["inner_support_queries"])
+
+    def test_missing_duplicate_future_substitution_and_query_role(self):
+        for change in (dict(support=[]),dict(support=self.refs),dict(support=self.refs[:1]*2),
+                       dict(support=[dict(fruit_id="6_1",week="week_01")]),
+                       dict(fruit_id="2_2"),dict(role="eval"),dict(week="week_11")):
+            with self.subTest(change=change),self.assertRaises(ValueError):
+                check_a1_support([dict(self.rows[0],**change)],[4,5],self.frozen)
+        with self.assertRaises(ValueError):
+            check_a1_support(self.rows*2,[4,5],self.frozen)
+
+    def test_held_or_duplicate_support_and_invalid_inner(self):
+        for bad in [[],self.frozen*2,self.frozen+[("4_3","week_01")]]:
+            with self.assertRaises(ValueError):
+                check_a1_support(self.rows,[4,5],bad)
+        for inner in [True,4,5,11]:
+            with self.assertRaises(ValueError):
+                check_a1_support(self.rows,[4,5],self.frozen,inner=inner)
 
 
 class Windows(unittest.TestCase):
