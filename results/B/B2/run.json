@@ -1,6 +1,6 @@
 {
   "task": "B2",
-  "commit": "c1a39f1483bb4ced3e525f739852d1428c9f95a2",
+  "commit": "6e89e4c659c0d4f79d7f0a7d751057cbad7a48cc",
   "command": "python -m src.defects.selfcheck --out local/synthetic && python -m src.defects.bridge --input local/a2 --pins local/pins-reviewed.json --out local/bridge && python src/defects/check_bridge.py --bundle local/bridge --d2 ../PomeTrace-D2 && python -m unittest discover -s src/defects -p 'test_*.py' && python tools/check.py && python tools/test_seed.py && python -m src.defects.check_refit --d3 ../PomeTrace-D3 && python -m src.defects.check_candidates --input \"$MANIFEST_DIR\" --pins \"$PINS\" && python -m src.defects.check_candidates --input \"$MANIFEST_DIR\" --pins \"$PINS\" --receipt \"$RECEIPT\" --receipt-sha256 \"$RECEIPT_SHA256\" && python -m unittest src.defects.test_d2_residuals -v && python -m unittest src.defects.test_d2_banks -v && python -m src.defects.check_refit --d3 ../PomeTrace-D3 --bank-seed 29",
   "environment": "Python 3.11.18, NumPy 2.4.6, PyTorch 2.16.0 CPU. A2 v2 frozen inputs, no encoder weights loaded. Delegated CPU check reported by A: Python 3.10.8, NumPy 1.26.4.",
   "split": "F1 / W10, A2 v2. Excluded two entire reserved fruits. No approved training or scoring labels. Five-fold model checks use only synthetic vectors. Bank preflight counts use metadata only. F1/W10: B checked the index and verified the delegated report for 773 candidate frames. No local candidate tensors read by B.",
@@ -339,7 +339,27 @@
       "real_bank_built": false,
       "real_features_read": 0,
       "formal_training": false,
-      "formal_scoring": false
+      "formal_scoring": false,
+      "b2_revision": "c1a39f1483bb4ced3e525f739852d1428c9f95a2"
+    },
+    "target_tree_isolation": {
+      "unit_tests": 84,
+      "bank_seed": 29,
+      "model_seeds": [
+        17,
+        29,
+        43
+      ],
+      "layout": "joint_npz",
+      "grouping": "origin_query_tree_v1",
+      "development_frames": 12,
+      "inference_frames": 51,
+      "d3_revision": "ef92b085e4f72cafba82aaa6521f507ef80582cc",
+      "legacy_simulation_readback": true,
+      "synthetic_only": true,
+      "formal_training": false,
+      "formal_scoring": false,
+      "real_bank_built": false
     }
   },
   "limitations": "Synthetic normal bank, interface checks only. Two single-frame histories cannot enter the D2 three-frame reader. No disease or scratch performance estimates. A1 uses a pinned reconstructed plan for this historical interface check. The subsequent index-only check uses the complete A1 frozen plan. A reported reading candidate files on the server. B validated the report against the pinned index and did not re-read candidate arrays. All candidate frames remain under review. No permission to train or score. Only weight digest declarations were checked. D3 refit interface verified on synthetic data only. No real refit authorization, inference or training.",
