@@ -106,6 +106,14 @@ class Locks(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"independent"):
                 truth_matrix([],"real",root,None)
 
+    def test_missing_pin_before_file_access(self):
+        with TemporaryDirectory() as tmp:
+            for bad in ("","X"*64,None,0):
+                with self.assertRaisesRegex(ValueError,"independent"):
+                    truth_matrix([],"real",Path(tmp),bad)
+            with self.assertRaises(ValueError):
+                truth_matrix([],"unspecified",Path(tmp),None)
+
     def test_corrupted_tables(self):
         with TemporaryDirectory() as tmp:
             path = Path(tmp)/"paired.csv"

@@ -10,6 +10,7 @@ import numpy as np
 
 from tools.c_weather_plan import digest as plan_digest, reconstruct, validate_coverage
 
+from .ablation import ablations
 from .gain import CONTRASTS, SEEDS, VARIANTS, paired, require, scores, sensitivity
 
 FOLDS = list(range(1,6))
@@ -66,7 +67,8 @@ def permitted(data,groups,labels):
         require(digest(data/name)==pin,"policy digest")
         doc = read(data/name)
         require(set(doc)=={"allowed","version","groups"} and doc["version"]=="B1-holdout-v1"
-                and doc["groups"]==groups,"policy mismatch")
+                and doc["groups"]==groups and all(type(t) is int for g in doc["groups"] for t in g),
+                "policy mismatch")
         raw = []
         for fid,weeks in doc["allowed"].items():
             require(isinstance(weeks,list) and weeks,"empty policy entry")
@@ -82,7 +84,8 @@ def check_run(root,folder,mode,pred_pin):
     cfg_hash = digest(folder/"config.json")
     if mode=="real":
         require(not (folder/"simulation.json").exists(),"mock record cannot be scored as real")
-        require(pred_pin==digest(folder/"predictions.json"),"independent frozen run digest required")
+        require(isinstance(pred_pin,str) and re.fullmatch("[a-fA-F0-9]{64}",pred_pin)
+                and pred_pin.lower()==digest(folder/"predictions.json"),"independent frozen run digest required")
     pred = read(folder/"predictions.json")
     require(pred["config"]==cfg_hash and mode==lock["mode"] and lock["limit"]==0
             and lock["folds"]==FOLDS and lock["seeds"]==list(SEEDS)
@@ -184,15 +187,18 @@ def cohort(root, mode, data, simulated_subset, cfg, folder):
 
 
 def truth_matrix(rows,mode,data,truth_pin):
+    require(mode in ("real","smoke"),"Unknown evaluation mode")
     if mode=="smoke":
         def label(fid,w):
             raw = sha256(f"stage|{fid}|{w}".encode()).digest()
             return int.from_bytes(raw[:8],"little")%3
         truth_id = "SYNTHETIC_ONLY"
     else:
+        require(isinstance(truth_pin,str) and re.fullmatch("[a-fA-F0-9]{64}",truth_pin),
+                "independent locked score-label digest required")
         file = data/"outer.jsonl"
         truth_id = digest(file)
-        require(truth_pin==truth_id,"independent locked score-label digest required")
+        require(truth_pin.lower()==truth_id,"independent locked score-label digest required")
         values = {}
         for x in lines(file):
             k = (x["fruit_id"],x["week"])
@@ -255,6 +261,16 @@ def verify(root,run,mode,*,simulated_subset=False,pred_pin=None,truth_pin=None):
                for s,models in probabilities.items()}
     point,table = paired(y,by_seed,trees)
     extra = sensitivity(y,by_seed,trees)
+    arms = ablations(y,by_seed,trees)
+    for row in table:
+        match = next(r for r in arms if (r["horizon"],r["a"],r["b"],r["c"]) ==
+                     (row["horizon"],row["model"],row["reference"],None))
+        for k in ("n","trees","all_trees","missing","delta_macro_f1","draws"):
+            same(row[k],match[k])
+        if row["trees"] >= 2:
+            for k in ("lo95","hi95","valid"):
+                same(row[k],match[k])
+                same(row["active"][k],match["active_"+k])
     for r in extra:
         ref = next(z for z in table if all(r[k]==z[k] for k in ("horizon","model","reference")))
         same(r["delta_macro_f1"],ref["delta_macro_f1"])
@@ -266,7 +282,7 @@ def verify(root,run,mode,*,simulated_subset=False,pred_pin=None,truth_pin=None):
     compare_paired(folder/"paired.csv",mode,table)
     return dict(mode=mode,simulation=mode=="smoke",seeds=SEEDS,epochs=cfg["epochs"],batch=cfg["batch"],
                 trees=len(set(trees)),folds=folds,n=len(y),files=150,d_paired_verified=20,
-                scores=point,contrasts=table,sensitivity=extra,window_counts=overview,
+                scores=point,contrasts=table,sensitivity=extra,ablations=arms,window_counts=overview,
                 predictions_sha256=digest(folder/"predictions.json"))
 
 
@@ -274,11 +290,12 @@ def export(result,out):
     out.mkdir(exist_ok=True,parents=True)
     (out/"gain.json").write_text(json.dumps(result,ensure_ascii=False,indent=2,allow_nan=False),
                                 encoding="utf8")
-    with (out/"sensitivity.csv").open("w",encoding="utf-8-sig",newline="") as fp:
-        rows = result["sensitivity"]
-        writer = csv.DictWriter(fp,fieldnames=["mode",*rows[0].keys()])
-        writer.writeheader()
-        writer.writerows(dict(mode=result["mode"],**row) for row in rows)
+    for key in ("sensitivity","ablations"):
+        with (out/(key+".csv")).open("w",encoding="utf-8-sig",newline="") as fp:
+            rows = result[key]
+            writer = csv.DictWriter(fp,fieldnames=["mode",*rows[0].keys()])
+            writer.writeheader()
+            writer.writerows(dict(mode=result["mode"],**row) for row in rows)
     with (out/"paired-audit.csv").open("w",encoding="utf-8-sig",newline="") as fp:
         writer = csv.writer(fp)
         writer.writerow(["mode","model","reference","horizon","week","n","missing","trees","all_trees",
