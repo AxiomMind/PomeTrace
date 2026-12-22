@@ -5660,5 +5660,17 @@
     },
     "contrasts": 24,
     "observed_extension_results": null
+  },
+  "manuscript_table_checks": {
+    "commit": "ea095230be004b8d28ace3a8bcac16ed2356e313",
+    "input": "Artificial workbook and previously generated synthetic model summaries only.",
+    "a3_contract_checked": "7749a9c0182a78db78d3d5e96436b94d1ab78340",
+    "public_tests_passed": 87,
+    "synthetic_local_handoff_tests": 8,
+    "table2_periods": 3,
+    "table3_comparisons": 8,
+    "table3_deletions_checked": 80,
+    "table4_coefficients": 16,
+    "formal_tables_filled": false
   }
 }
