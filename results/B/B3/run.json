@@ -1,13 +1,13 @@
 {
   "task": "B3",
-  "commit": "4792a786f9e65edf344e4dfd65864d129c210d37",
-  "command": "python -m unittest discover -s src/defects -p \"test_*.py\" && python -m src.defects.b3_preflight status",
+  "commit": "ed9ca448c024fa15a3d6859b5b60defefc906047",
+  "command": "python -m unittest discover -s src/defects -p \"test_*.py\" && python -m src.defects.b3_preflight status && python tools/check.py && python tools/test_seed.py",
   "environment": "Python 3.11.18, openpyxl 3.1.5, CPU, no weights",
   "split": "计数用例每折 1 个虚构果周，配对用例模拟 5 折、3 个种子、3 组。另在本地只读核查冻结协议，未加载真实标签或折外预测。",
   "seed": 0,
   "metrics": {
-    "unit_tests": 33,
-    "passed": 33,
+    "unit_tests": 41,
+    "passed": 41,
     "synthetic_sheet_check": {
       "a3_commit": "6a753745e4886cc9256361fb389294ba387e6ad5",
       "matched_keys": 2656,
@@ -31,7 +31,20 @@
       "decode_failures": 3
     },
     "real_samples": 0,
-    "final_workbook_created": false
+    "final_workbook_created": false,
+    "synthetic_scratch_bridge": {
+      "a3_commit": "7749a9c0182a78db78d3d5e96436b94d1ab78340",
+      "matched_keys": 2656,
+      "simulated_stage_revisions": 140,
+      "positive": 532,
+      "pure": 177,
+      "mixed": 355,
+      "recovered": 0,
+      "a3_scratch_checked": true,
+      "rejected_negative_cases": 14,
+      "same_stage_swap_rejected": true,
+      "workbook_files_saved": 0
+    }
   },
-  "limitations": "协议覆盖量不能用作真实评分分母。配对验证只核对声明、输入与摘要。真实精确率、召回、F1、单纯划痕误报率、混合样本漏检率及消融差异均待授权数据。"
+  "limitations": "协议覆盖量不能用作真实评分分母。配对验证只核对声明、输入与摘要。真实精确率、召回、F1、单纯划痕误报率、混合样本漏检率及消融差异均待授权数据。 两次全协议合成联调单独在本地执行，第二次加入模拟阶段修订。跨端摘要一致仅说明两组划痕记录逐键一致。"
 }
