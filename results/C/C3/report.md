@@ -4,12 +4,12 @@
 
 ## 复跑任务二
 
-先按 C2 的 `810f26f` 说明，在获准的本地环境依次执行 retrospective、lag_check 和 stability，前两步指定 `--out c2_formal_verified`。在 C3 根目录执行以下命令。使用相同的 C2 依赖和可显示中文的字体。输出时会更新本机同名文件，请保留原交付版。
+先按 C2 的 `920a972` 说明，在获准的本地环境依次执行 retrospective、lag_check 和 stability，前两步指定 `--out c2_formal_verified`。在 C3 根目录执行以下命令。使用相同的 C2 依赖和可显示中文的字体。输出时会更新本机同名文件，请保留原交付版。
 
 ```text
 python -m src.weather.task2 ../C2/local/c2_formal_verified --stability ../C2/local/c2_stability
 python -m src.weather.availability ../C2
-python -m unittest src.weather.test_window_plan src.weather.test_gain src.weather.test_supplement src.weather.test_task2 src.weather.test_history
+python -m unittest src.weather.test_window_plan src.weather.test_gain src.weather.test_ablation src.weather.test_supplement src.weather.test_task2 src.weather.test_history
 ```
 
 生成器检查主分析、图表和补充试验的摘要，核对日历周配对、阶段转移、采样诊断和区间。全期与前十周使用同一批果实，检查时间范围的影响。图表区分后验可信区间和按树重采样的置信区间。第二批分析和正式预测增益均未写入。原来的三图版可省略 `--stability` 复跑。
@@ -38,7 +38,7 @@ python -m src.weather.plot_gain_check local/gain/smoke/sim9/<预测摘要前16�
 
 | 核验场景 | 结果 | 解释 |
 |---|---|---|
-| D2 当前版本的单元测试 | 30 项通过 | CPU，未接触真实训练或评分标签 |
+| D2 单独分支的单元测试 | 30 项通过 | CPU，未接触真实训练或评分标签 |
 | 原生十树模拟 | 183 个留出窗口 | 使用 D2 未改动的 fit 和 d2_analysis 入口 |
 | 公开缺树示例 | 五折训练 773、855、871、953、836，留出 39、30、29、17、36 | 151 个留出窗口，9 棵树 |
 | 另一个九树模拟 | 指定五折训练数和留出数，结果可重复 | 仅匹配数量，不能从中还原真实名单 |
@@ -66,12 +66,48 @@ python -m src.weather.plot_gain_check local/gain/smoke/sim9/<预测摘要前16�
 python tools/check_d_scope.py <D2根目录> --omit <缺席树号> --original <原名单> --original-sha256 <独立摘要> --candidate <候选名单> --candidate-sha256 <独立摘要>
 ```
 
+## D2 与 D3 合并后的独立复审
+
+复审 [D3 的 ef92b08](https://github.com/AxiomMind/PomeTrace/pull/21#pullrequestreview-6454051511) 时，已确认 D2 的 `1f40c1b` 是其祖先。合并后的代码保留按角色检查和五折限制。以下均为隔离环境的模拟核验。
+
+| 检查 | 结果与解释 |
+|---|---|
+| 合并版单元测试 | CPU 重跑 35 项通过。未调用 GPU 或真实实验入口 |
+| 角色检查 | 5 折正例有效，97 个不合规的行、用途或调用参数被拒绝 |
+| D3 独立输入 | 17 个目标窗口、51 帧无标签推理历史。10 树与 9 树场景各验证 81、78 个临时联合帧，分别含每棵训练树的一个示例窗口。每个场景 25 个异常输入被拒绝 |
+| 重训气象 | 10 树模拟的 1,296 个开发窗口含 1,686 个唯一历史果周。指定数量的 9 树模拟有 716 个不同开发窗口，分折累计使用 2,864 次，重训尺度使用 936 个唯一历史果周。改变目标气象未影响训练尺度 |
+| 预测与导出 | 10 树原生模拟跑完五折、三种子、十方案和 D3 重训。核对权重与预测摘要，按原始目标顺序复算 68 行模拟表。9 树只测重训接口与尺度，无正式重训 |
+| 三组独立回放 | 十树 183 个、九树公开示例 151 个、九树指定数量 102 个留出窗口。每组均核对 150 份预测、D 的 20 行配对表及 C 的附加统计。三组用途不同，不能合并计作样本量 |
+| 反例与复算 | 指定数量的九树场景 20 组异常输入全部拒绝。另对 183、102 窗口两组逐果赋树权重，重算各 48 项点估计与两套区间，结果一致 |
+
+仍有两处需要交付端确认。[A2 索引](https://github.com/AxiomMind/PomeTrace/pull/17#pullrequestreview-6454049157)中的布尔折号或等值浮点数可能误收，严格整数约束需覆盖写入的折号。支持图属于许可交集也需单独核验。保持身份和形状相同而更改模拟 `fold_0` 残差，现有路径与帧检查仍可通过。重训或恢复前需核验独立清单摘要或等价的只读版本保障。未从模拟结果推断实际名单、来源合规性或正式增益。
+
+### 复跑独立检查
+
+使用上述 C3 模拟目录，在 D 环境安装 PyTorch 与 openpyxl。第一个命令验证整个目标侧和每棵训练树的合成联合帧。第二个命令仅用于已完成原生十树 smoke 导出的独立目录，核对模拟工作簿。两个命令均不接收正式实验目录作评分用途。
+
+```text
+python tools/check_d3_contract.py local/sim9 --nine
+python tools/check_d3_contract.py <原生十树模拟副本> --smoke-run native10
+python -m src.weather.paper_methods
+```
+
+方法图只使用预设的时间范围和对照关系，输出到 `local/task2-methods/`。论文版在原报告外单独保留，正式结果表留空，未引用模拟分数。
+
+### 四跨度消融表
+
+在 `verify_gain` 后增加 `--table5`，可在通过核验后另生成四周汇总表和图。模拟图和表使用 `SIMULATED-` 前缀。正式版由有评分权限的一方在锁定环境运行，独立确认预测清单及真值摘要。正式标签不会发到公开仓库。
+
+- `paired-audit.csv` 保留 24 行配对统计，`sensitivity.csv` 保留 12 行次要指标与删树结果。`ablations.csv` 记录 12 种比较 × 4 个跨度共 48 行。其中包含同一主比较的不同汇总视图，不能把三个表的行数相加作为独立检验次数。
+- 三种子先平均概率、后取最大类，平票取较低阶段。两臂比较为 A 减 B。四臂差为 `(full − defects) − (weather − calendar)`，反映启用残差与划痕辅助监督前后的气象增益差。四臂共用每次抽样的整树权重，直接对差值取分位数。
+- 每个跨度并列全部留出树和有真值树的有效抽样次数及区间。论文汇总使用全部留出树的配对区间。任一套有效比例低于 90% 或不足两棵有效树，仅保留点估计和状态。缺真实类别则连同点估计一起留空。附表提供有效果数、树数、三类支持数和各随机种子的点估计。
+
 ## 正式回测交接
 
 仅在获准评分的环境中，确认正式用途、两版许可和输入版本，冻结预测后独立提供预测清单与外层评分真值摘要。先核对每折十棵树的角色与窗口数（含零记录）、历史与目标掩码、预测摘要，再打开评分真值。无需向 C 传送外层标签或逐果预测。
 
 ```text
-python -m src.weather.verify_gain <D2根目录> <运行名> --mode real --predictions-sha256 <冻结预测摘要> --truth-sha256 <锁定评分摘要>
+python -m src.weather.verify_gain <D2根目录> <运行名> --mode real --predictions-sha256 <冻结预测摘要> --truth-sha256 <锁定评分摘要> --table5
 ```
 
 评分端的聚合结果生成在 `local/gain/real/`。出现差异时保留原评分，先查版本、摘要、许可、顺序和分母。名单一致或模拟通过均不能替代实际授权。

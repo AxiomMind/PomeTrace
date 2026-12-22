@@ -1,13 +1,15 @@
 {
   "task": "C3",
-  "commit": "9a3723172a171b8895dcb65b89bc0e0e435b5b8c",
-  "command": "python -m src.weather.verify_gain local/sim9 sim9 --mode smoke --simulated-subset",
-  "public_tests": "python -m unittest src.weather.test_window_plan src.weather.test_gain src.weather.test_supplement src.weather.test_task2 src.weather.test_history",
+  "commit": "26ea51f96d9bbaba939f2bd559bccf3f8cf0f774",
+  "command": "python -m src.weather.verify_gain local/sim9 sim9 --mode smoke --simulated-subset --table5",
+  "public_tests": "python -m unittest src.weather.test_window_plan src.weather.test_gain src.weather.test_ablation src.weather.test_supplement src.weather.test_task2 src.weather.test_history",
   "simulation": [
     "python tools/simulate_d_gain.py ../D2 local/sim9 --omit 1",
     "python tools/check_d_folds.py local/sim9 --synthetic",
     "python tools/check_d_scope.py local/sim9 --self-test --omit 1",
-    "python -m src.weather.verify_gain local/sim9 sim9 --mode smoke --simulated-subset"
+    "python -m src.weather.verify_gain local/sim9 sim9 --mode smoke --simulated-subset --table5",
+    "python tools/check_d3_contract.py local/sim9 --nine",
+    "python -m src.weather.paper_methods"
   ],
   "environment": "Windows CPU, Python 3.13.11. D2 synthetic run with torch 2.16.0+cpu, numpy 2.5.5. C3 audit with numpy 2.3.5 and matplotlib 3.10.9.",
   "split": "Frozen D2 groups. Native 10-tree smoke plus two synthetic 9-tree cohorts. No new real observations.",
@@ -15,7 +17,7 @@
   "metrics": {
     "report_figures_verified": 6,
     "archive_files_verified": 8,
-    "public_tests_passed": 45,
+    "public_tests_passed": 55,
     "baseline_rejected_nine_tree_cases": 50,
     "corrected_ten_tree_cases": 5,
     "corrected_nine_tree_cases": 50,
@@ -43,8 +45,14 @@
     "native_smoke_holdouts": 183,
     "synthetic_role_seed_permutation_checks": 30,
     "paired_sensitivity_rows": 12,
-    "synthetic_tampering_rejected": 13,
-    "formal_scoring_performed": false
+    "synthetic_tampering_rejected": 20,
+    "formal_scoring_performed": false,
+    "d2_d3_integrated_tests": 35,
+    "ablation_rows_per_suite": 48,
+    "ablation_comparisons_per_week": 12,
+    "table5_aggregate_rows": 4,
+    "formal_results_in_paper": false,
+    "method_figures": 2
   },
   "limitations": "Synthetic tests only. C has not verified real policy identities, received an extended retrospective grant, reconciled final A results or scored formal D predictions.",
   "scope_validation": {
@@ -66,5 +74,59 @@
     "commit": "e69d4a4ab39cecf4dfd2eab24bdd0489e7982f86",
     "command": "python -m src.weather.plot_gain_check local/gain/smoke/sim9/<digest-prefix>/gain.json",
     "invalid_inputs_rejected": 4
+  },
+  "d3_review": {
+    "d3_commit": "ef92b085e4f72cafba82aaa6521f507ef80582cc",
+    "d2_is_ancestor": true,
+    "check_program_commit": "da91fa4c9e8ce8b180e237d6aa7541f24d80f693",
+    "d3_native_smoke_command": "python tools/check_d3_contract.py <isolated-native-smoke-checkout> --smoke-run native10",
+    "native_workbook_cells_checked": 68,
+    "synthetic_target_history_frames": 51,
+    "role_negative_checks": 97,
+    "joint_negative_checks_per_scenario": 25,
+    "accepted_invalid_index_metadata": [
+      "boolean true as fold 1",
+      "floating-point fold equal to integer"
+    ],
+    "needs_independent_release_check": [
+      "A2 support eligibility",
+      "immutable fold_0 joint frame contents"
+    ],
+    "real_policy_confirmation": false
+  },
+  "ablation_validation": {
+    "per_suite_frozen_predictions": 150,
+    "per_suite_D_pairs": 20,
+    "synthetic_suites": [
+      {
+        "trees": 10,
+        "held": 183,
+        "epochs": 1,
+        "batch": 128
+      },
+      {
+        "trees": 9,
+        "held": 151,
+        "epochs": 1,
+        "batch": 128
+      },
+      {
+        "trees": 9,
+        "held": 102,
+        "epochs": 3,
+        "batch": 32
+      }
+    ],
+    "independent_weighted_recomputations": {
+      "held_counts": [
+        183,
+        102
+      ],
+      "effects_per_suite": 48,
+      "interval_sets_per_effect": 2,
+      "draws": 5000,
+      "comparison_atol": 1e-12
+    },
+    "real_results": null
   }
 }
