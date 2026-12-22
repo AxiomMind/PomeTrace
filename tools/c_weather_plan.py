@@ -13,6 +13,17 @@ def digest(obj):
     return sha256(json.dumps(obj,sort_keys=True,separators=(",",":"),allow_nan=False).encode()).hexdigest()
 
 
+def check_replay_config(cfg):
+    """Before reading a mock subset, require a complete synthetic CPU experiment."""
+    require(cfg["mode"]=="smoke" and cfg["version"]=="synthetic" and cfg["device"]=="cpu"
+            and type(cfg["epochs"]) is int and cfg["epochs"]>=1
+            and type(cfg["batch"]) is int and cfg["batch"]>=1
+            and type(cfg["limit"]) is int and cfg["limit"]==0
+            and cfg["folds"]==list(range(1,6)) and cfg["seeds"]==[17,29,43]
+            and all(type(x) is int for x in cfg["folds"]+cfg["seeds"]),
+            "Only the complete CPU simulation is accepted")
+
+
 def validate_coverage(actual,expected):
     """A missing zero, swapped role or a bool in place of a count must fail."""
     require(isinstance(actual,dict) and set(actual)==set(expected),"wrong coverage folds")

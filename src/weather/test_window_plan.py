@@ -4,7 +4,7 @@ import unittest
 
 import numpy as np
 
-from tools.c_weather_plan import reconstruct, validate_coverage
+from tools.c_weather_plan import check_replay_config, reconstruct, validate_coverage
 from .gain import SEEDS, scores, sensitivity
 
 
@@ -22,6 +22,17 @@ def fixture():
 
 
 class Windows(unittest.TestCase):
+    def test_mock_refit_requires_synthetic_cpu_config(self):
+        cfg = dict(mode="smoke",version="synthetic",device="cpu",epochs=3,batch=32,
+                   seeds=[17,29,43],limit=0,folds=list(range(1,6)))
+        check_replay_config(cfg)
+        for change in (dict(mode="real"),dict(version="review"),dict(device="cuda"),
+                       dict(limit=False),dict(limit=1),dict(batch=0),dict(epochs=True),
+                       dict(seeds=[17]),dict(seeds=[17,29.,43]),dict(folds=[1,2,3,4]),
+                       dict(folds=[True,2,3,4,5]),dict(folds=[1.,2,3,4,5])):
+            with self.subTest(change=change),self.assertRaises(ValueError):
+                check_replay_config(dict(cfg,**change))
+
     def test_zero_role_and_counts(self):
         parts,coverage,summary = reconstruct(*fixture())
         self.assertEqual(coverage["1"]["1"],dict(role="test",n=0))
