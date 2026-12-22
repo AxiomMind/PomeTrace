@@ -12,6 +12,7 @@ from tempfile import TemporaryDirectory
 import numpy as np
 
 from .bridge import _check_source, _check_versions, _read_verified, d2_frame
+from .d2_release import check_evidence, check_inner_support, check_release
 from .refit import BANK_SEED
 from .subspace import fingerprint, parse_json, require, tree, valid_sha, week_number
 
@@ -61,18 +62,56 @@ def _source(source, pin, scope, synthetic, evaluation):
         _check_source(row, scope, role)
         if not synthetic:
             require(row.get("training_allowed") is (role == "train")
-                    and (role == "train" or (row.get("evaluation_allowed") is True
-                                            and row.get("normal_bank_allowed") is False)),
+                    and row.get("evaluation_allowed") is (role == "eval")
+                    and row.get("scoring_allowed") is False and row.get("synthetic", False) is False
+                    and type(row.get("normal_bank_allowed")) is bool
+                    and (role == "train" or row["normal_bank_allowed"] is False),
                     "行级用途未核准或与角色不符")
+            check_evidence(row)
         result[k] = row
+    if not synthetic:
+        check_release(index, scope, result)
     return result
+
+
+def inspect_release(*, source, index_sha256, scope, evaluation_keys=frozenset(),
+                    inner_trees=(), read_arrays=False):
+    """Read-only A2 fold intake. Never loads labels, fits a bank or emits a grant."""
+    root = Path(source)
+    require(type(read_arrays) is bool and at_origin(scope, 10) == scope and valid_sha(index_sha256)
+            and isinstance(evaluation_keys, (set, frozenset)) and evaluation_keys <= scope.held_candidates,
+            "核验需要 W10 双许可和独立核准范围")
+    inner = tuple(inner_trees)
+    require(all(type(i) is int and 1 <= i <= 10 and i not in scope.held for i in inner)
+            and len(inner) == len(set(inner)), "内层验证树无效")
+    rows = _source(root, index_sha256, scope, False, evaluation_keys)
+    require({k for k, r in rows.items() if r["role"] == "eval"} == evaluation_keys,
+            "发布的留出历史与核准键不一致")
+    conflicts = sum(any(tree(r["fruit_id"]) in inner for r in row["support"]) for row in rows.values())
+    verified = valid = 0
+    if read_arrays:
+        require(not conflicts, "内层支持冲突，只能核对元数据")
+        require({p.name for p in root.glob("*.npz")} == {row["path"] for row in rows.values()},
+                "发布目录中有多余或缺失的特征")
+        for row in rows.values():
+            vectors, _ = _read_verified(root, row, scope)
+            valid += len(vectors)
+            verified += 1
+            del vectors
+        require(sha256((root / "index.json").read_bytes()).hexdigest() == index_sha256,
+                "实读期间索引发生变化")
+    return dict(fold=scope.fold, index_sha256=index_sha256, entries=len(rows),
+                train=len(rows)-len(evaluation_keys), evaluation=len(evaluation_keys),
+                revised=sum(row["evidence"]["revised"] for row in rows.values()),
+                inner_trees=sorted(inner), support_conflicts=conflicts,
+                npz_verified=verified, verified_valid_patches=valid, verification_only=True)
 
 
 def _plan(scope, entries, banks, windows, synthetic, index_sha256):
     requests = list(windows)
     require(requests and len(requests) == len(set(requests)) and set(requests) == banks.keys(),
             "窗口重复、缺失或与正常库分配不同")
-    seeds, plans = set(), set()
+    seeds, plans, splits = set(), set(), set()
     windows_sha256 = fingerprint(sorted(requests))
     for f, t in requests:
         bank = banks[f, t]
@@ -97,6 +136,13 @@ def _plan(scope, entries, banks, windows, synthetic, index_sha256):
                     and "excluded_tree" in a and a["excluded_tree"] == (None if held else tree(f))
                     and (held or type(a["excluded_tree"]) is int),
                     "建库计划不允许导出或与源索引、窗口、排除树不符")
+            inner = a.get("inner_trees")
+            require(isinstance(inner, list) and all(type(i) is int and 1 <= i <= 10
+                    and i not in scope.held for i in inner) and inner == sorted(set(inner))
+                    and all(tree(fid) not in inner for fid in bank.members),
+                    "正常库内层验证树记录无效或与成员冲突")
+            check_inner_support(entries, ((f, f"week_{i:02d}") for i in range(t-2, t+1)), inner)
+            splits.add(tuple(inner))
             plans.add(a["plan_sha256"])
             eligible = {fid for fid, week in query.permitted if week_number(week) <= t-2}
             require(bank.members <= eligible and a.get("training_allowed") is True
@@ -105,6 +151,7 @@ def _plan(scope, entries, banks, windows, synthetic, index_sha256):
                     and type(a.get("through")) is int and a["normal_max_week"] <= a["through"] <= t-2,
                     "正常库缺少对应起点的有效凭据")
         seeds.add(a["seed"])
+    require(len(splits) <= 1, "同一折不能混用内层验证树")
     require(len(plans) <= 1, "同一份 D2 索引不能混用建库计划")
     require(len(seeds) == 1, "同一份 D2 索引不能混用正常库种子")
     return sorted(requests), seeds.pop()

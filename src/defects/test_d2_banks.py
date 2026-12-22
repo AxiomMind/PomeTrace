@@ -9,7 +9,8 @@ from unittest.mock import patch
 import numpy as np
 
 from src.defects import d2_banks as db
-from src.defects.bridge import WEIGHT_SHA256
+from src.defects.bridge import WEIGHT_SHA256, _read_verified
+from src.defects.test_d2_residuals import release_fixture
 from src.defects.d2_residuals import _plan, at_origin, export_residuals
 from src.defects.refit_fixture import _frames, _write
 from src.defects.subspace import Scope, fingerprint
@@ -38,7 +39,7 @@ class BankPlanTests(unittest.TestCase):
                         quality_reviewed=True, fold_isolation_checked=True, synthetic_bank=False,
                         windows=self.windows, evaluation_keys=sorted(self.held), evaluation_allowed=True,
                         inner_trees=[5], labels_sha256=_write(self.labels, self.rows))
-        self.entries = {k:dict(key=k, normal_bank_allowed=k in permitted) for k in permitted | self.held}
+        self.entries = {k:dict(key=k, support=[], normal_bank_allowed=k in permitted) for k in permitted | self.held}
 
     def run_plan(self, **changes):
         return db.build_banks(source=self.plan.parent, scope=self.scope,
@@ -116,10 +117,10 @@ class BankPlanTests(unittest.TestCase):
                         normal_bank_allowed=(f, w) not in self.held,
                         support=[dict(fruit_id="6_500", week="week_01")])
                    for f,w in sorted(self.entries)]
-        return _write(self.plan.parent / "index.json", dict(
+        return _write(self.plan.parent / "index.json", release_fixture(dict(
             schema=1, config=cfg, config_sha256=self.scope.config, cutoff=10, fold=1,
             weights_sha256=WEIGHT_SHA256, groups_sha256=s.groups_sha256,
-            training_allowed=not synthetic, entries=entries))
+            training_allowed=not synthetic, entries=entries), self.scope))
 
     def test_interface_only_and_review_indices_rejected(self):
         with patch.object(db, "_read_verified") as read:
@@ -157,7 +158,8 @@ class BankPlanTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             check({k:banks[k] for k in keys[:-1]})
         for change in (dict(residual_export_allowed=False), dict(excluded_tree=2), dict(excluded_tree=True),
-                       dict(plan_sha256="7"*64)):
+                       dict(plan_sha256="7"*64), dict(inner_trees=[True]), dict(inner_trees=[2]),
+                       dict(inner_trees=[6]), dict(inner_trees=[5,5])):
             b = banks[keys[0]]
             with self.subTest(change=change), self.assertRaises(ValueError):
                 check({**banks, keys[0]:replace(b, audit=dict(b.audit, **change))})
@@ -187,7 +189,7 @@ class BankPlanTests(unittest.TestCase):
         support = info["entries"][0]["support"]
         for row, generated in zip(info["entries"], _frames(root, self.scope.config, support, items, fold=1)):
             row.update(generated)
-        pin = _write(path, info)
+        pin = _write(path, release_fixture(info, self.scope))
         windows = [("1_1", 5), ("7_1", 10)]
         banks = self.run_plan(index_sha256=pin, windows=windows, seed=29, inner_trees=[])
         out = root / "b2"
@@ -210,3 +212,122 @@ class BankPlanTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "A2 frame not authorized"):
                 self.run_plan()
             read.assert_not_called()
+
+    def test_missing_or_drifted_release_rejected_before_arrays(self):
+        self.index()
+        path = self.plan.parent / "index.json"
+        raw = path.read_bytes()
+        with patch.object(db, "_read_verified") as read:
+            for change in [lambda d: d.pop("purpose"), lambda d: d.pop("provenance"),
+                           lambda d: d["entries"].pop(0),
+                           lambda d: d["provenance"]["train"].pop("quality_sha256"),
+                           lambda d: d.update(scoring_allowed=True),
+                           lambda d: d.update(frozen_sha256="e"*64),
+                           lambda d: d["entries"][0].update(mask_sha256="d"*64),
+                           lambda d: d["entries"][0].update(valid_patches=True),
+                           lambda d: d["entries"][0].pop("evidence"),
+                           lambda d: d["entries"][0].update(scoring_allowed=True),
+                           lambda d: d["entries"][0].update(evidence_sha256="9"*64)]:
+                doc = json.loads(raw)
+                change(doc)
+                with self.subTest(change=change), self.assertRaises(ValueError):
+                    self.run_plan(index_sha256=_write(path, doc))
+            read.assert_not_called()
+
+    def test_revision_chain_cannot_borrow_future_evidence(self):
+        self.index()
+        path = self.plan.parent / "index.json"
+        doc = json.loads(path.read_bytes())
+        row = doc["entries"][0]
+        proof = row["evidence"]
+        proof["revised"] = True
+        basis = dict(max_week=1, verified=True, basis_sha256="a"*64)
+        row["revision_chain_sha256"] = basis["basis_sha256"]
+
+        def verify():
+            row["evidence_sha256"] = fingerprint(proof)
+            return db._source(path.parent, _write(path, doc), self.scope, False, self.held)
+        with self.assertRaises(ValueError):
+            verify()
+        for change in [dict(max_week=2), dict(max_week=True), dict(verified=1), dict(basis_sha256="b"*64)]:
+            proof["inputs"]["revision"] = dict(basis, **change)
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                verify()
+        proof["inputs"]["revision"] = basis
+        self.assertEqual(len(verify()), len(self.entries))
+        proof["support_sha256"] = "0"*64
+        with self.assertRaises(ValueError):
+            verify()
+
+    def test_exclusion_counts_are_exact_integers(self):
+        self.index()
+        path = self.plan.parent / "index.json"
+        doc = json.loads(path.read_bytes())
+        omitted = doc["entries"].pop(0)
+        audit = doc["provenance"]["train"]
+        audit["excluded"] = [dict(fruit_id=omitted["fruit_id"], week=omitted["week"], reason="bad_mask")]
+        for n in [True, 1.0, 0, 2]:
+            audit["counts"] = {"bad_mask": n}
+            with self.assertRaises(ValueError):
+                db._source(path.parent, _write(path, doc), self.scope, False, self.held)
+        audit["counts"] = {"bad_mask": 1}
+        rows = db._source(path.parent, _write(path, doc), self.scope, False, self.held)
+        self.assertEqual(len(rows), len(self.entries)-1)
+
+    def test_inner_tree_support_on_bank_or_query_cannot_reach_fit(self):
+        with patch.object(db, "_read_verified") as read:
+            with self.assertRaisesRegex(ValueError, "支持图使用"):
+                self.run_plan(index_sha256=self.index(), inner_trees=[6])
+            with patch.object(db, "_source", return_value=self.entries):
+                for key in [("4_1", "week_01"), ("7_1", "week_09")]:
+                    self.entries[key]["support"] = [dict(fruit_id="5_14", week="week_01")]
+                    with self.assertRaisesRegex(ValueError, "支持图使用"):
+                        self.run_plan()
+                    self.entries[key]["support"] = []
+            read.assert_not_called()
+
+    def test_released_valid_count_rechecked_on_disk(self):
+        self.index()
+        root = self.plan.parent
+        item = json.loads((root / "index.json").read_bytes())["entries"][0]
+        key = (item["fruit_id"], item["week"], "train")
+        item.update(next(_frames(root, self.scope.config, item["support"], [key], fold=1)))
+        with self.assertRaisesRegex(ValueError, "图块"):
+            _read_verified(root, dict(item, valid_patches=4), self.scope)
+
+    def test_release_preflight_is_metadata_only_by_default(self):
+        from src.defects.d2_residuals import inspect_release
+        pin = self.index()
+        args = dict(source=self.plan.parent, index_sha256=pin, scope=self.scope)
+        with patch("src.defects.d2_residuals._read_verified") as read:
+            with self.assertRaises(ValueError):
+                inspect_release(**args)
+            args.update(evaluation_keys=self.held)
+            info = inspect_release(**args, inner_trees=[6])
+            self.assertTrue(info["verification_only"])
+            self.assertEqual((info["train"], info["evaluation"]), (25, 3))
+            self.assertEqual((info["npz_verified"], info["support_conflicts"]), (0, 28))
+            for inner in ([6], [True], [5, 5], [7], [5]):
+                with self.assertRaises(ValueError):
+                    inspect_release(**args, inner_trees=inner, read_arrays=True)
+            read.assert_not_called()
+
+    def test_release_preflight_checks_all_files_and_rejects_extras(self):
+        from src.defects.d2_residuals import inspect_release
+        self.index()
+        root = self.plan.parent
+        path = root / "index.json"
+        doc = json.loads(path.read_bytes())
+        keys = [(r["fruit_id"], r["week"], r["role"]) for r in doc["entries"]]
+        support = doc["entries"][0]["support"]
+        for row, payload in zip(doc["entries"], _frames(root, self.scope.config, support, keys, fold=1)):
+            row.update(payload)
+        pin = _write(path, release_fixture(doc, self.scope))
+        args = dict(source=root, index_sha256=pin, scope=self.scope, read_arrays=True,
+                    evaluation_keys=self.held, inner_trees=[5])
+        info = inspect_release(**args)
+        self.assertEqual(info["npz_verified"], len(keys))
+        self.assertEqual(info["verified_valid_patches"], sum(3+i%3 for i in range(len(keys))))
+        (root / "stray.npz").touch()
+        with self.assertRaisesRegex(ValueError, "多余"):
+            inspect_release(**args)

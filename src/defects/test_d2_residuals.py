@@ -13,6 +13,27 @@ from src.defects.refit_fixture import _frames, _frozen, _weeks, _write
 from src.defects.subspace import Scope, fingerprint, parse_json
 
 
+def release_fixture(data, scope):
+    """Describe disposable generated frames using A2's outer-fold release format."""
+    audit = {}
+    for i, row in enumerate(data["entries"]):
+        role = row["role"]
+        audit[role] = dict(source_sha256="1"*64, grant_sha256="2"*64, quality_sha256="3"*64,
+                           excluded=[], counts={})
+        row.update(image_sha256="4"*64, mask_sha256="5"*64, scoring_allowed=False,
+                   valid_patches=3+i%3, training_allowed=role == "train",
+                   evaluation_allowed=role == "eval", normal_bank_allowed=role == "train")
+        proof = {k:row[k] for k in ("fruit_id", "week", "role", "sha256", "image_sha256", "mask_sha256")}
+        proof.update(revised=False, support_sha256=fingerprint(dict(refs=row["support"])),
+                     inputs={name:dict(max_week=1, basis_sha256="6"*64, verified=True)
+                             for name in ("mask", "support")})
+        row.update(evidence=proof, evidence_sha256=fingerprint(proof))
+    data.update(version="release-example", purpose="d2_visual_source", synthetic=False,
+                scoring_allowed=False, frozen_sha256=scope.frozen_sha256,
+                allowlist_sha256=scope.allowlist_sha256, provenance=audit)
+    return data
+
+
 def example(base):
     source = base / "fold_1"
     source.mkdir()
@@ -133,23 +154,26 @@ class ResidualTests(unittest.TestCase):
         data["training_allowed"] = True
         scope = replace(self.kw["scope"], config=data["config_sha256"])
         key = ("7_101", "week_08")
-        data["entries"] = [dict(data["entries"][0], fruit_id=key[0], week=key[1],
-                                role="eval", training_allowed=False, evaluation_allowed=True,
-                                normal_bank_allowed=False, path="week_08__7_101.npz")]
+        held = [(key[0], f"week_{i:02d}") for i in (8, 9, 10)]
+        data["entries"] = [dict(data["entries"][0], fruit_id=f, week=w, role="eval",
+                               path=f"{w}__{f}.npz") for f, w in held] + data["entries"]
+        release_fixture(data, scope)
 
         def validate(approved):
             return _source(path.parent, _write(path, data), scope, False, approved)
 
         with self.assertRaises(ValueError):
             validate(set())
-        self.assertEqual(set(validate({key})), {key})
+        with self.assertRaises(ValueError):
+            validate({key})
+        self.assertEqual(set(validate(set(held))), set(held) | scope.permitted)
         with self.assertRaises(ValueError):
             scope.check(*key)
         for field in ("training_allowed", "normal_bank_allowed", "evaluation_allowed"):
             data["entries"][0][field] = not data["entries"][0][field]
             with self.assertRaises(ValueError):
-                validate({key})
+                validate(set(held))
             data["entries"][0][field] = not data["entries"][0][field]
         data["entries"][0]["role"] = "train"
         with self.assertRaises(ValueError):
-            validate({key})
+            validate(set(held))

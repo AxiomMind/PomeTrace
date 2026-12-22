@@ -3,6 +3,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from .bridge import _read_verified
+from .d2_release import check_inner_support
 from .d2_residuals import _source, at_origin
 from .refit import BANK_SEED, _checked, _normal_masks, _quality_patches
 from .subspace import NormalFrame, fingerprint, fit_normal, parse_json, require, tree, valid_sha, week_number
@@ -80,6 +81,7 @@ def build_banks(*, source, scope, plan_file, plan_sha256, labels_file):
     fitting = {k for _, members in groups.values() for k in members}
     required.update(fitting)
     require(required <= entries.keys(), "Missing approved normal or query frames")
+    check_inner_support(entries, required, inner)
     require(all(entries[k].get("normal_bank_allowed") is True for k in fitting),
             "A2 frame not authorized for normal bank")
     windows_pin = fingerprint(sorted(windows))

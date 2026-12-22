@@ -141,8 +141,13 @@ def _read_verified(root, row, scope):
         arrays = {k: z[k] for k in ARRAYS}
     _check_grid(arrays)
     view, cell = np.nonzero(arrays["valid"])
+    selected = arrays["patches"][view, cell]
+    if "evidence" in row:
+        require(type(row.get("valid_patches")) is int and len(view) == row["valid_patches"]
+                and not arrays["patches"][~arrays["valid"]].any()
+                and np.any(selected != 0, axis=1).all(), "发布帧有效图块数量或内容不符")
     xy = np.column_stack((view, cell, arrays["coords"][view, cell])).astype(np.float32)
-    return arrays["patches"][view, cell], xy
+    return selected, xy
 
 
 def d2_frame(patches, xy, *, fruit_id, week, support_max_week, scope, space, version,
