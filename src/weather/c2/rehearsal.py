@@ -41,7 +41,10 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--sample", action="store_true", help="fit four matched designs per factor")
     cli.add_argument("--omit-weeks", action="store_true", help="add ten deletion fits per design")
+    cli.add_argument("--contrast", action="store_true", help="use an independent mock reference")
     a = cli.parse_args()
+    if a.contrast and not (a.sample and a.omit_weeks):
+        cli.error("--contrast requires --sample --omit-weeks")
     if a.omit_weeks and not a.sample:
         cli.error("--omit-weeks requires --sample")
     frame = artificial()
@@ -57,6 +60,21 @@ def main():
         result = analyze(frame,directory,source,omit=a.omit_weeks,seed=911)
         print("Synthetic designs", len(result["fits"]),
               "excluded", sum("reason" in x for x in result["fits"].values()), flush=True)
+
+        if a.contrast:
+            from .extension import compare, comparison_csv
+            from .contrast_plot import plot
+            ref = artificial(seed=152,fruits=20,rows=200)
+            ref["fruit"] = ref.fruit.str.replace("_9","_8",regex=False)
+            if set(ref.fruit)&set(frame.fruit):
+                raise ValueError("Mock cohorts overlap")
+            key = sha256(ref.to_csv(index=False,lineterminator="\n").encode()).hexdigest()
+            pilot = analyze(ref,directory/"reference",
+                            dict(simulated=True,seed=152,panel_sha256=key),omit=False,seed=2711)
+            terms = compare(pilot,result)
+            comparison_csv(directory/"SIMULATED-comparison.csv",terms)
+            plot(terms,directory,simulated=True)
+            print("Synthetic contrasts",len(terms), "unavailable",sum("reason" in r for r in terms))
 
 
 if __name__ == "__main__":

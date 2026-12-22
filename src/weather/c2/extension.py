@@ -145,6 +145,8 @@ def comparison_csv(path, comparison):
 
 def process(frame, source, root, *, check_only=False, expected_rows=None, expected_fruits=None):
     """Run only after load_extension has verified the separate C retrospective grant."""
+    if source.get("simulated",False) is not False:
+        raise ValueError("Refusing a simulation in the reviewed output path")
     detail = coverage(frame,expected_rows=expected_rows,expected_fruits=expected_fruits)
     if check_only:
         return detail
@@ -169,6 +171,8 @@ def process(frame, source, root, *, check_only=False, expected_rows=None, expect
     write(dest/"comparison.json",dict(reference=index["pilot10"],source=source,
           contrasts=comparison,description=description))
     comparison_csv(dest/"comparison.csv",comparison)
+    from .contrast_plot import plot
+    plot(comparison,dest,simulated=False)
     return dict(panel=detail["panel"],pairs=detail["pairs"],comparison_terms=len(comparison),
                 unavailable=sum("reason" in r for r in comparison),directory=dest.name)
 

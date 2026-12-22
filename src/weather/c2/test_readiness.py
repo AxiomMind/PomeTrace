@@ -138,6 +138,24 @@ class Readiness(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"pin"):
                 process(self.frame,src,root)
 
+    def test_figure_requires_complete_coefficient_index(self):
+        from .contrast_plot import index,plot
+        terms=compare(model_summary(),model_summary(True))
+        self.assertEqual(len(index(terms)),24)
+        for bad in (terms[:-1],terms+[terms[0]],
+                    [dict(terms[0],pilot=[1.,0.,2.])]+terms[1:]):
+            with self.assertRaises(ValueError):
+                index(bad)
+        with TemporaryDirectory() as td:
+            with self.assertRaises(ValueError):
+                plot(terms,Path(td),simulated=1)
+
+    def test_mock_exclusion(self):
+        with TemporaryDirectory() as td, patch("src.weather.c2.extension.analyze") as fit:
+            with self.assertRaisesRegex(ValueError,"simulation"):
+                process(self.frame,dict(simulated=True),Path(td))
+            fit.assert_not_called()
+
     def test_incomplete_or_non_boolean(self):
         ref = model_summary()
         for flag in (False,1,None):
