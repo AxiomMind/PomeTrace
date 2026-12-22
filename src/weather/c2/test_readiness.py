@@ -1,0 +1,147 @@
+"""Synthetic acceptance and denominator checks, with no team inputs."""
+from copy import deepcopy
+import csv
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+import unittest
+
+import numpy as np
+
+from .data import FIELDS
+from .extension import compare, comparison_csv, process, pinned
+from .readiness import coverage, converted, deletion_stability
+from .rehearsal import artificial
+from .test_stability import put
+
+
+def model_summary(omit=False):
+    fits = {}
+    for f in FIELDS:
+        for mode in ("now","lag","parts","lagparts"):
+            for t in range(11 if omit else 1):
+                terms = (f, f+"_lag", "between","within")
+                fits[f"{f}/{mode}/{t}"] = dict(pairs=100,trees=9,fruits=40,weeks=9,
+                    design=dict(sd={term:2.0 if not t else 4.0 for term in terms}),
+                    intervals={term:[1.,2.,4.] if t!=2 else [-3.,-1.,-.5] for term in terms})
+    return dict(config=dict(omit=omit,weeks=list(range(1,11)),rows=200,fruits=20,
+                            source=dict(version="test-reference")),complete=True,fits=fits)
+
+
+class Readiness(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.frame = artificial()
+
+    def test_large_irregular_panel(self):
+        r = coverage(self.frame,expected_rows=1087,expected_fruits=125)
+        self.assertEqual(r["panel"],dict(n=1087,trees=9,fruits=125,weeks=10))
+        self.assertEqual(r["pairs"]["n"],838)
+        self.assertEqual(r["nonconsecutive_gaps"],124)
+        self.assertEqual(r["common"]["n"],809)
+        self.assertEqual(len(r["weekly"]),10)
+        self.assertEqual(sum(w["adjacent"] for w in r["weekly"]),838)
+        self.assertNotIn("fruit_id",json.dumps(r))
+        self.assertNotIn("stage",json.dumps(r))
+
+    def test_lag_matching_and_missingness(self):
+        f = artificial(fruits=9,rows=90)
+        f.loc[(f.tree==2)&(f.week==3), "temp"] = np.nan
+        f.loc[(f.tree==3)&f.week.isin([2,3]), "temp"] = np.nan
+        r = coverage(f)["factors"]["temp"]
+        self.assertEqual((r["current_only"],r["previous_only"],r["neither"]),(2,2,1))
+        self.assertEqual(r["eligible"]["n"],76)
+        self.assertEqual(sum(r["by_response_week"]),76)
+        for s in r["drop_week"]:
+            t = s["omitted"]
+            self.assertEqual(s["removed"],sum(r["by_response_week"][i-2]
+                             for i in (t,t+1) if 2<=i<=10))
+            self.assertEqual(s["n"]+s["removed"],76)
+
+    def test_missing_entire_exposure(self):
+        out = coverage(self.frame.assign(rh=np.nan))
+        self.assertEqual(out["common"]["n"],0)
+        self.assertEqual(out["factors"]["rh"]["neither"],838)
+        self.assertEqual(out["factors"]["rh"]["eligible"]["n"],0)
+
+    def test_counts_and_scope(self):
+        for kw in (dict(expected_rows=1086),dict(expected_fruits=124),dict(expected_fruits=True)):
+            with self.assertRaisesRegex(ValueError,"delivery note"):
+                coverage(self.frame,**kw)
+        for bad in (self.frame[self.frame.week!=8],self.frame.assign(tree=0),
+                    self.frame.assign(stage=None),self.frame.iloc[[0,0,1,2]]):
+            with self.assertRaises(ValueError):
+                coverage(bad)
+
+    def test_preflight_has_no_estimation_or_disk_writes(self):
+        with TemporaryDirectory() as td, patch("src.weather.c2.extension.analyze") as fit:
+            r = process(self.frame,{},Path(td),check_only=True)
+            self.assertTrue(r["pairs_sufficient"])
+            self.assertFalse(list(Path(td).iterdir()))
+            fit.assert_not_called()
+
+    def test_omit_on_common_scale(self):
+        report=model_summary(True)
+        report["fits"]["rh/lag/3"]={"reason":"diagnostic failure"}
+        r=deletion_stability(report,"rh","lag","rh_lag",2.0)
+        self.assertEqual((r["attempted"],r["valid"],r["positive"],r["negative"]),(10,9,8,1))
+        self.assertEqual(r["median_range"],[-.5,1.])
+        self.assertEqual(r["omitted_unavailable"],[3])
+        self.assertEqual(r["failures"],{"diagnostic failure":1})
+
+    def test_invalid_intervals_and_scales(self):
+        fit=model_summary()["fits"]["rh/lag/0"]
+        for invalid in (np.nan,0.,-1.,np.inf):
+            with self.assertRaises(ValueError):
+                converted(fit,"rh_lag",invalid)
+        for invalid in ([.2,.5,.1],[0.,np.nan,1.],[1.,2.]):
+            fit["intervals"]["rh_lag"]=invalid
+            with self.assertRaises(ValueError):
+                converted(fit,"rh_lag",1.)
+
+    def test_empty_week_sensitivity(self):
+        report=model_summary(True)
+        for t in range(1,11):
+            report["fits"][f"temp/now/{t}"]={"reason":"no variation"}
+        report["fits"]["temp/lag/0"]["reason"]="diagnostic failure"
+        rows=compare(model_summary(),report)
+        self.assertIsNone(rows[0]["extension_omit"]["median_range"])
+        self.assertEqual(rows[1]["reason"],"diagnostic failure")
+        with TemporaryDirectory() as td:
+            path=Path(td)/"comparison.csv"
+            comparison_csv(path,rows)
+            with path.open(encoding="utf-8-sig",newline="") as fp:
+                x=list(csv.DictReader(fp))
+            self.assertEqual(len(x),24)
+            self.assertEqual((x[0]["omit_valid"],x[1]["extension_median"]),("0",""))
+            self.assertTrue(all(None not in r for r in x))
+
+    def test_postfit_exports_and_separate_versions(self):
+        with TemporaryDirectory() as td, patch("src.weather.c2.extension.analyze",
+                                              return_value=model_summary(True)):
+            root = Path(td)
+            (root/"pilot10").mkdir()
+            stamp = put(root/"pilot10/models.json",model_summary())
+            put(root/"index.json",dict(pilot10=stamp))
+            src = dict(version="different",panel_sha256="a"*64,manifest_sha256="b"*64)
+            d = process(self.frame,src,root)
+            self.assertEqual(d["comparison_terms"],24)
+            saved = json.loads((root/d["directory"]/"comparison.json").read_bytes())
+            self.assertEqual(len(saved["description"]["weekly"]),10)
+            self.assertNotEqual(process(self.frame,dict(src,manifest_sha256="c"*64),root)["directory"],
+                                d["directory"])
+            self.assertEqual(pinned(root/"pilot10/models.json",stamp),model_summary())
+            with self.assertRaisesRegex(ValueError,"distinct grant"):
+                process(self.frame,dict(src,version="test-reference"),root)
+            put(root/"pilot10/models.json",{})
+            with self.assertRaisesRegex(ValueError,"pin"):
+                process(self.frame,src,root)
+
+    def test_incomplete_or_non_boolean(self):
+        ref = model_summary()
+        for flag in (False,1,None):
+            r=deepcopy(ref)
+            r["complete"]=flag
+            with self.assertRaises(ValueError):
+                compare(ref,r)

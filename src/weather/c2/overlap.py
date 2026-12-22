@@ -1,4 +1,4 @@
-"""Future reconciliation of an authorized result1.xlsx with the approved pilot scope."""
+"""Future reconciliation of an authorized result1.xlsx with the approved pilot or extension scope."""
 import argparse
 from hashlib import sha256
 from io import BytesIO
@@ -77,10 +77,17 @@ if __name__=="__main__":
     cli.add_argument("--manifest-sha256",required=True)
     cli.add_argument("--final-sha256",required=True)
     cli.add_argument("--workbook",type=Path,required=True)
+    cli.add_argument("--extension",action="store_true",help="use the separately reviewed ten-week C scope")
     args = cli.parse_args()
-    panel,_ = load_reviewed(args.version,args.manifest_sha256)
+    if args.extension:
+        from .extension import load_extension
+        panel = load_extension(args.version,args.manifest_sha256)
+    else:
+        panel,_ = load_reviewed(args.version,args.manifest_sha256)
     status,diff = reconcile(panel,args.workbook.read_bytes(),args.final_sha256)
     out = ROOT/"local/c2_overlap"/args.final_sha256[:16]
+    if args.extension:
+        out = out/("extension-"+args.manifest_sha256[:16])
     out.mkdir(parents=True,exist_ok=True)
     write(out/"summary.json",dict(status,version=args.version,reference=args.manifest_sha256,
                                   workbook=args.final_sha256))
