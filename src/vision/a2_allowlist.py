@@ -41,6 +41,7 @@ class DevelopmentScope:
     digest: str
     permitted: frozenset
     support: frozenset
+    held_candidates: frozenset = frozenset()  # ceiling only; never a grant
 
     def check_plan(self, plan):
         if ((plan["fold"], plan["cutoff"], plan["groups_sha256"], plan["frozen_sha256"],
@@ -127,7 +128,8 @@ def load_scope(root, policies, *, fold, cutoff):
     groups_sha, frozen_sha = _groups_sha(groups_path), sha256(frozen_path)
     context = [fold, cutoff, groups_sha, frozen_sha, sorted(versions.values())]
     digest = hashlib.sha256(json.dumps(context, separators=(",", ":")).encode()).hexdigest()
-    return DevelopmentScope(fold, cutoff, groups_sha, frozen_sha, digest, permitted, support)
+    candidates = frozenset((f, w) for f, w in common if _tree(f) in held and 8 <= _week(w) <= cutoff)
+    return DevelopmentScope(fold, cutoff, groups_sha, frozen_sha, digest, permitted, support, candidates)
 
 
 def add_policy_args(parser):

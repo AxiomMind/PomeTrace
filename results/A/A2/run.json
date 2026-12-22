@@ -1,5 +1,23 @@
 {
   "task": "A2",
+  "fold_release_check": {
+    "mode": "temporary_synthetic_only",
+    "label_sources": [
+      "single_primary",
+      "original_agreement",
+      "final_adjudication"
+    ],
+    "fold_release": "a2-fold-grant-v1",
+    "b2": "e15dbf9",
+    "d2": "1f40c1b",
+    "train_fixture": 21,
+    "eval_fixture": 84,
+    "readback_per_reader": 105,
+    "tests": 71,
+    "command": "python -B -m unittest discover -s tests -p test_a2*.py",
+    "real_frames_read": 0,
+    "real_release": false
+  },
   "role_interface": {
     "mode": "synthetic_only",
     "b2": "2e9c2f5",

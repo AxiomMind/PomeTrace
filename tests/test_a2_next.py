@@ -15,9 +15,12 @@ class Next(unittest.TestCase):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
+        self.label_context = dict(fold=1, cutoff=3, purpose="supervised_training", role="train",
+                                  version="train-test", source_sha256="c"*64,
+                                  scoring_allowed=False, scope_sha256="a"*64)
         self.keys = [("1_91", "week_03"), ("2_92", "week_03")]
         self.scope = SimpleNamespace(permitted=set(self.keys), digest="a"*64, fold=1, cutoff=3)
-        self.rows = [dict(fruit_id=f, week=w, role="train", status="ready", is_pilot=False)
+        self.rows = [dict(fruit_id=f, week=w, role="train", status="ready", is_pilot=False, training_allowed=True)
                      for f, w in self.keys]
 
     def run_cache(self, writer):
@@ -88,8 +91,9 @@ class Next(unittest.TestCase):
 
     def test_labels(self):
         f = self.root / "labels.json"
-        data = dict(schema="b1-final-v1", source="final_adjudication", training_allowed=True,
-                    rows=[dict(r, stage="初发期", scratch="无", source="final_adjudication")
+        data = dict(**self.label_context, schema="b1-final-v1", source="final_adjudication", training_allowed=True,
+                    rows=[dict(r, stage="初发期", scratch="无", source="final_adjudication",
+                               review_status="retained", joint_fields=["stage"])
                           for r in self.rows])
         def check():
             f.write_text(json.dumps(data))
@@ -109,9 +113,9 @@ class Next(unittest.TestCase):
 
     def test_adapter_separates_holdout_and_never_passes_truth(self):
         file = self.root / "labels.json"
-        held = dict(self.rows[0], fruit_id="7_93", role="eval")
-        doc = dict(schema="b1-final-v1", source="final_adjudication", training_allowed=True,
-                   rows=[dict(self.rows[0], source="original_agreement", stage="健康期")])
+        held = dict(self.rows[0], fruit_id="7_93", role="eval", training_allowed=False, evaluation_allowed=True, normal_bank_allowed=False)
+        doc = dict(**self.label_context, schema="b1-final-v1", source="final_adjudication", training_allowed=True,
+                   rows=[dict(self.rows[0], source="original_agreement", review_status="original_agreement", joint_fields=[], stage="健康期")])
         file.write_text(json.dumps(doc))
         store = SimpleNamespace(fold=1, cutoff=3, config={"groups_sha256": "x"}, entries=self.rows,
                                 training_allowed=True, index_verified=True)
@@ -164,10 +168,10 @@ class Next(unittest.TestCase):
 
     def test_prepare_rejects_context_before_rewriting(self):
         path = self.root / "final.json"
-        path.write_text(json.dumps(dict(schema="b1-final-v1", training_allowed=True,
+        path.write_text(json.dumps(dict(**self.label_context, schema="b1-final-v1", training_allowed=True,
             source="final_adjudication", rows=[dict(self.rows[0], stage="健康期",
-                                                    source="original_agreement")])))
-        held = dict(self.rows[0], fruit_id="7_93", role="eval")
+                                                    source="original_agreement", review_status="original_agreement", joint_fields=[])])))
+        held = dict(self.rows[0], fruit_id="7_93", role="eval", training_allowed=False, evaluation_allowed=True, normal_bank_allowed=False)
         for bad in (dict(fold=2), dict(cutoff=10), dict(fold=True), dict(cutoff=3.0)):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 prepare(path, sha256(path), self.scope, self.rows+[dict(held, **bad)],
