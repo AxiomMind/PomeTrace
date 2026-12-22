@@ -35,9 +35,9 @@ def receiver(tree):
         sys.dont_write_bytecode = bytecode
 
 
-def check_batch(d3, load_frame, root, version, rows):
+def check_batch(d3, load_frame, root, version, rows, *, model_seed=17):
     met = np.arange(len(rows) * 12, dtype=np.float32).reshape(-1, 3, 4)
-    windows = d3.Windows(rows, met, 0, 17, "full", root=root, version=version)
+    windows = d3.Windows(rows, met, 0, model_seed, "full", root=root, version=version)
     inputs, labels = windows.batch(list(range(len(rows))), "cpu")
     require(labels is None and inputs["observed"].all().item(), "missing history or unexpected labels")
     np.testing.assert_array_equal(inputs["met"].numpy(), met)
@@ -90,23 +90,26 @@ def readback(d3, load_frame, root, protocol):
     version = meta["version"]
     with np.testing.assert_raises(ValueError):
         load_frame(root, 0, "week_10", ids[0], "week_08", False, version)
-    train_files = check_batch(d3, load_frame, root, version, rows)
-    target_files = check_batch(d3, load_frame, root, version, target)
-    require(len(target_files) == 51 and not set(ids).intersection(r["fruit_id"] for r in rows)
-            and train_files | target_files == set((root / "fold_0").rglob("*.npz")),
-            "target leakage or unexpected frames")
+    # The same joint files must work across all model seeds without refitting the bank.
+    for seed in (17, 29, 43):
+        train_files = check_batch(d3, load_frame, root, version, rows, model_seed=seed)
+        target_files = check_batch(d3, load_frame, root, version, target, model_seed=seed)
+        require(len(target_files) == 51 and not set(ids).intersection(r["fruit_id"] for r in rows)
+                and train_files | target_files == set((root / "fold_0").rglob("*.npz")),
+                "target leakage or unexpected frames")
     require(manifest.read_bytes() == original, "manifest changed")
     print(f"B2 -> D3 PASS | {len(train_files)} history frames | 51 target frames | "
-          "synthetic only | no approval or training")
+          f"bank seed {meta['seed']} | model seeds 17/29/43 | synthetic only | no approval or training")
 
 
-def verify(tree):
+def verify(tree, *, bank_seed=17):
     from .refit import export_refit
     from .refit_fixture import make_fixture
 
     with TemporaryDirectory() as temp:
-        kwargs = make_fixture(Path(temp).resolve())
-        export_refit(**kwargs)
+        kwargs = make_fixture(Path(temp).resolve(), bank_seed=bank_seed)
+        meta = export_refit(**kwargs)
+        require(meta["seed"] == bank_seed, "wrong refit bank seed")
         with receiver(tree) as (d3, load_frame):
             readback(d3, load_frame, kwargs["out"], kwargs["protocol"])
 
@@ -114,4 +117,6 @@ def verify(tree):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--d3", type=Path, required=True, help="trusted D3 checkout root")
-    verify(parser.parse_args().d3)
+    parser.add_argument("--bank-seed", type=int, default=17, help="synthetic bank sampling seed")
+    args = parser.parse_args()
+    verify(args.d3, bank_seed=args.bank_seed)

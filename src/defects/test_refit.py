@@ -57,6 +57,17 @@ class RefitTests(unittest.TestCase):
                 export_refit(**self.kw)
         self.assertFalse(self.out.exists())
 
+    def test_one_bank_seed_for_all_refit_groups(self):
+        with TemporaryDirectory() as folder:
+            params = make_fixture(Path(folder).resolve(), bank_seed=29)
+            meta = export_refit(**params)
+            dest = params["out"]
+            self.assertEqual(meta["seed"], 29)
+            audit = read(dest / "refit_audit.json")
+            self.assertEqual({b["audit"]["seed"] for b in audit["banks"].values()}, {29})
+            pin = sha256((dest / "manifest.json").read_bytes()).hexdigest()
+            self.assertEqual(verify_refit(dest, pin), meta)
+
     def test_full_refit_and_inference_round_trip(self):
         meta = export_refit(**self.kw)
         self.assertEqual(meta, read(self.out / "manifest.json"))

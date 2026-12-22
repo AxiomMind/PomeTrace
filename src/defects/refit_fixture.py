@@ -60,7 +60,7 @@ def _frames(source, config_sha, support, keys, *, fold=0):
                    path=path.name, support=support, sha256=sha256(path.read_bytes()).hexdigest())
 
 
-def make_fixture(tmp: Path):
+def make_fixture(tmp: Path, *, bank_seed=17):
     """Create a new disposable fixture. Only the two dedicated normal fruits can seed a bank."""
     protocol, source = tmp / "protocol", tmp / "source"
     protocol.mkdir()
@@ -108,7 +108,7 @@ def make_fixture(tmp: Path):
     plan = dict(version="synthetic", synthetic_bank=True, refit_layout="joint_npz",
                 final_variant="full", refit_approved=False, training_allowed=False,
                 reviewed=False, policies_confirmed=False, fold_isolation_checked=False,
-                target_inference_allowed=False, policies=policies, rank=2, per_fruit=3, seed=17,
+                target_inference_allowed=False, policies=policies, rank=2, per_fruit=3, seed=bank_seed,
                 protocol={p.name: sha256(p.read_bytes()).hexdigest() for p in protocol.iterdir()},
                 a1_sha256=a1_sha, labels_sha256=labels_sha, index_sha256=index_sha, config_sha256=config_sha)
     return dict(protocol=protocol, source=source, out=tmp / "synthetic",
