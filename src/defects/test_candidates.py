@@ -185,3 +185,108 @@ class TestCandidates(unittest.TestCase):
                      ("status", "ready"), ("release", True), ("tuning_allowed", False)):
             with self.subTest(field=k), self.assertRaises(ValueError):
                 inspect(self.root, self.root, self.pins, **self.receipt(**{k: v}))
+
+
+class TestFirstPassIndex(unittest.TestCase):
+    """A fresh extraction has automatic checks, without a mask revision log."""
+    def setUp(self):
+        f = fixtures.TestA2Cache()
+        f.setUp()
+        self.addCleanup(f.doCleanups)
+        self.root = f.root.resolve()
+        self.pins = dict(f.pins, policies=f.policies)
+        self.file = self.root / "index.zip"
+        self.approval = self.root / "approval.json"
+        self.images = self.root / "image_index.jsonl"
+        self.images.write_text(json.dumps(dict(fruit_id="1_7", week="week_03", path="fruit.jpg",
+                                               readable=True, in_target_set=False)))
+        self.row = dict(f.row, status="review", image_sha256="a"*64, valid_patches=2)
+        s = f.scope()
+        cfg = dict(f.config, commit="7"*40, allowlist_sha256=s.allowlist_sha256)
+        self.index = dict(f.index, entries=[self.row], config=cfg, config_sha256=fingerprint(cfg),
+                          allowlist_sha256=s.allowlist_sha256, frozen_sha256=s.frozen_sha256,
+                          training_allowed=False)
+        self.support = {f"{w}__{fruit}": dict(image_sha256="d"*64, mask_sha256="c"*64)
+                        for fruit, w in s.support}
+        keys = [r["week"]+"__"+r["fruit_id"] for r in f.row["support"]]
+        inputs = dict(rows=[dict(fruit_id="1_7", week="week_03", image_sha256="a"*64, path="fruit.jpg")])
+        self.state = dict(fold=1, cutoff=3, config=fingerprint(cfg), allowlist=s.allowlist_sha256,
+                          inputs=fingerprint(inputs))
+        self.grant = dict(schema="A2-extraction-v1", purpose="A2_feature_extraction_only", fold=1, cutoff=3,
+                          config_sha256=fingerprint(cfg), frozen_sha256=s.frozen_sha256,
+                          weights_sha256=WEIGHT_SHA256, groups_sha256=s.groups_sha256,
+                          scope_sha256=s.allowlist_sha256, held=[7,3], policy_sha256=list(s.policy_pins),
+                          keys_sha256=fingerprint(sorted(s.permitted)), images_sha256=fingerprint(
+                              [["1_7", "week_03", "a"*64]]),
+                          support_sha256=fingerprint(dict(refs=[["1_7", "week_03", keys]])),
+                          support_references=len(keys), revision="7"*40, frames=1, fruits=1,
+                          role="train", output_status="review", extraction_allowed=True, refit_approved=False)
+        for name in ("training", "normal_bank", "tuning", "inference", "evaluation", "scoring",
+                     "publication", "target_inference", "other_windows"):
+            self.grant[name+"_allowed"] = False
+        self.qc = dict(key="week_03__1_7", support_max_week="week_03", query_week="week_03",
+                       bytes=10, feature_sha256="0"*64, mask_sha256="b"*64, mask_fraction=.5,
+                       removed_fraction=.01, global_valid=1, valid_patches=2, total_patches=5120,
+                       peak_mib=1, encode_peak_mib=1, seg_peak_mib=1, seconds=1,
+                       encode_seconds=.1, seg_seconds=.5, boundary_mass=1,
+                       background_invariant=True, revision=False)
+        self.summary = dict(version="candidate-v1", status="review", manual_reviewed=0, fold=1, cutoff=3,
+                            training_allowed=False, frames=1, fruits=1, support_references=len(keys),
+                            peak_mib=1, valid_patches=2, npz_bytes=10,
+                            timing=[dict(start=10, elapsed=2, completed=True)])
+
+    def run_index(self, *, pin=None, original=None, extra=False, corrupt=False):
+        from zipfile import ZipFile
+        from src.defects.check_fold_index import inspect as check
+        self.approval.write_text(json.dumps(self.grant))
+        index = json.dumps(self.index).encode()
+        h = sha256(index).hexdigest()
+        raw = {"candidates.json": index, "checks.json": json.dumps(dict(index_sha256=h, rows=[self.qc])).encode(),
+               "state.json": json.dumps(self.state).encode(), "support.json": json.dumps(self.support).encode(),
+               "README.txt": b"test", "summary.json": json.dumps(dict(self.summary, source_sha256=h)).encode(),
+               "FEATURES.sha256": ("0"*64+"  week_03__1_7.npz\r\n").encode()}
+        meta = "".join(sha256(b).hexdigest()+"  "+k+"\r\n" for k,b in raw.items())
+        if corrupt:
+            raw["checks.json"] += b" "
+        with ZipFile(self.file, "w") as z:
+            for k, b in raw.items():
+                z.writestr(k,b)
+            z.writestr("META.sha256", meta)
+            if extra:
+                z.writestr("../unexpected", b"wrong")
+        return check(self.file, pin or sha256(self.file.read_bytes()).hexdigest(), self.approval,
+                     original or sha256(self.approval.read_bytes()).hexdigest(), self.pins, self.root, self.images)
+
+    def test_index_only_including_crlf_digests(self):
+        report = self.run_index()
+        self.assertEqual((report["review"], report["ready"], report["npz_verified"]), (1, 0, 0))
+        self.assertFalse(report["normal_bank_allowed"] or report["training_allowed"])
+
+    def test_unbound_or_changed_metadata_rejected(self):
+        for kwargs in (dict(pin="1"*64), dict(original="2"*64), dict(extra=True), dict(corrupt=True)):
+            with self.subTest(args=kwargs), self.assertRaises(ValueError):
+                self.run_index(**kwargs)
+
+    def test_rehashed_but_inconsistent_documents(self):
+        for obj, key, value in [(self.row,"status","ready"), (self.row,"image_sha256","7"*64),
+                                (self.qc,"support_max_week","week_04"), (self.qc,"revision",True),
+                                (self.qc,"feature_sha256","7"*64), (self.qc,"valid_patches",True),
+                                (self.qc,"global_valid",0), (self.qc,"boundary_mass",float("nan")),
+                                (self.grant,"held",[7,7]), (self.grant,"other_windows_allowed",True),
+                                (self.grant,"support_sha256","e"*64), (self.summary,"manual_reviewed",False),
+                                (self.summary,"frames",True), (self.state,"inputs","a"*64),
+                                (self.support,next(iter(self.support)),{})]:
+            old = obj[key]
+            obj[key] = value
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                self.run_index()
+            obj[key] = old
+
+    def test_unexpected_permission_and_independent_input_order(self):
+        self.row["normal_bank_allowed"] = True
+        with self.assertRaises(ValueError):
+            self.run_index()
+        del self.row["normal_bank_allowed"]
+        self.images.write_text("")
+        with self.assertRaises(ValueError):
+            self.run_index()
