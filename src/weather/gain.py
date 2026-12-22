@@ -108,3 +108,75 @@ def paired(y, by_seed, trees, *, draws=5000, contrasts=CONTRASTS):
                 active=sens,stable_interval=bool(len(contributing)>=2 and sens["valid"]>=.9*draws),
                 seed_delta=[difference(per_seed[s]) for s in SEEDS]))
     return point,table
+
+
+def _finite(value):
+    return float(value) if np.isfinite(value) else None
+
+
+def _secondary(cm,metric):
+    if metric=="mae":
+        num = (cm*np.abs(np.subtract.outer(range(3),range(3)))).sum((-1,-2))
+        den = cm.sum((-1,-2))
+    else:
+        num = cm[...,1,1]
+        den = cm[...,1,:].sum(-1)
+    return np.divide(num,den,out=np.full(np.shape(num),np.nan),where=den>0)
+
+
+def sensitivity(y,by_seed,trees,*,draws=5000,contrasts=CONTRASTS[:3]):
+    """Secondary checks at fixed probabilities, without refitting or identifying trees.
+
+    Recompute rather than average F1 when a tree is omitted or all trees are
+    given equal weight. Keep only summaries of the deletion distribution.
+    """
+    unique = np.unique(trees)
+    k = len(unique)
+    require(k>=2 and trees.shape==(len(y),) and set(by_seed)==set(SEEDS),"bad paired cohorts")
+    require(type(draws) is int and draws>0,"invalid draws")
+    names = sorted({v for p in contrasts for v in p})
+    complete = np.all(y>=0,axis=1)
+    weights = np.random.default_rng(17).multinomial(k,np.full(k,1/k),draws)
+    totals,common,results = {},{},[]
+    for name in names:
+        ps = [by_seed[s][name] for s in SEEDS]
+        for p in ps:
+            validate(y,p)
+        forecast = np.mean([p.astype(float) for p in ps],axis=0)
+        totals[name] = np.array([[s["confusion"] for s in scores(y[trees==t],forecast[trees==t])]
+                                 for t in unique])
+        common[name] = np.array([s["confusion"] for s in scores(y[complete],forecast[complete])])
+    for h in range(4):
+        mats = {n:totals[n][:,h] for n in names}
+        support = mats[names[0]].sum((0,2))
+        counts = mats[names[0]].sum((1,2))
+        used = counts>0
+        draws_by_tree = {name:np.einsum("dt,tij->dij",weights,m) for name,m in mats.items()}
+        for a,b in contrasts:
+            c,d = mats[a],mats[b]
+            full_c,full_d = c.sum(0),d.sum(0)
+            delta = _finite(_macro(full_c)-_macro(full_d))
+            drops = _macro(full_c-c[used])-_macro(full_d-d[used])
+            drops = drops[np.isfinite(drops)]
+            # Each tree contributes mass one, independent of its number of fruits.
+            def balanced(m):
+                return _macro((m[used]/counts[used,None,None]).sum(0))
+            equal = _finite(balanced(c)-balanced(d))
+            fixed = _finite(_macro(common[a][h])-_macro(common[b][h]))
+            record = dict(model=a,reference=b,horizon=h+1,week=h+11,n=int(counts.sum()),
+                          trees=int(used.sum()),delta_macro_f1=delta,equal_tree_delta=equal,
+                          common_n=int(complete.sum()),common_trees=len(np.unique(trees[complete])),
+                          common_delta=fixed,drop_valid=len(drops),
+                          drop_min=float(drops.min()) if len(drops) else None,
+                          drop_max=float(drops.max()) if len(drops) else None,
+                          drop_negative=int((drops<0).sum()),drop_positive=int((drops>0).sum()),
+                          drop_zero=int((drops==0).sum()),onset_support=int(support[1]),draws=draws)
+            for metric in ("mae","onset_recall"):
+                point = _finite(_secondary(full_c,metric)-_secondary(full_d,metric))
+                diffs = _secondary(draws_by_tree[a],metric)-_secondary(draws_by_tree[b],metric)
+                ntrees = int(used.sum() if metric=="mae" else (c[:,1,:].sum(-1)>0).sum())
+                ci = _ci(diffs,point) if ntrees>=2 else dict(valid=0,lo95=None,hi95=None)
+                record.update({metric+"_delta":point,metric+"_trees":ntrees})
+                record.update({metric+"_"+key:value for key,value in ci.items()})
+            results.append(record)
+    return results

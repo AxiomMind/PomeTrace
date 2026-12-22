@@ -9,6 +9,8 @@ from unittest.mock import patch
 
 import numpy as np
 
+from c_weather_plan import digest, synthetic_plan, validate_coverage
+
 
 def need(row, training):
     weeks = row["history"] + (row["target_weeks"] if training else [])
@@ -109,14 +111,14 @@ def prepare(src, dest):
 def simulate(src, dest, omitted, sizes, epochs=1, batch=128):
     labels = prepare(src,dest)
     sys.path.insert(0,str(dest))
-    from src.forecast import d2
+    from src.forecast import d2, d2_scope, protocol
     from tools import d2_analysis
     if d2.ROOT.resolve()!=dest or d2_analysis.BASE.resolve()!=dest/"local/d2":
         raise ValueError("Expected the isolated D checkout")
-    groups,train,test,targets = d2.load_protocol()
+    groups,train,test,targets = protocol.load_protocol()
     keys = cohort(groups,train,test,labels,omitted,sizes)
     scoped = [r for r in test if keys.issuperset(need(r,False))]
-    splits = d2.prepare_splits(train,test,range(1,6),keys)
+    splits,coverage,counts = synthetic_plan(d2,d2_scope,groups,train,test,range(1,6),keys)
     sizes_out = [len(splits[i][j]) for j in (0,1) for i in range(1,6)]
     if sizes and sizes!=sizes_out:
         raise ValueError("Count mismatch")
@@ -127,14 +129,43 @@ def simulate(src, dest, omitted, sizes, epochs=1, batch=128):
                 or te!=[r for r in scoped if r["fold"]==fold]):
             raise ValueError("Permission filtering changed windows")
     info = dict(mode="smoke",notice="Synthetic scope, labels, weather and patches. No real gain.",
-                omitted=omitted,matched_counts=bool(sizes),sizes=sizes_out,keys=sorted(keys))
+                omitted=omitted,matched_counts=bool(sizes),sizes=sizes_out,keys=sorted(keys),
+                tree_windows=coverage,counts=counts,api="plan_folds" if hasattr(d2,"plan_folds")
+                else "prepare_splits")
     (dest/"local/mock_scope.json").write_text(json.dumps(info),encoding="utf8")
     print(info["notice"], sizes_out, flush=True)
     opts = argparse.Namespace(mode="smoke",version="synthetic",device="cpu",epochs=epochs,
             batch=batch,lr=.001,folds=list(range(1,6)),seeds=list(d2.SEEDS),variants=list(d2.ALL),
             limit=0,run="sim9",resume=False,next_fold=False)
-    # D's smoke CLI normally has no policies. Supply the synthetic key set at
-    # the prepare_splits boundary, then feed the same filtered holdouts to scoring.
+    # D's smoke CLI has no policy files. Restrict its synthetic inputs at the same
+    # boundary in fit and score. The role counts are kept outside D's config.
+    def score_scope():
+        return groups,train,scoped,targets
+    if hasattr(d2,"plan_folds"):
+        original_plan = d2.plan_folds
+        seen = []
+        def mock_plan(folds,data):
+            if data is not None or list(folds)!=opts.folds:
+                raise ValueError("No private inputs or partial folds in this simulation")
+            all_parts,empty = original_plan(folds,None)
+            if empty:
+                raise ValueError("Unexpected real scope in smoke mode")
+            computed,counts = d2_scope._filter_partitions(all_parts,keys)
+            validate_coverage(counts,coverage)
+            if computed!=splits:
+                raise ValueError("Window plan changed during mock fit or scoring")
+            seen.append(1)
+            return computed,{}
+        with patch.object(d2,"plan_folds",mock_plan):
+            d2.fit(opts)
+            with patch.object(d2_analysis,"load_protocol",score_scope):
+                d2_analysis.analyze(opts.run)
+        if len(seen)!=2:
+            raise ValueError("Fit and score did not both check the same split")
+        record = dest/"local/d2/runs"/opts.run/"simulation.json"
+        record.write_text(json.dumps(dict(mode="smoke",scope_sha256=digest(info),
+                                         plan_calls=len(seen))),encoding="utf8")
+        return
     original = d2.prepare_splits
     def restricted(a,b,folds,scope):
         if scope is not None or a!=train or b!=test:
@@ -142,8 +173,6 @@ def simulate(src, dest, omitted, sizes, epochs=1, batch=128):
         return original(a,b,folds,keys)
     with patch.object(d2,"prepare_splits",restricted):
         d2.fit(opts)
-    def score_scope():
-        return groups,train,scoped,targets
     with patch.object(d2,"load_protocol",score_scope), patch.object(d2_analysis,"load_protocol",score_scope):
         d2_analysis.analyze(opts.run)
 

@@ -8,6 +8,8 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 
+from c_weather_plan import reconstruct, validate_coverage
+
 
 def require(ok, message):
     if not ok:
@@ -63,8 +65,21 @@ def check_shuffle(module, rows, x, seed):
                 items = by.setdefault(w,{})
                 val = tuple(None if np.isnan(i) else float(i) for i in vec)
                 require(items.setdefault(row["fruit_id"],val)==val,"inconsistent repeated key")
-        return {w:Counter(items.values()) for w,items in by.items()}
-    require(by_week(x)==by_week(shuffled),"shuffle moved a vector outside its week or role")
+        return by
+    from hashlib import sha256
+    orig,actual = by_week(x),by_week(shuffled)
+    require(orig.keys()==actual.keys(),"mismatched shuffle weeks")
+    for week,values in orig.items():
+        require(Counter(values.values())==Counter(actual[week].values()),
+                "shuffle moved a vector outside its week or role")
+        # Marginal equality alone would also accept an identity/no-op transform.
+        ids = sorted(values)
+        raw = sha256(f"weather|{seed}|{week}".encode()).digest()
+        rng = np.random.default_rng(int.from_bytes(raw[:8],"little"))
+        permuted = rng.permutation(ids)
+        require(actual[week]=={fid:values[src] for fid,src in zip(ids,permuted,strict=True)},
+                "different seed, ordering or permutation")
+    return shuffled
 
 
 def policy_test(tmp, groups, keys, labels, scope):
@@ -85,7 +100,7 @@ def policy_test(tmp, groups, keys, labels, scope):
     return pins
 
 
-def check_variants(module,rows,x,fold,seed,training):
+def check_variants(module,rows,x,shuffled,fold,seed,training):
     """Compare visual, calendar and training targets before any optimizer step."""
     import torch
     from src.forecast.d2_train import USE_WEEK, USE_WEATHER
@@ -106,8 +121,9 @@ def check_variants(module,rows,x,fold,seed,training):
         if training:
             for actual,ref in zip(targets,truth,strict=True):
                 torch.testing.assert_close(actual,ref)
-        if name!="weather_shuffle":
-            np.testing.assert_array_equal(inputs["met"].numpy(),x[ids])
+        expected_met = shuffled if name=="weather_shuffle" else x
+        np.testing.assert_array_equal(ds.met,expected_met)
+        np.testing.assert_array_equal(inputs["met"].numpy(),expected_met[ids])
     torch.manual_seed(seed)
     model = ForecastHead(1025,calendar=True).eval()
     changed = dict(base,met=torch.full_like(base["met"],123.0))
@@ -152,8 +168,21 @@ def run(d_root, synthetic=False):
     universe = {k for row in train+test for k in protocol.history_keys(row)}
     universe |= {(r["fruit_id"],w) for r in train for w in r["target_weeks"] if w}
     split, sizes, errors = Counter(), Counter(), Counter()
-    fixed = hasattr(d2,"prepare_splits")
+    modern = hasattr(d2,"plan_folds")
+    fixed = modern or hasattr(d2,"prepare_splits")
+    if modern:
+        complete,meta = d2.plan_folds(range(1,6),None)
+        require(not meta,"expected smoke mode")
     def choose(fold,keys):
+        if modern:
+            # Only synthetic keys. Never use this harness for private policies.
+            part,counts = d2_scope._filter_partitions({fold:complete[fold]},keys)
+            a,b = part[fold]
+            per_tree = Counter(r["tree"] for r in a+b)
+            ref = {str(t):dict(role="test" if t in groups[fold-1] else "train",n=per_tree[t])
+                   for t in range(1,11)}
+            validate_coverage(counts,{str(fold):ref})
+            return a,b
         if fixed:
             return d2.prepare_splits(train,test,[fold],keys)[fold]
         # Pre-fix: emulate approval first, then pass only eligible windows to split_fold.
@@ -173,6 +202,11 @@ def run(d_root, synthetic=False):
             require(mock<=universe,"unknown synthetic key")
             labels = protocol.read_rows(d_root/"protocol/labels_template.jsonl")
             pins = policy_test(tmp,groups,mock,labels,d2_scope)
+            if modern:
+                _,expected_counts,overview = reconstruct(groups,train,test,mock)
+                validate_coverage(d2_scope.preview_counts(range(1,6),pins),expected_counts)
+                validate_coverage(spec["tree_windows"],expected_counts)
+                require(spec["counts"]==overview,"synthetic denominator drift")
             cohorts.append(("mock",mock))
             refit = check_refit(protocol,train,targets,table,mock)
             require(len({r["tree"] for r in expected(test,range(1,11),mock,False)})==9,
@@ -226,12 +260,13 @@ def run(d_root, synthetic=False):
                     for rows in (a,b):
                         x,_ = weather.batch(rows,scale=original,held_fold=fold)
                         for seed in (17,29,43):
-                            check_shuffle(d2_data,rows,x,seed)
-                            check_variants(d2_data,rows,x,fold,seed,rows is a)
+                            shuffled = check_shuffle(d2_data,rows,x,seed)
+                            check_variants(d2_data,rows,x,shuffled,fold,seed,rows is a)
                     summary.append(dict(fold=fold,train=len(a),held=len(b),tree_counts=size,
-                                        scale_keys=original.n_keys))
+                                        scale_keys=original.n_keys,eval_history_keys=3*len(b)))
                 count += 1
-    return dict(subsets="synthetic permissions only",api="prepare_splits" if fixed else "split_fold",
+    api = "plan_folds" if modern else "prepare_splits" if fixed else "split_fold"
+    return dict(subsets="synthetic permissions only",api=api,paired_role_seed_checks=6*len(summary),
                 sizes=dict(sizes),split=dict(split),scale_and_perturbation_ok=count,
                 mock=summary,refit_weather=refit,errors=dict(errors))
 

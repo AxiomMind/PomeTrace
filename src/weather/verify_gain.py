@@ -8,7 +8,9 @@ import re
 
 import numpy as np
 
-from .gain import CONTRASTS, SEEDS, VARIANTS, paired, require, scores
+from tools.c_weather_plan import digest as plan_digest, reconstruct, validate_coverage
+
+from .gain import CONTRASTS, SEEDS, VARIANTS, paired, require, scores, sensitivity
 
 FOLDS = list(range(1,6))
 D_PAIRS = set(CONTRASTS)-{("weather_shuffle","calendar")}
@@ -79,10 +81,14 @@ def check_run(root,folder,mode,pred_pin):
     lock = read(folder/"config.json")
     cfg_hash = digest(folder/"config.json")
     if mode=="real":
+        require(not (folder/"simulation.json").exists(),"mock record cannot be scored as real")
         require(pred_pin==digest(folder/"predictions.json"),"independent frozen run digest required")
     pred = read(folder/"predictions.json")
     require(pred["config"]==cfg_hash and mode==lock["mode"] and lock["limit"]==0
             and lock["folds"]==FOLDS and lock["seeds"]==list(SEEDS)
+            and all(type(v) is int for v in [*lock["folds"],*lock["seeds"],lock["limit"],
+                                              lock["epochs"],lock["batch"]])
+            and type(lock["lr"]) in (int,float) and np.isfinite(lock["lr"])
             and len(lock["variants"])==len(VARIANTS) and set(lock["variants"])==set(VARIANTS)
             and lock["epochs"]>0 and lock["batch"]>0 and lock["lr"]>0,"unexpected experiment")
     version = lock["version"]
@@ -112,7 +118,7 @@ def check_run(root,folder,mode,pred_pin):
     return lock,data
 
 
-def cohort(root, mode, data, simulated_subset):
+def cohort(root, mode, data, simulated_subset, cfg, folder):
     proto = root/"protocol"
     groups = read(proto/"folds.json")
     require(groups==read(Path(__file__).resolve().parents[2]/"protocol/folds.json")
@@ -128,9 +134,15 @@ def cohort(root, mode, data, simulated_subset):
         keys = permitted(data,groups,labels)
     elif simulated_subset:
         mock = read(root/"local/mock_scope.json")
-        require(mock["mode"]=="smoke","expected synthetic key subset")
+        require(mock["mode"]=="smoke" and type(mock["omitted"]) is int and mock["omitted"] in range(1,11),
+                "expected synthetic key subset")
         keys = set(map(tuple,mock["keys"]))
-        require(keys<=known and all(w<="week_10" for _,w in keys),"invalid simulation")
+        pilot = {r["fruit_id"] for r in labels if r["co_review"] is not None}
+        require(len(keys)==len(mock["keys"]) and keys<=known and
+                all(w<="week_10" and fid not in pilot for fid,w in keys),"invalid simulation")
+        if mock.get("api")=="plan_folds" or (folder/"simulation.json").is_file():
+            same(dict(mode="smoke",scope_sha256=plan_digest(mock),plan_calls=2),
+                 read(folder/"simulation.json"))
     test = list(lines(proto/"test_joint.jsonl"))
     require(len({r["fruit_id"] for r in test})==len(test)==183,"test protocol incomplete")
     selected = []
@@ -144,12 +156,31 @@ def cohort(root, mode, data, simulated_subset):
                 and row["target_weeks"]==future and any(future),"invalid horizon or tree")
         if keys is None or set(history)<=keys:
             selected.append(row)
+    train = list(lines(proto/"train_joint.jsonl"))
+    require(len(train)==1296,"incomplete training protocol")
+    for r in train:
+        fid = r["fruit_id"]
+        t = int(r["origin"][-2:])
+        future = [f"week_{i:02}" if i<=10 and (fid,f"week_{i:02}") in known else None
+                  for i in range(t+1,t+5)]
+        require(r["target_weeks"]==future and all((fid,w) in known for w in r["history"]),
+                "incorrect training mask or missing history")
+    splits,coverage,overview = reconstruct(groups,train,test,keys)
+    if mode=="real":
+        # Fail before opening the score labels if the real lock has missing or
+        # inconsistent role counts (including trees with zero eligible windows).
+        validate_coverage(cfg.get("tree_windows"),coverage)
+    elif simulated_subset:
+        if "api" in mock:
+            validate_coverage(mock.get("tree_windows"),coverage)
+            same(overview,mock["counts"])
+        same([f[k] for k in ("training","held") for f in overview["folds"]],mock["sizes"])
+        require(set(range(1,11))-{r["tree"] for r in selected}=={mock["omitted"]},
+                "wrong omitted tree")
     rows = [r for f in FOLDS for r in selected if r["fold"]==f]
+    require(rows==[r for f in FOLDS for r in splits[f][1]],"changed evaluation order")
     require({r["fold"] for r in rows}==set(FOLDS),"empty fold")
-    if simulated_subset:
-        require([sum(r["fold"]==f for r in rows) for f in FOLDS]==mock["sizes"][5:],
-                "synthetic cohort size mismatch")
-    return rows
+    return rows,overview
 
 
 def truth_matrix(rows,mode,data,truth_pin):
@@ -197,7 +228,7 @@ def verify(root,run,mode,*,simulated_subset=False,pred_pin=None,truth_pin=None):
     require(mode in ("real","smoke") and re.fullmatch("[A-Za-z0-9_-]+",run),"bad mode or run")
     folder = root/"local/d2/runs"/run
     cfg,data = check_run(root,folder,mode,pred_pin)
-    rows = cohort(root,mode,data,simulated_subset)
+    rows,overview = cohort(root,mode,data,simulated_subset,cfg,folder)
     y,truth = truth_matrix(rows,mode,data,truth_pin)
     trees = np.array([r["tree"] for r in rows])
     original = read(folder/"scores.json")
@@ -223,19 +254,31 @@ def verify(root,run,mode,*,simulated_subset=False,pred_pin=None,truth_pin=None):
     by_seed = {s:{v:np.concatenate(parts) for v,parts in models.items()}
                for s,models in probabilities.items()}
     point,table = paired(y,by_seed,trees)
+    extra = sensitivity(y,by_seed,trees)
+    for r in extra:
+        ref = next(z for z in table if all(r[k]==z[k] for k in ("horizon","model","reference")))
+        same(r["delta_macro_f1"],ref["delta_macro_f1"])
+        same(r["n"],ref["n"])
+        same(r["trees"],ref["trees"])
     ensemble = read(folder/"ensemble.json")
     require(ensemble["mode"]==mode and ensemble["n_trees"]==len(set(trees)),"tree count mismatch")
     same(point,ensemble["scores"])
     compare_paired(folder/"paired.csv",mode,table)
     return dict(mode=mode,simulation=mode=="smoke",seeds=SEEDS,epochs=cfg["epochs"],batch=cfg["batch"],
                 trees=len(set(trees)),folds=folds,n=len(y),files=150,d_paired_verified=20,
-                scores=point,contrasts=table,predictions_sha256=digest(folder/"predictions.json"))
+                scores=point,contrasts=table,sensitivity=extra,window_counts=overview,
+                predictions_sha256=digest(folder/"predictions.json"))
 
 
 def export(result,out):
     out.mkdir(exist_ok=True,parents=True)
     (out/"gain.json").write_text(json.dumps(result,ensure_ascii=False,indent=2,allow_nan=False),
                                 encoding="utf8")
+    with (out/"sensitivity.csv").open("w",encoding="utf-8-sig",newline="") as fp:
+        rows = result["sensitivity"]
+        writer = csv.DictWriter(fp,fieldnames=["mode",*rows[0].keys()])
+        writer.writeheader()
+        writer.writerows(dict(mode=result["mode"],**row) for row in rows)
     with (out/"paired-audit.csv").open("w",encoding="utf-8-sig",newline="") as fp:
         writer = csv.writer(fp)
         writer.writerow(["mode","model","reference","horizon","week","n","missing","trees","all_trees",

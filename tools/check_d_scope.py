@@ -10,7 +10,8 @@ from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 
-from check_d_folds import expected, policy_test, require
+from c_weather_plan import reconstruct, validate_coverage, require
+from check_d_folds import policy_test
 
 
 def unique(items):
@@ -34,7 +35,7 @@ def read_keys(path,pin,groups,valid):
     return result
 
 
-def reconcile(protocol,d2,scope,pins,omitted,sizes):
+def reconcile(protocol,scope,pins,omitted,sizes):
     groups,train,test,goals = protocol.load_protocol()
     labels = protocol.read_rows(protocol.ROOT/"protocol/labels_template.jsonl")
     excluded = {r["fruit_id"] for r in labels if r["co_review"] is not None}
@@ -46,33 +47,24 @@ def reconcile(protocol,d2,scope,pins,omitted,sizes):
     common = first&second
     require(common and scope.development_keys(pins,None,10)==common,"wrong intersection")
     all_trees = set(range(1,11))
-    def trees(rows):
-        return {r["tree"] for r in rows}
     covered = {int(fid.split("_")[0]) for fid,_ in common}
     require(covered==all_trees-{omitted},"unexpected tree coverage in permission intersection")
-    all_tr = expected(train,[],common,True)
-    all_te = expected(test,all_trees,common,False)
-    require(trees(all_tr)==trees(all_te)==covered,"window coverage differs from key coverage")
-    splits = d2.prepare_splits(train,test,range(1,6),common)
-    summary = []
+    # D2 preview exposes counts only. Independently recompute, without requesting a
+    # trainable partition, opening a real-input manifest or reading a label file.
+    actual = scope.preview_counts(range(1,6),pins)
+    parts,coverage,overview = reconstruct(groups,train,test,common)
+    validate_coverage(actual,coverage)
     for fold,hold in enumerate(groups,1):
-        a,b = splits[fold]
-        require(a==expected(train,hold,common,True) and b==expected(test,hold,common,False),
-                "different window identities or order")
-        require(trees(a)==covered-set(hold) and trees(b)==covered&set(hold),
+        a,b = parts[fold]
+        require({r["tree"] for r in a}==covered-set(hold) and {r["tree"] for r in b}==covered&set(hold),
                 "missing or crossed trees")
         history = {(r["fruit_id"],w) for r in a for w in r["history"]}
         train_keys = scope.development_keys(pins,fold,10)
         require(train_keys=={k for k in common if int(k[0].split("_")[0]) not in hold}
-                and history<=train_keys and max(w for _,w in history)<"week_10","wrong scale scope")
-        summary.append(dict(fold=fold,train_trees=len(trees(a)),held_trees=len(trees(b)),
-                            training=len(a),held=len(b),weather_scale_keys=len(history)))
-    counts = [r[k] for k in ("training","held") for r in summary]
-    require(sum(counts[:5])==4*len(all_tr) and sum(counts[5:])==len(all_te),
-            "pooled counts do not reconcile")
-    return dict(trees=len(covered),training_windows=len(all_tr),held_windows=len(all_te),
-                inference_windows=len({r["fruit_id"] for r in goals}),folds=summary,
-                agrees_with_supplied_counts=counts==sizes if sizes else None)
+                and history<=train_keys,"wrong scale scope")
+    counts = [r[k] for k in ("training","held") for r in overview["folds"]]
+    return dict(overview,inference_windows=len({r["fruit_id"] for r in goals}),
+                preview_matches=True,agrees_with_supplied_counts=counts==sizes if sizes else None)
 
 
 def main():
@@ -88,8 +80,8 @@ def main():
     args = cli.parse_args()
     checkout = args.checkout.resolve()
     sys.path.insert(0,str(checkout))
-    from src.forecast import protocol, d2, d2_scope
-    require(protocol.ROOT.resolve()==checkout and hasattr(d2,"prepare_splits"),"use fixed D checkout")
+    from src.forecast import protocol, d2_scope
+    require(protocol.ROOT.resolve()==checkout and hasattr(d2_scope,"preview_counts"),"use D2 with preview_counts")
     supplied = [args.original,args.candidate,args.original_sha256,args.candidate_sha256]
     with TemporaryDirectory() as temp:
         if args.self_test:
@@ -102,7 +94,7 @@ def main():
         else:
             require(all(supplied),"require two policies with independently supplied SHA-256")
             pins = [(args.original,args.original_sha256),(args.candidate,args.candidate_sha256)]
-        report = reconcile(protocol,d2,d2_scope,pins,args.omit,args.counts)
+        report = reconcile(protocol,d2_scope,pins,args.omit,args.counts)
     report["mode"] = "simulation" if args.self_test else "key_check_only"
     print(json.dumps(report,indent=2))
     if report["agrees_with_supplied_counts"] is False:
