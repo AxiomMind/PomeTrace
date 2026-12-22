@@ -17,7 +17,7 @@
   "metrics": {
     "report_figures_verified": 6,
     "archive_files_verified": 8,
-    "public_tests_passed": 56,
+    "public_tests_passed": 59,
     "baseline_rejected_nine_tree_cases": 50,
     "corrected_ten_tree_cases": 5,
     "corrected_nine_tree_cases": 50,
@@ -89,10 +89,18 @@
       "floating-point fold equal to integer"
     ],
     "needs_independent_release_check": [
-      "A2 support eligibility",
+      "A1 support membership against the separately frozen per-fold list",
       "immutable fold_0 joint frame contents"
     ],
     "real_policy_confirmation": false,
+    "a1_support_contract": {
+      "commit": "694cbdf55965500504259fbe5a4428c9496abf4f",
+      "a2_baseline": "dd0dee1c897e5406f4d2bbad091d09bf92849be8",
+      "independent_frozen_support_positive_folds": 5,
+      "simulated_substitutions_rejected_by_C": 5,
+      "query_scope_used_as_support_list": false,
+      "formal_eligibility_confirmed": false
+    },
     "nine_tree_mock_refit": {
       "commit": "64d8850f7cdbaed8103e8e7121bbffb50eeed4fe",
       "command": "python tools/replay_d3_refit.py <isolated-sim9-checkout> --out local/refit-replay.json",
