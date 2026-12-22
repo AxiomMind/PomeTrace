@@ -1,5 +1,5 @@
 """Group D2 windows by origin and excluded tree. No access to outer labels."""
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 
 from .bridge import _read_verified
@@ -48,8 +48,9 @@ def bank_groups(scope, windows, candidates, *, inner_trees, evaluation_keys=froz
     return groups
 
 
-def build_banks(*, source, scope, plan_file, plan_sha256, labels_file):
+def build_banks(*, source, scope, plan_file, plan_sha256, labels_file, cache_mib=0):
     """Fit only a separately approved plan. Return banks keyed as export_residuals expects."""
+    require(type(cache_mib) is int and cache_mib >= 0, "Invalid in-memory cache budget")
     plan = parse_json(_checked(Path(plan_file), plan_sha256))
     require(plan.get("schema") == "b2-d2-banks-v1"
             and type(plan.get("fold")) is int and plan["fold"] == scope.fold
@@ -85,12 +86,31 @@ def build_banks(*, source, scope, plan_file, plan_sha256, labels_file):
     require(all(entries[k].get("normal_bank_allowed") is True for k in fitting),
             "A2 frame not authorized for normal bank")
     windows_pin = fingerprint(sorted(windows))
+    # One approved fold, one immutable index and one set of exclusion masks per call.
+    # Only retain selected patches with another use. No disk cache or cross-plan reuse.
+    remaining = Counter(k for _, members in groups.values() for k in members)
+    cached = {}
+    available = cache_mib * 1024**2
     banks = {}
     for (t, q), (queries, members) in groups.items():
         frames = []
         for f, w in members:
-            x, _ = _read_verified(source, entries[f, w], scope)
-            x = _quality_patches(x, masks[f, w])
+            k = f, w
+            remaining[k] -= 1
+            if k in cached:
+                x = cached[k]
+                if not remaining[k]:
+                    available += cached.pop(k).nbytes
+            else:
+                x, _ = _read_verified(source, entries[k], scope)
+                x = _quality_patches(x, masks[k])
+                if remaining[k] and x.nbytes <= available:
+                    # A view might keep its much larger parent allocation alive.
+                    if not x.flags.owndata:
+                        x = x.copy()
+                    x.setflags(write=False)
+                    cached[k] = x
+                    available -= x.nbytes
             frames.append(NormalFrame(f, w, scope.fold, t, scope.config, x, 0, 0, True, True))
         bank = fit_normal(frames, at_origin(scope, t), query_fruits=queries, through=t - 2, seed=seed)
         del frames

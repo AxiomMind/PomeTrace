@@ -41,8 +41,8 @@ class BankPlanTests(unittest.TestCase):
                         inner_trees=[5], labels_sha256=_write(self.labels, self.rows))
         self.entries = {k:dict(key=k, support=[], normal_bank_allowed=k in permitted) for k in permitted | self.held}
 
-    def run_plan(self, **changes):
-        return db.build_banks(source=self.plan.parent, scope=self.scope,
+    def run_plan(self, *, cache_mib=0, **changes):
+        return db.build_banks(source=self.plan.parent, scope=self.scope, cache_mib=cache_mib,
                               plan_file=self.plan, plan_sha256=_write(self.plan, dict(self.cfg, **changes)),
                               labels_file=self.labels)
 
@@ -331,3 +331,55 @@ class BankPlanTests(unittest.TestCase):
         (root / "stray.npz").touch()
         with self.assertRaisesRegex(ValueError, "多余"):
             inspect_release(**args)
+
+    def test_bounded_reuse_preserves_sampling_space_and_residuals(self):
+        self.index()
+        root = self.plan.parent
+        path = root / "index.json"
+        doc = json.loads(path.read_bytes())
+        keys = [(r["fruit_id"], r["week"], r["role"]) for r in doc["entries"]]
+        support = doc["entries"][0]["support"]
+        for row, payload in zip(doc["entries"], _frames(root, self.scope.config, support, keys, fold=1)):
+            row.update(payload)
+        pin = _write(path, release_fixture(doc, self.scope))
+        windows = [("1_1", 5), ("2_1", 5), ("7_1", 10)]
+        args = dict(index_sha256=pin, windows=windows, seed=29, inner_trees=[])
+        with patch.object(db, "_read_verified", wraps=_read_verified) as read:
+            cold = self.run_plan(**args)
+            cold_calls = read.call_count
+            read.reset_mock()
+            warm = self.run_plan(cache_mib=1, **args)
+            self.assertEqual(read.call_count, len(self.scope.permitted))
+            self.assertLess(read.call_count, cold_calls)
+        query = np.random.default_rng(43).normal(size=(8, 1024)).astype(np.float32)
+        for key in windows:
+            a, b = cold[key], warm[key]
+            self.assertEqual(a.audit, b.audit)
+            np.testing.assert_array_equal(a.mean, b.mean)
+            np.testing.assert_array_equal(a.axes, b.axes)
+            params = dict(fruit_id=key[0], week=f"week_{key[1]:02d}", fold=1, origin=key[1],
+                          config=self.scope.config)
+            np.testing.assert_array_equal(a.residual(query, **params), b.residual(query, **params))
+        # A second call has to re-read the source, even for the same approved index.
+        (root / doc["entries"][0]["path"]).write_bytes(b"bad frame")
+        with self.assertRaisesRegex(ValueError, "摘要"):
+            self.run_plan(cache_mib=1, **args)
+
+    def test_bad_memory_budget_rejected_without_opening_index(self):
+        with patch.object(db, "_source") as read:
+            for amount in (True, -1, 0.5, "100"):
+                with self.assertRaises(ValueError):
+                    self.run_plan(cache_mib=amount)
+            read.assert_not_called()
+
+    def test_too_large_frames_are_read_again_not_dropped(self):
+        rng = np.random.default_rng(17)
+        arrays = {k:rng.normal(size=(1500, 96)).astype(np.float64) for k in self.scope.permitted}
+        with patch.object(db, "_source", return_value=self.entries), patch.object(
+                db, "_read_verified", side_effect=lambda _, row, scope: (arrays[row["key"]], None)) as read:
+            first = self.run_plan(cache_mib=0)
+            expected = read.call_count
+            read.reset_mock()
+            second = self.run_plan(cache_mib=1)
+            self.assertEqual(read.call_count, expected)
+            self.assertEqual([b.audit for b in first.values()], [b.audit for b in second.values()])
