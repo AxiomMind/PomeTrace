@@ -17,7 +17,7 @@
   "metrics": {
     "report_figures_verified": 6,
     "archive_files_verified": 8,
-    "public_tests_passed": 55,
+    "public_tests_passed": 56,
     "baseline_rejected_nine_tree_cases": 50,
     "corrected_ten_tree_cases": 5,
     "corrected_nine_tree_cases": 50,
@@ -92,7 +92,22 @@
       "A2 support eligibility",
       "immutable fold_0 joint frame contents"
     ],
-    "real_policy_confirmation": false
+    "real_policy_confirmation": false,
+    "nine_tree_mock_refit": {
+      "commit": "64d8850f7cdbaed8103e8e7121bbffb50eeed4fe",
+      "command": "python tools/replay_d3_refit.py <isolated-sim9-checkout> --out local/refit-replay.json",
+      "scope": "Synthetic membership and joint input adapter, temporary CPU simulation only",
+      "development_windows": 716,
+      "unique_development_weather_keys": 936,
+      "origin_specific_joint_files": 2199,
+      "target_history_frames": 51,
+      "epochs": 3,
+      "interruption_after_epoch": 1,
+      "probabilities_equal": 204,
+      "workbook_rows_checked": 68,
+      "resumed_weights_verified": 3,
+      "real_run": false
+    }
   },
   "ablation_validation": {
     "per_suite_frozen_predictions": 150,
