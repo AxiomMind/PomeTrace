@@ -1,5 +1,15 @@
 {
   "task": "A2",
+  "screening_f2_w10": {
+    "screened": 909,
+    "focus": 279,
+    "proposed_changes": 128,
+    "human_confirmed": 0,
+    "cross_week_thumbnails": true,
+    "time_verified": false,
+    "features_replaced": 0,
+    "status": "review"
+  },
   "extraction_f2_w10": {
     "revision": "dd0dee1c897e5406f4d2bbad091d09bf92849be8",
     "fold": 2,
