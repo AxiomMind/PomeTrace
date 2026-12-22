@@ -5605,5 +5605,60 @@
     "private_results_included": false,
     "extension_analyzed": false,
     "final_stages_reconciled": false
+  },
+  "extension_rehearsal": {
+    "commit": "920a972020fa58ffc65d1d01d19c96520dbaa6c4",
+    "command": "python -m src.weather.c2.rehearsal --sample --omit-weeks --contrast",
+    "public_tests": "python -m unittest src.weather.c2.test_c2 src.weather.c2.test_reviewed src.weather.c2.test_stability src.weather.c2.test_readiness src.weather.test_history",
+    "input": "Artificial weather, fruit IDs and stages in both panels. No actual extension inputs.",
+    "weather_and_stage_seed": 71,
+    "reference_seed": 152,
+    "base_sampler_seed": 911,
+    "reference_base_sampler_seed": 2711,
+    "bootstrap_seed": 17,
+    "draws_per_bootstrap": 5000,
+    "public_tests_passed": 77,
+    "synthetic_local_handoff_tests": 8,
+    "expansion": {
+      "rows": 1087,
+      "trees": 9,
+      "fruits": 125,
+      "pairs": 838,
+      "tune": 800,
+      "draws": 1200,
+      "omit": true,
+      "designs": 176,
+      "passed": 176,
+      "extended_once": 7,
+      "max_rhat": 1.0094216602361894,
+      "min_bulk_ess": 464.2640413385759,
+      "min_tail_ess": 446.4853636028607,
+      "divergences": 0,
+      "eligible_pairs": {
+        "temp": 838,
+        "rh": 809,
+        "precip_rate": 838,
+        "solar_rad": 838
+      },
+      "nonconsecutive_gaps": 124
+    },
+    "reference": {
+      "rows": 200,
+      "trees": 9,
+      "fruits": 20,
+      "pairs": 180,
+      "tune": 800,
+      "draws": 1200,
+      "omit": false,
+      "designs": 16,
+      "passed": 16,
+      "extended_once": 0,
+      "max_rhat": 1.0051635741874825,
+      "min_bulk_ess": 1073.1813733948954,
+      "min_tail_ess": 864.3624366286552,
+      "divergences": 0
+    },
+    "contrasts": 24,
+    "observed_extension_results": null
   }
 }
