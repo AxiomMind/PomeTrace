@@ -98,6 +98,31 @@ class AblationTest(unittest.TestCase):
         self.assertEqual(len(values), r["valid"])
         np.testing.assert_allclose(np.quantile(values,[.025,.975]), [r["lo95"],r["hi95"]])
 
+    def test_table5_never_mixes_simulated_and_formal(self):
+        from .gain_figure import select
+        rows = self.run_table(draws=5000)
+        a = dict(mode="smoke",simulation=True,ablations=rows,n=12,trees=4)
+        self.assertEqual(set(select(a)),{11,12,13,14})
+        for changes in (dict(mode="real"),dict(simulation=False),dict(n=11),dict(trees=5),
+                        dict(ablations=rows[:-1]),dict(ablations=rows[1:]+[rows[-1]])):
+            with self.assertRaises(ValueError):
+                select(dict(a,**changes))
+        with self.assertRaises(ValueError):
+            select(dict(a,mode="real",simulation=False))
+        rows[6]["delta_macro_f1"] = .5
+        with self.assertRaises(ValueError):
+            select(a)
+
+    def test_table5_sparse_data(self):
+        from .gain_figure import select
+        y = self.y.copy()
+        y[:,0] = -1
+        y[3:,2] = -1
+        a = dict(mode="smoke",simulation=True,ablations=self.run_table(y,5000),n=12,trees=4)
+        r = select(a)
+        self.assertEqual([r[w][0]["state"] for w in range(11,15)],
+                         ["missing_class","report_interval","one_tree","report_interval"])
+
     def test_reject_bad_input(self):
         with self.assertRaises(ValueError):
             self.run_table(draws=False)

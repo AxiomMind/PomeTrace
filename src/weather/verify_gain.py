@@ -283,6 +283,7 @@ def verify(root,run,mode,*,simulated_subset=False,pred_pin=None,truth_pin=None):
     return dict(mode=mode,simulation=mode=="smoke",seeds=SEEDS,epochs=cfg["epochs"],batch=cfg["batch"],
                 trees=len(set(trees)),folds=folds,n=len(y),files=150,d_paired_verified=20,
                 scores=point,contrasts=table,sensitivity=extra,ablations=arms,window_counts=overview,
+                config_sha256=digest(folder/"config.json"),truth_sha256=truth if mode=="real" else None,
                 predictions_sha256=digest(folder/"predictions.json"))
 
 
@@ -316,10 +317,15 @@ if __name__=="__main__":
     cli.add_argument("run")
     cli.add_argument("--mode",choices=("smoke","real"),required=True)
     cli.add_argument("--simulated-subset",action="store_true")
+    cli.add_argument("--table5",action="store_true",help="also render aggregate Task 2 table and figure")
     cli.add_argument("--predictions-sha256")
     cli.add_argument("--truth-sha256")
     a = cli.parse_args()
     result = verify(a.checkout.resolve(),a.run,a.mode,simulated_subset=a.simulated_subset,
                     pred_pin=a.predictions_sha256,truth_pin=a.truth_sha256)
-    export(result,Path("local")/"gain"/a.mode/a.run/result["predictions_sha256"][:16])
+    out = Path("local")/"gain"/a.mode/a.run/result["predictions_sha256"][:16]
+    export(result,out)
+    if a.table5:
+        from .gain_figure import render
+        render(result,out)
     print({k:result[k] for k in ("mode","trees","n","files","epochs","d_paired_verified")})
