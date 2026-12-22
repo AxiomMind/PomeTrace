@@ -64,6 +64,7 @@ def main():
         if a.contrast:
             from .extension import compare, comparison_csv
             from .contrast_plot import plot
+            from .paper_tables import export
             ref = artificial(seed=152,fruits=20,rows=200)
             ref["fruit"] = ref.fruit.str.replace("_9","_8",regex=False)
             if set(ref.fruit)&set(frame.fruit):
@@ -73,6 +74,7 @@ def main():
                             dict(simulated=True,seed=152,panel_sha256=key),omit=False,seed=2711)
             terms = compare(pilot,result)
             comparison_csv(directory/"SIMULATED-comparison.csv",terms)
+            export(directory,terms,result,counts,simulated=True)
             plot(terms,directory,simulated=True)
             print("Synthetic contrasts",len(terms), "unavailable",sum("reason" in r for r in terms))
 

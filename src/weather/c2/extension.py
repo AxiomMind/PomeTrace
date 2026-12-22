@@ -156,6 +156,7 @@ def process(frame, source, root, *, check_only=False, expected_rows=None, expect
     pilot = pinned(root/"pilot10/models.json",index["pilot10"])
     if (pilot["config"]["rows"]!=200 or pilot["config"]["fruits"]!=20 or
             pilot["config"]["weeks"]!=list(range(1,11)) or pilot["complete"] is not True or
+            pilot["config"]["source"].get("simulated",False) is not False or
             pilot["config"]["source"]["version"]==source["version"]):
         raise ValueError("Need the frozen pilot10 and a distinct grant")
     ident = sha256(json.dumps([index["pilot10"],source],sort_keys=True).encode()).hexdigest()
@@ -172,6 +173,8 @@ def process(frame, source, root, *, check_only=False, expected_rows=None, expect
           contrasts=comparison,description=description))
     comparison_csv(dest/"comparison.csv",comparison)
     from .contrast_plot import plot
+    from .paper_tables import export
+    export(dest,comparison,result,detail,simulated=False)
     plot(comparison,dest,simulated=False)
     return dict(panel=detail["panel"],pairs=detail["pairs"],comparison_terms=len(comparison),
                 unavailable=sum("reason" in r for r in comparison),directory=dest.name)

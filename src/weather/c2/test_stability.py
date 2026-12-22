@@ -1,4 +1,5 @@
 """Fabricated panels, grants and workbooks only."""
+import csv
 from hashlib import sha256
 from io import BytesIO
 import json
@@ -12,7 +13,7 @@ from openpyxl import Workbook
 from .data import FIELDS
 from .extension import compare, load_extension
 from .model import inputs
-from .overlap import reconcile, STAGES
+from .overlap import reconcile, STAGES, table2
 from .stability import analyze, pairs_for, risk_stats, select, validate_entry
 from .test_c2 import fixture
 
@@ -166,9 +167,10 @@ class Agreement(unittest.TestCase):
         self.frame["stage"] = [0,1,2]
         self.rows = [[f"week_{i+1:02}","1_1",s] for i,s in enumerate(STAGES)]
 
-    def check(self,rows):
+    def check(self,rows,title="Sheet"):
         out = BytesIO()
         wb = Workbook()
+        wb.active.title=title
         wb.active.append(["周数","果实编号","果实阶段"])
         for r in rows:
             wb.active.append(r)
@@ -194,3 +196,52 @@ class Agreement(unittest.TestCase):
                 self.check(rows)
         with self.assertRaisesRegex(ValueError,"digest"):
             reconcile(self.frame,b"invalid","0"*64)
+
+    def test_reject_A_simulation_titles_even_if_pinned(self):
+        for title in ("模拟数据","模拟数据_禁止交付","禁止提交","ＭＯＣＫ","Simulated","S m o k e"):
+            with self.subTest(title=title),self.assertRaisesRegex(ValueError,"simulated"):
+                self.check(self.rows,title=title)
+
+    def test_match_by_period_and_use_matched_denominator(self):
+        self.frame["week"] = [9,10,11]
+        status,_=self.check([["week_09","1_1",STAGES[0]],["week_11","1_1",STAGES[1]]])
+        early=status["through_week_10"]
+        self.assertEqual((status["approved"],status["matched"],status["pairs"]),(3,2,2))
+        self.assertEqual(status["agreement"],.5)
+        self.assertEqual((early["approved"],early["matched"],early["pairs"]),(2,1,1))
+        self.assertEqual(early["agreement"],1)
+        self.assertIsNone(early["linear_kappa"])
+        self.assertFalse(early["all_confirmed"])
+        self.assertAlmostEqual(status["linear_kappa"],.5)
+
+    def test_no_early_match_or_adjacent_pair(self):
+        self.frame["week"] = [1,3,12]
+        status,_=self.check([["week_12","1_1",STAGES[2]]])
+        early=status["through_week_10"]
+        self.assertEqual((early["matched"],early["missing"],early["pairs"]),(0,2,0))
+        self.assertIsNone(early["agreement"])
+        self.assertIsNone(early["linear_kappa"])
+        self.assertFalse(early["all_confirmed"])
+
+    def test_table2_has_no_individual_keys(self):
+        status,_=self.check(self.rows)
+        with TemporaryDirectory() as td:
+            path=Path(td)/"review.csv"
+            for flag,expected in ((False,["首轮全期","首轮前十周"]),(True,["扩展前十周"])):
+                table2(path,status,extension=flag)
+                with path.open(encoding="utf-8-sig",newline="") as fp:
+                    rows=list(csv.DictReader(fp))
+                self.assertEqual([r["period"] for r in rows],expected)
+                self.assertEqual(rows[0]["linear_kappa"],"1.0")
+                self.assertEqual(rows[0]["mode"],"DRAFT")
+                self.assertNotIn("fruit_id",rows[0])
+                self.assertNotIn("week",rows[0])
+
+    def test_reject_full_period_in_expansion_table(self):
+        self.frame["week"]=[1,2,14]
+        status,_=self.check(self.rows)
+        with TemporaryDirectory() as td:
+            out=Path(td)/"review.csv"
+            with self.assertRaisesRegex(ValueError,"first ten"):
+                table2(out,status,extension=True)
+            self.assertFalse(out.exists())

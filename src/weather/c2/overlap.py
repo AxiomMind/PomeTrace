@@ -1,8 +1,10 @@
 """Future reconciliation of an authorized result1.xlsx with the approved pilot or extension scope."""
 import argparse
+import csv
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
+import unicodedata
 from zipfile import ZipFile
 
 import numpy as np
@@ -13,6 +15,39 @@ from .reviewed import ROOT, load_reviewed
 from .stability import write
 
 STAGES = ("健康期","初发期","发病期")
+
+
+def agreement(cm, keys):
+    """Summarize only the matched subset. An empty intersection is not 0% agreement."""
+    n = int(cm.sum())
+    exact = int(cm.trace())
+    expected = np.outer(cm.sum(1),cm.sum(0))/n if n else np.zeros_like(cm)
+
+    def kappa(w):
+        denom = (w*expected).sum()
+        return float(1-(cm*w).sum()/denom) if denom>0 else None
+
+    return dict(approved=len(keys),matched=n,missing=len(keys)-n,
+                confusion_reviewed_by_final=cm.tolist(),agreement=exact/n if n else None,
+                exact=exact,different=n-exact,kappa=kappa(1-np.eye(3)),
+                linear_kappa=kappa(np.abs(np.subtract.outer(range(3),range(3)))),
+                all_confirmed=bool(n and len(keys)==exact),
+                trees=len({f.split("_")[0] for f,_ in keys}),fruits=len({f for f,_ in keys}),
+                pairs=sum((f,t-1) in keys for f,t in keys))
+
+
+def table2(path, result, *, extension):
+    if extension and result["through_week_10"]["approved"]!=result["approved"]:
+        raise ValueError("Expansion is restricted to the first ten weeks")
+    groups = ([("扩展前十周",result)] if extension else
+              [("首轮全期",result),("首轮前十周",result["through_week_10"])])
+    fields = ("trees","fruits","approved","pairs","matched","missing","different",
+              "exact","agreement","linear_kappa","all_confirmed")
+    with path.open("w",encoding="utf-8-sig",newline="") as fp:
+        writer = csv.writer(fp)
+        writer.writerow(["mode","period",*fields])
+        for label,r in groups:
+            writer.writerow(["DRAFT",label,*(r[k] for k in fields)])
 
 
 def reconcile(frame, raw, digest):
@@ -27,12 +62,17 @@ def reconcile(frame, raw, digest):
             raise ValueError("Expected a static workbook")
     wb = load_workbook(BytesIO(raw),read_only=True,data_only=False,keep_links=False)
     cm = np.zeros((3,3),dtype=int)
+    first = np.zeros_like(cm)
     seen,matched = set(),set()
     discrepancies = []
     try:
-        if len(wb.sheetnames)!=1:
-            raise ValueError("One worksheet required")
+        if (len(wb.sheetnames)!=1 or not wb.worksheets or wb.active is None
+                or wb.active.sheet_state!="visible"):
+            raise ValueError("One visible worksheet required")
         sheet = wb.active
+        title = "".join(unicodedata.normalize("NFKC",sheet.title).casefold().split())
+        if any(x in title for x in ("模拟","禁止交付","禁止提交","mock","smoke","synthetic","simulat")):
+            raise ValueError("Cannot reconcile a simulated A workbook")
         sheet.reset_dimensions()
         source = sheet.iter_rows()
         if [c.value for c in next(source,())]!=["周数","果实编号","果实阶段"]:
@@ -51,6 +91,8 @@ def reconcile(frame, raw, digest):
                 raise ValueError("Unknown A stage")
             a,b = ref[k],STAGES.index(row[2].value)
             cm[a,b]+=1
+            if k[1]<=10:
+                first[a,b]+=1
             if a!=b:
                 discrepancies.append(dict(fruit_id=k[0],week=f"week_{k[1]:02d}",reviewed=a,final=b))
     finally:
@@ -58,16 +100,9 @@ def reconcile(frame, raw, digest):
     n = int(cm.sum())
     if not n:
         raise ValueError("No overlapping authorized key")
-    expected = np.outer(cm.sum(1),cm.sum(0))/n
-    def kappa(w):
-        denom = (w*expected).sum()
-        return float(1-(cm*w).sum()/denom) if denom>0 else None
     missing = sorted(set(ref)-matched)
-    result = dict(approved=len(ref),matched=n,missing=len(missing),excluded=len(seen)-n,
-                  confusion_reviewed_by_final=cm.tolist(),agreement=float(cm.trace()/n),
-                  exact=int(cm.trace()),different=len(discrepancies),
-                  kappa=kappa(1-np.eye(3)),linear_kappa=kappa(np.abs(np.subtract.outer(range(3),range(3)))),
-                  all_confirmed=not discrepancies and not missing)
+    result = dict(agreement(cm,ref),excluded=len(seen)-n,
+                  through_week_10=agreement(first,{k for k in ref if k[1]<=10}))
     return result,dict(differences=discrepancies,missing=missing)
 
 
@@ -85,12 +120,14 @@ if __name__=="__main__":
     else:
         panel,_ = load_reviewed(args.version,args.manifest_sha256)
     status,diff = reconcile(panel,args.workbook.read_bytes(),args.final_sha256)
-    out = ROOT/"local/c2_overlap"/args.final_sha256[:16]
-    if args.extension:
-        out = out/("extension-"+args.manifest_sha256[:16])
+    scope = "extension" if args.extension else "pilot"
+    out = ROOT/"local/c2_overlap"/args.final_sha256[:16]/(scope+"-"+args.manifest_sha256[:16].lower())
+    if out.resolve()!=out.absolute():
+        raise ValueError("Redirected reconciliation output")
     out.mkdir(parents=True,exist_ok=True)
     write(out/"summary.json",dict(status,version=args.version,reference=args.manifest_sha256,
                                   workbook=args.final_sha256))
     write(out/"private_differences.json",diff)
+    table2(out/"DRAFT-table2.csv",status,extension=args.extension)
     if not status["all_confirmed"]:
         raise SystemExit("Unresolved missing or conflicting keys. Preserve original stages.")
