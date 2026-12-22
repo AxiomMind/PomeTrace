@@ -2,9 +2,11 @@
 import argparse
 import hashlib
 import json
+import os
 import re
 from io import BytesIO
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from openpyxl import Workbook, load_workbook
 
@@ -89,6 +91,7 @@ def compare(truth, predictions, allowed, groups):
     validate_keys(target, allowed, groups)
     for r in target.values():
         require(r.get("reviewed") is True and r.get("evaluation_allowed") is True
+                and r.get("scoring_allowed", True) is True
                 and type(r["scratch"]) is int and r["scratch"] in (0, 1),
                 "评估真值缺失或未经审定授权")
     result = {}
@@ -134,16 +137,46 @@ def read_sheet(source, header, *, formal=False):
         book.close()
 
 
-def build_workbook(rows, allowed, stage_file=None, *, formal=False):
+def scratch_table(rows, allowed):
     table = index(rows)
     require(table.keys() == allowed, "提交前需覆盖全部可读果周，缺失不能视作阴性")
-    for r in table.values():
-        require(type(r["scratch"]) is int and r["scratch"] in (0, 1), "非明确划痕结果")
+    for (_, week), r in table.items():
+        require(type(r.get("scratch")) is int and r["scratch"] in (0, 1), "非明确划痕结果")
+        if "input_max_week" in r:
+            require(type(r["input_max_week"]) is int and 1 <= r["input_max_week"] <= int(week[-2:]),
+                    "划痕判定的最晚依据周无效")
+    return table
+
+
+def scratch_sha256(table):
+    """Digest a checked full table, including explicit negatives. Sort both keys as strings."""
+    rows = sorted([w, f, r["scratch"]] for (f, w), r in table.items())
+    return hashlib.sha256(json.dumps(rows, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
+
+
+def scratch_receipt(data, table):
+    """Task 1's three columns alone do not encode the A3 scratch decisions."""
+    if data.get("approved") is True:
+        require(all(r.get("approved", True) is True and r.get("synthetic", False) is False
+                    for r in table.values()), "批准件含未核准或模拟划痕行")
+    pin = scratch_sha256(table)
+    supplied = "a3_scratch_sha256" in data
+    if supplied:
+        require(data["a3_scratch_sha256"] == pin, "任务一与任务四划痕逐键摘要不符")
+    return dict(scratch_sha256=pin, a3_scratch_checked=supplied)
+
+
+def build_workbook(rows, allowed, stage_file=None, *, formal=False):
+    table = scratch_table(rows, allowed)
+    return _workbook(table, stage_file, formal)
+
+
+def _workbook(table, stage_file, formal):
     positives = {k for k, r in table.items() if r["scratch"]}
     mixed = None
     if stage_file is not None:
         stages = read_sheet(stage_file, COLUMNS + ("果实阶段",), formal=formal)
-        require(stages.keys() == allowed and all(s in STAGES for s in stages.values()),
+        require(stages.keys() == table.keys() and all(s in STAGES for s in stages.values()),
                 "任务一范围或阶段错误")
         mixed = sum(stages[k] != STAGES[0] for k in positives)
     book = Workbook()
@@ -167,6 +200,21 @@ def build_workbook(rows, allowed, stage_file=None, *, formal=False):
     return stream.getvalue(), dict(covered=len(table), positive=len(positives), mixed_with_a3=mixed)
 
 
+def _publish(out, content):
+    """Publish exactly the verified bytes, without replacing a prior result or leaving a partial one."""
+    require(not out.is_symlink() and out.resolve() == out.parent.resolve() / out.name, "交付目录异常")
+    out.mkdir(mode=0o700, exist_ok=True)
+    target = out / "result4.xlsx"
+    with TemporaryDirectory(dir=out) as temp:
+        stage = Path(temp) / target.name
+        stage.write_bytes(content)
+        require(stage.read_bytes() == content, "任务四落盘回读异常")
+        if os.name == "nt":
+            stage.rename(target)  # Refuses replacement on Windows.
+        else:
+            target.hardlink_to(stage)
+
+
 def run(root, document, pin, *, deliver=False, stage_file=None):
     protocol = root / "protocol"
     raw = document.read_bytes()
@@ -181,6 +229,7 @@ def run(root, document, pin, *, deliver=False, stage_file=None):
     require(len(allowed) == 2656, "冻结协议应含 2656 个唯一可读果周")
     if not deliver:
         require(stage_file is None, "评估不读取交付表")
+        require(data.get("scoring_allowed", True) is True, "输入禁止评分")
         group_bytes = (protocol / "folds.json").read_bytes()
         require(hashlib.sha256(group_bytes).hexdigest() == data["folds_sha256"], "分折摘要不符")
         groups = json.loads(group_bytes)
@@ -199,13 +248,11 @@ def run(root, document, pin, *, deliver=False, stage_file=None):
         allowed.update(extra)
     stage_raw = stage_file.read_bytes()
     require(hashlib.sha256(stage_raw).hexdigest() == data["result1_sha256"], "任务一版本不符")
-    result, info = build_workbook(data["rows"], allowed, BytesIO(stage_raw), formal=True)
-    out = root / "final"
-    require(not out.is_symlink(), "交付目录异常")
-    out.mkdir(mode=0o700, exist_ok=True)
-    with (out / "result4.xlsx").open("xb") as stream:
-        stream.write(result)
-    return dict(info, sha256=hashlib.sha256(result).hexdigest())
+    table = scratch_table(data["rows"], allowed)
+    receipt = scratch_receipt(data, table)
+    result, info = _workbook(table, BytesIO(stage_raw), True)
+    _publish(root / "final", result)
+    return dict(info, **receipt, sha256=hashlib.sha256(result).hexdigest())
 
 
 if __name__ == "__main__":

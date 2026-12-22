@@ -4,6 +4,7 @@ import json
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from io import BytesIO
 from pathlib import Path
 
@@ -51,6 +52,27 @@ class B3(unittest.TestCase):
         m = self.compare()["full"]["pooled"]["scratch"]
         self.assertIsNone(m["precision"]["value"])
         self.assertEqual(m["f1"]["value"], 0)
+
+    def test_pure_and_mixed_denominators_include_only_applicable_rows(self):
+        # Mixed cases include both disease stages, and simultaneous misses count only once.
+        self.pred["full"][1]["scratch"] = 0
+        r = self.compare()["full"]
+        m = r["pooled"]
+        self.assertEqual(m["disease_fp_on_pure"], dict(numerator=1, denominator=1, value=1))
+        self.assertEqual(m["disease_miss_on_mixed"], dict(numerator=1, denominator=2, value=.5))
+        self.assertEqual(m["scratch"]["either_missed_on_mixed"],
+                         dict(numerator=2, denominator=2, value=1))
+        empty = dict(numerator=0, denominator=0, value=None)
+        healthy = r["by_fold"]["4"]
+        self.assertEqual(healthy["disease_miss_on_mixed"], empty)
+        self.assertEqual(healthy["disease_fp_on_pure"], empty)
+        self.assertEqual(healthy["scratch"]["either_missed_on_mixed"], empty)
+        self.assertEqual(r["by_fold"]["5"]["scratch"]["f1"], empty)
+
+    def test_explicit_scoring_denial_beats_evaluation_flag(self):
+        self.truth[0]["scoring_allowed"] = False
+        with self.assertRaisesRegex(ValueError, "审定授权"):
+            self.compare()
 
     def test_bad_truth(self):
         for field, v in (("stage", True), ("scratch", -1), ("reviewed", False),
@@ -110,6 +132,22 @@ class B3(unittest.TestCase):
     def test_delivery_rejects_mock_even_with_matching_digest(self):
         self.delivery_case(False, mock=True)
 
+    def test_partial_write_never_publishes(self):
+        write = Path.write_bytes
+
+        def partial(path, payload):
+            write(path, payload[:2])
+            raise OSError("disk full")
+
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder) / "final"
+            with patch.object(Path, "write_bytes", partial), self.assertRaises(OSError):
+                b3._publish(out, b"fixture")
+            self.assertEqual(list(out.iterdir()), [])
+            with patch.object(Path, "read_bytes", return_value=b"short"), self.assertRaises(ValueError):
+                b3._publish(out, b"fixture")
+            self.assertEqual(list(out.iterdir()), [])
+
     def delivery_case(self, recovered, *, mock=False):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -160,7 +198,19 @@ class B3(unittest.TestCase):
             (p / "labels_template.jsonl").write_bytes(raw)
             with self.assertRaisesRegex(ValueError, "非解码失败"):
                 execute(recovered=[dict(extra, week="week_04")])
-            self.assertEqual(execute()["positive"], int(recovered))
+            for change in (dict(a3_scratch_sha256="0"*64), dict(a3_scratch_sha256=None),
+                           dict(rows=[dict(rows[0], input_max_week=2), *rows[1:]]),
+                           dict(rows=[dict(rows[0], synthetic=True), *rows[1:]])):
+                with self.assertRaises(ValueError):
+                    execute(**change)
+            self.assertFalse((root / "final").exists())
+            pin = sha(json.dumps(sorted([r["week"], r["fruit_id"], r["scratch"]] for r in rows),
+                                 separators=(",", ":")).encode())
+            result = execute(a3_scratch_sha256=pin) if recovered else execute()
+            self.assertEqual(result["positive"], int(recovered))
+            self.assertEqual(result["scratch_sha256"], pin)
+            self.assertIs(result["a3_scratch_checked"], recovered)
+            self.assertEqual(result["sha256"], sha((root / "final/result4.xlsx").read_bytes()))
             with self.assertRaises(FileExistsError):
                 execute()
 

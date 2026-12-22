@@ -62,6 +62,8 @@ def protocol(root=ROOT):
 def approved(d, schema, purpose):
     check(d.get("schema") == schema and d.get("purpose") == purpose
           and d.get("approved") is True and d.get("synthetic") is False, "未核准、模拟或用途错误")
+    if purpose == "evaluation":
+        check(d.get("scoring_allowed", True) is True, "输入禁止评分")
 
 
 def validate_cards(cards, docs, groups):
@@ -89,8 +91,11 @@ def validate_cards(cards, docs, groups):
         base = (sorted(trees), row["last_fit_week"], *(row[k] for k in CONTROL))
         check(bases.setdefault(f, base) == base, "同折各组或各种子的训练键、配置或 A2 版本不同")
         if row["residual"]:
-            check(residuals.setdefault((seed, f), row["b2_sha256"]) == row["b2_sha256"],
-                  "同折同种子使用了不同残差")
+            # The approved normal bank is sampled once per fold, not per model seed.
+            check(residuals.setdefault(f, row["b2_sha256"]) == row["b2_sha256"],
+                  "同折跨组或跨模型种子使用了不同残差")
+            if "bank_seed" in row:
+                check(type(row["bank_seed"]) is int and row["bank_seed"] == 29, "正常库种子须为 29")
         else:
             check(row["b2_sha256"] is None, "去残差组仍绑定残差")
         rows = [r for r in docs[seed]["predictions"][v] if r["fold"] == f]
@@ -179,6 +184,21 @@ def sheet(raw, header, *, formal=False):
     return b3.read_sheet(BytesIO(raw), header, formal=formal)
 
 
+def a3_scratch(manifest, pin, source, scope):
+    """Run on A's side after approval. Never return row data or replace A3's release checks."""
+    allowed, _, _, pins = scope
+    grant = checked(manifest.read_bytes(), pin)
+    approved(grant, "a3-delivery-v1", "task1_delivery")
+    check(all(grant[name] == pins[name] for name in (FILES[0], FILES[2])), "A3 协议版本不符")
+    for k in ("a2_sha256", "b2_sha256"):
+        check(isinstance(grant.get(k), str) and re.fullmatch("[0-9a-f]{64}", grant[k]),
+              "A3 缺少上游版本")
+    table = b3.scratch_table(checked(source.read_bytes(), grant["decisions_sha256"]), allowed)
+    check(all(r.get("approved") is True and r.get("synthetic") is False
+              and "input_max_week" in r for r in table.values()), "A3 决策未核准或缺少最晚依据周")
+    return dict(coverage=len(table), a3_scratch_sha256=b3.scratch_sha256(table))
+
+
 def crosscheck(data, scope, a_raw, b_raw):
     allowed, _, damaged, pins = scope
     check(data["protocol_sha256"] == pins[FILES[0]] and digest(a_raw) == data["result1_sha256"],
@@ -192,11 +212,10 @@ def crosscheck(data, scope, a_raw, b_raw):
     formal = data.get("approved") is True
     a = sheet(a_raw, (*b3.COLUMNS, "果实阶段"), formal=formal)
     b = sheet(b_raw, b3.COLUMNS, formal=formal)
-    target = b3.index(data["rows"])
-    check(set(a) == set(target) == allowed and all(s in b3.STAGES for s in a.values()),
+    target = b3.scratch_table(data["rows"], allowed)
+    receipt = b3.scratch_receipt(data, target)
+    check(set(a) == allowed and all(s in b3.STAGES for s in a.values()),
           "任务一或划痕源记录未完全覆盖，或有未决阶段")
-    check(all(type(r["scratch"]) is int and r["scratch"] in (0, 1) for r in target.values()),
-          "缺失或未决划痕")
     positive = {k for k, r in target.items() if r["scratch"]}
     check(set(b) == positive, "任务四与核准阳性不一致，需核对混合病例、漏项及误增")
     counts = {}
@@ -205,13 +224,18 @@ def crosscheck(data, scope, a_raw, b_raw):
         counts[stage] = dict(positive=len(keys & positive), negative=len(keys - positive))
     pure = counts[b3.STAGES[0]]["positive"]
     return dict(coverage=len(a), positive=len(b), mixed=len(b)-pure, pure=pure, by_stage=counts,
-                recovered=len(recovered), result1_sha256=digest(a_raw), result4_sha256=digest(b_raw))
+                recovered=len(recovered), result1_sha256=digest(a_raw), result4_sha256=digest(b_raw),
+                **receipt)
 
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     modes = cli.add_subparsers(dest="mode", required=True)
     modes.add_parser("status")
+    a3 = modes.add_parser("a3-scratch", help="A 端从核准的任务一决策计算完整划痕清单摘要")
+    a3.add_argument("approval", type=Path)
+    a3.add_argument("sha256")
+    a3.add_argument("decisions", type=Path)
     for purpose in ("evaluation", "delivery"):
         sub = modes.add_parser(purpose)
         sub.add_argument("input", type=Path)
@@ -226,6 +250,8 @@ def main():
         return dict(mode="protocol-only", keys=len(keys), fruits=len({f for f, _ in keys}),
                     folds=[sum(int(f.split("_")[0]) in g for f, _ in keys) for g in groups],
                     decode_failures=len(damaged), sha256=pins)
+    if args.mode == "a3-scratch":
+        return a3_scratch(args.approval, args.sha256, args.decisions, scope)
     if args.mode == "evaluation":
         return evaluate(args.input, args.sha256, scope)
     d = checked(args.input.read_bytes(), args.sha256)

@@ -219,6 +219,29 @@ class Synthetic(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.run_bundle()
 
+    def test_both_residual_variants_drift_together_for_one_seed(self):
+        for card in self.cards:
+            if card["seed"] == 43 and card["fold"] == 2 and card["residual"]:
+                card["b2_sha256"] = "6"*64
+        with self.assertRaisesRegex(ValueError, "模型种子"):
+            self.run_bundle()
+
+    def test_fixed_bank_is_separate_from_model_seed(self):
+        for card in self.cards:
+            if card["residual"]:
+                card.update(bank_seed=29, b2_sha256=str(card["fold"]) * 64)
+        self.assertEqual(set(self.run_bundle()), {17, 29, 43})
+        for invalid in (17, 43, 29.0, True, None):
+            self.cards[-1]["bank_seed"] = invalid
+            with self.subTest(seed=invalid), self.assertRaisesRegex(ValueError, "正常库种子"):
+                self.run_bundle()
+
+    def test_no_scoring_despite_general_approval(self):
+        for schema in ("b3-v1", "b3-paired-v1"):
+            with self.assertRaisesRegex(ValueError, "禁止评分"):
+                p.approved(dict(schema=schema, purpose="evaluation", approved=True,
+                                synthetic=False, scoring_allowed=False), schema, "evaluation")
+
     def test_seed_drift(self):
         self.docs[43]["seed"] = 17
         with self.assertRaises(ValueError):
@@ -251,12 +274,57 @@ class Synthetic(unittest.TestCase):
 
     def test_mixed_retained(self):
         result = self.compare(self.a, self.b[::-1])
+        self.assertFalse(result["a3_scratch_checked"])
         self.assertEqual([result[k] for k in ("coverage","positive","mixed","pure")], [5,2,1,1])
         self.assertEqual(result["by_stage"], {
             "健康期": dict(positive=1, negative=1),
             "初发期": dict(positive=1, negative=1),
             "发病期": dict(positive=0, negative=1),
         })
+
+    def test_a3_digest_detects_equal_count_swap_in_both_b_sources(self):
+        ordered = sorted([r["week"], r["fruit_id"], r["scratch"]] for r in self.t)
+        expected = p.digest(json.dumps(ordered, separators=(",", ":")).encode())
+        status = self.compare(self.a, self.b, rows=self.t[::-1], a3_scratch_sha256=expected)
+        self.assertTrue(status["a3_scratch_checked"])
+        swapped = deepcopy(self.t)
+        swapped[0]["scratch"], swapped[3]["scratch"] = 0, 1
+        b = [self.a[i][:2] for i in (1, 3)]
+        self.assertEqual(self.compare(self.a, b, rows=swapped)["by_stage"], status["by_stage"])
+        with self.assertRaisesRegex(ValueError, "划痕逐键摘要"):
+            self.compare(self.a, b, rows=swapped, a3_scratch_sha256=expected)
+
+    def test_a3_scratch_digest_requires_approved_complete_decisions(self):
+        rows = [dict(r, approved=True, synthetic=False, input_max_week=3, auto=r["stage"],
+                     review=None) for r in self.t]
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "approval.json"
+            source = path.with_name("decisions.json")
+
+            def extract(data, **changes):
+                payload = json.dumps(data).encode()
+                source.write_bytes(payload)
+                grant = dict(schema="a3-delivery-v1", purpose="task1_delivery", approved=True,
+                             synthetic=False, a2_sha256="d"*64, b2_sha256="e"*64,
+                             decisions_sha256=p.digest(payload), **PINS)
+                raw = json.dumps(dict(grant, **changes)).encode()
+                path.write_bytes(raw)
+                return p.a3_scratch(path, p.digest(raw), source, self.scope)
+
+            proof = extract(rows[::-1])
+            self.assertEqual(proof, dict(coverage=5, a3_scratch_sha256=self.compare(
+                self.a, self.b)["scratch_sha256"]))
+            for change in (dict(approved=False), dict(synthetic=True), dict(input_max_week=4),
+                           dict(input_max_week=True), dict(scratch=True), dict(scratch=None)):
+                with self.subTest(change=change), self.assertRaises(ValueError):
+                    extract([dict(rows[0], **change), *rows[1:]])
+            for invalid in (rows[:-1], rows + rows[:1], [dict(rows[0], **EXTRA), *rows[1:]]):
+                with self.assertRaises(ValueError):
+                    extract(invalid)
+            for grant in (dict(approved=False), dict(synthetic=True), dict(purpose="other"),
+                          dict(decisions_sha256="0"*64), {"issues.jsonl": "0"*64}):
+                with self.subTest(grant=grant), self.assertRaises(ValueError):
+                    extract(rows, **grant)
 
     def test_mixed_missing_or_extra_or_dupe(self):
         for bad in (self.b[:1], self.b+[self.a[2][:2]], self.b*2, self.b+[("week_07","1_99",1)]):
