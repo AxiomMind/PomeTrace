@@ -1,5 +1,17 @@
 {
   "task": "A2",
+  "human_review_f2_w10": {
+    "confirmed": 909,
+    "combined_focus": 427,
+    "pending": 0,
+    "changed": 309,
+    "unchanged": 600,
+    "accepted_ai_changes": 285,
+    "manual_edits": 24,
+    "time_verified": false,
+    "features_replaced": 0,
+    "status": "review"
+  },
   "screening_f2_w10": {
     "screened": 909,
     "focus": 279,
