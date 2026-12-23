@@ -59,12 +59,15 @@ def exposures(exports, keys):
 
 def vision_ids(plan, keys, groups):
     """接收 A1 冻结计划或按当时版本重建的清单，不依赖 B 分支包含 A 的代码。"""
-    require(plan["seed"] == SEED and plan["per_tree"] == 3 and len(plan["folds"]) == 5,
-            "A1 配置不一致")
+    folds(groups)
+    require(type(plan["seed"]) is int and plan["seed"] == SEED
+            and type(plan["per_tree"]) is int and plan["per_tree"] == 3
+            and len(plan["folds"]) == 5, "A1 配置不一致")
     roles = {}
     for key, row in plan["items"].items():
         week, fid = key.split("__")
-        require((fid, week) in keys and week in WEEKS[:10] and row["tree"] == tree(fid)
+        require((fid, week) in keys and week in WEEKS[:10]
+                and type(row["tree"]) is int and row["tree"] == tree(fid)
                 and fid not in roles, "A1 样本越界或重用果实")
         roles[fid] = row["role"]
     counts = Counter((tree(fid), role) for fid, role in roles.items())

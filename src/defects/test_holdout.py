@@ -48,7 +48,7 @@ class HoldoutTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             h.exposures([dict(src, rows=src["rows"] * 2)], keys)
 
-    def test_mixed_a1_roles(self):
+    def a1_fixture(self):
         items = {}
         for tree in range(1, 11):
             for i in range(4):
@@ -59,6 +59,24 @@ class HoldoutTest(unittest.TestCase):
                   "evaluation": [k for k, r in items.items() if r["role"] == "evaluation" and r["tree"] in pair]}
                  for pair in GROUPS]
         plan = dict(seed=h.SEED, per_tree=3, items=items, folds=parts)
+        return plan, keys
+
+    def test_a1_integer_contract(self):
+        plan, keys = self.a1_fixture()
+        for field in ("per_tree", "seed"):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                h.vision_ids({**plan, field: float(plan[field])}, keys, GROUPS)
+        with self.assertRaises(ValueError):
+            h.vision_ids(plan, keys, GROUPS[:-1])
+        item = plan["items"][f"{h.WEEKS[0]}__1_901"]
+        for value in (True, 1.0):
+            with self.subTest(tree=value), self.assertRaises(ValueError):
+                item["tree"] = value
+                h.vision_ids(plan, keys, GROUPS)
+
+    def test_mixed_a1_roles(self):
+        plan, keys = self.a1_fixture()
+        parts = plan["folds"]
         self.assertEqual(len(h.vision_ids(plan, keys, GROUPS)), 40)
         parts[0]["support"][0] = parts[0]["evaluation"][0]
         with self.assertRaises(ValueError):
