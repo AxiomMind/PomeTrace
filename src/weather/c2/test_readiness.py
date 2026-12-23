@@ -140,6 +140,9 @@ class Readiness(unittest.TestCase):
             src = dict(version="different",panel_sha256="a"*64,manifest_sha256="b"*64)
             d = process(self.frame,src,root)
             self.assertEqual(d["comparison_terms"],24)
+            risks = json.loads((root/d["directory"]/"DRAFT-stratified.json").read_bytes())
+            self.assertEqual((risks["mode"],risks["source"],risks["reference"]),("DRAFT",src,stamp))
+            self.assertEqual((len(risks["terms"]),risks["draws"]),(8,5000))
             for n,count in [(3,8),(4,4)]:
                 with (root/d["directory"]/f"DRAFT-table{n}.csv").open(encoding="utf-8-sig") as fp:
                     data=list(csv.DictReader(fp))

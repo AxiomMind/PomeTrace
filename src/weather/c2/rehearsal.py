@@ -42,6 +42,7 @@ def main():
     cli.add_argument("--sample", action="store_true", help="fit four matched designs per factor")
     cli.add_argument("--omit-weeks", action="store_true", help="add ten deletion fits per design")
     cli.add_argument("--contrast", action="store_true", help="use an independent mock reference")
+    cli.add_argument("--stratified", action="store_true", help="audit risk within week and previous stage")
     a = cli.parse_args()
     if a.contrast and not (a.sample and a.omit_weeks):
         cli.error("--contrast requires --sample --omit-weeks")
@@ -56,6 +57,11 @@ def main():
     counts = coverage(frame)
     write(directory/"coverage.json", dict(source=source, **counts))
     print("Synthetic data only", counts["panel"], counts["pairs"], flush=True)
+    if a.stratified:
+        from .stratified import stratified
+        stats = stratified(frame)
+        write(directory/"SIMULATED-stratified.json",dict(mode="SIMULATED",source=source,**stats))
+        print("Synthetic stratified comparisons",len(stats["terms"])*2)
     if a.sample:
         result = analyze(frame,directory,source,omit=a.omit_weeks,seed=911)
         print("Synthetic designs", len(result["fits"]),

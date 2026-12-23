@@ -174,7 +174,10 @@ def process(frame, source, root, *, check_only=False, expected_rows=None, expect
     comparison_csv(dest/"comparison.csv",comparison)
     from .contrast_plot import plot
     from .paper_tables import export
+    from .stratified import stratified
     export(dest,comparison,result,detail,simulated=False)
+    write(dest/"DRAFT-stratified.json",dict(mode="DRAFT",source=source,
+          reference=index["pilot10"],**stratified(frame)))
     plot(comparison,dest,simulated=False)
     return dict(panel=detail["panel"],pairs=detail["pairs"],comparison_terms=len(comparison),
                 unavailable=sum("reason" in r for r in comparison),directory=dest.name)
