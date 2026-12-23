@@ -6,7 +6,7 @@ import unittest
 
 import numpy as np
 
-from .gain import SEEDS, paired, scores
+from .gain import SEEDS, paired, scores, sensitivity
 from .verify_gain import D_PAIRS, check_run, compare_paired, same, truth_matrix, unique
 
 
@@ -66,6 +66,54 @@ class Paired(unittest.TestCase):
         _,r = self.calc()
         self.assertTrue(0<r[0]["valid"]<450)
         self.assertFalse(r[0]["stable_interval"])
+
+    def test_single_active_tree_keeps_only_raw_audit_for_d(self):
+        self.y[3:,0] = -1
+        audit = []
+        _,rows = paired(self.y,self.prob,self.trees,draws=500,
+                        contrasts=[("weather","calendar")],audit_pooled=audit)
+        self.assertEqual(rows[0]["delta_macro_f1"],1.)
+        self.assertEqual((rows[0]["lo95"],rows[0]["hi95"],rows[0]["valid"]),(None,None,0))
+        self.assertEqual(rows[0]["active"],dict(lo95=None,hi95=None,valid=0))
+        self.assertFalse(rows[0]["stable_interval"])
+        self.assertTrue(0<audit[0]["valid"]<500)
+        self.assertEqual((audit[0]["lo95"],audit[0]["hi95"]),(1.,1.))
+        self.assertEqual((rows[1]["valid"],audit[1]["valid"]),(500,500))
+
+    def test_both_draw_sets_must_have_enough_valid_repeats(self):
+        # Four active trees. Only the first two contain stage 2.
+        self.y[12:,0] = -1
+        self.y[[8,11],0] = -1
+        _,rows = paired(self.y,self.prob,self.trees,draws=5000,
+                        contrasts=[("weather","calendar")])
+        self.assertLess(rows[0]["valid"],4500)
+        self.assertGreaterEqual(rows[0]["active"]["valid"],4500)
+        self.assertFalse(rows[0]["stable_interval"])
+
+    def test_equal_tree_preserves_perfect_rare_class_f1(self):
+        y = np.repeat(np.array([0]*9+[1]+[0]*9+[2])[:,None],4,axis=1)
+        t = np.repeat([1,2],10)
+        p = np.eye(3)[y]
+        probs = {s:{"a":p,"b":np.roll(p,1,axis=2)} for s in SEEDS}
+        rows = sensitivity(y,probs,t,draws=100,contrasts=[("a","b")])
+        for row in rows:
+            self.assertAlmostEqual(row["equal_tree_delta"],1.)
+            self.assertAlmostEqual(row["delta_macro_f1"],1.)
+
+    def test_equal_tree_matches_replicated_uneven_clusters(self):
+        # Replicate each tree's observations to the least common multiple
+        # of the two tree sizes for an independent integer-count oracle.
+        t = np.repeat([1,2],[4,10])
+        y = np.repeat(np.array([0,0,0,1]+[0]*8+[1,2])[:,None],4,axis=1)
+        p = np.eye(3)[y]
+        q = p.copy()
+        q[[0,12]] = np.roll(q[[0,12]],1,axis=2)
+        probs = {s:{"a":p,"b":q} for s in SEEDS}
+        rows = sensitivity(y,probs,t,draws=100,contrasts=[("a","b")])
+        j = np.repeat(np.arange(len(y)),np.where(t==1,5,2))
+        for r,score in zip(rows,scores(y[j],q[j])):
+            self.assertAlmostEqual(r["equal_tree_delta"],1-score["macro_f1"])
+            self.assertNotAlmostEqual(r["equal_tree_delta"],r["delta_macro_f1"])
 
     def test_unbalanced_tree_counts(self):
         ids = np.r_[np.arange(27),[0]*63]

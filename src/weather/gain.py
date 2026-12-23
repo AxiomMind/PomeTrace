@@ -44,7 +44,10 @@ def scores(y,p):
 def _macro(c):
     n = c.sum(-1)
     denom = n+c.sum(-2)
-    f1 = 2*np.diagonal(c,axis1=-2,axis2=-1)/np.maximum(1,denom)
+    # Equal-tree weighting gives a rare class positive mass below one.
+    # Only replace zero denominators. The support test below still rejects
+    # a draw missing any true class.
+    f1 = 2*np.diagonal(c,axis1=-2,axis2=-1)/np.where(denom>0,denom,1)
     return np.where((n>0).all(-1),f1.mean(-1),np.nan)
 
 
@@ -70,8 +73,8 @@ def _ci(diff, delta):
     return dict(valid=len(values),lo95=float(lo),hi95=float(hi))
 
 
-def paired(y, by_seed, trees, *, draws=5000, contrasts=CONTRASTS):
-    """Average probabilities first. Keep both D's pooled and horizon-active tree intervals."""
+def paired(y, by_seed, trees, *, draws=5000, contrasts=CONTRASTS, audit_pooled=None):
+    """Average probabilities first. Optionally retain D's raw pooled statistics for reconciliation."""
     require(y.shape[0]==len(trees) and trees.ndim==1 and trees.dtype.kind in "iu"
             and np.isin(trees,range(1,11)).all(),"bad tree assignment")
     require(type(draws) is int and draws>0,"bad draw count")
@@ -100,12 +103,20 @@ def paired(y, by_seed, trees, *, draws=5000, contrasts=CONTRASTS):
             delta = difference(point)
             ref = _ci(pooled[a][:,h]-pooled[b][:,h],delta)
             sens = _ci(active[a][:,h]-active[b][:,h],delta)
+            if audit_pooled is not None:
+                # D resamples all held trees, even if only one carries labels
+                # at this horizon. Compare that output before suppressing CIs.
+                audit_pooled.append(dict(model=a,reference=b,horizon=h+1,
+                                         delta_macro_f1=delta,draws=draws,**ref))
+            if len(contributing)<2:
+                ref = dict(valid=0,lo95=None,hi95=None)
+            stable = len(contributing)>=2 and min(ref["valid"],sens["valid"])>=.9*draws
             check = point[a][h]
             table.append(dict(model=a,reference=b,horizon=h+1,week=h+11,draws=draws,
                 n=check["n"],missing=check["missing"],support=check["support"],
                 all_trees=len(unique),trees=len(contributing),macro_f1=check["macro_f1"],
                 reference_f1=point[b][h]["macro_f1"],delta_macro_f1=delta,**ref,
-                active=sens,stable_interval=bool(len(contributing)>=2 and sens["valid"]>=.9*draws),
+                active=sens,stable_interval=bool(stable),
                 seed_delta=[difference(per_seed[s]) for s in SEEDS]))
     return point,table
 

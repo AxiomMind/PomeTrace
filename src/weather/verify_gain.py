@@ -259,7 +259,9 @@ def verify(root,run,mode,*,simulated_subset=False,pred_pin=None,truth_pin=None):
                 probabilities[seed][v].append(p)
     by_seed = {s:{v:np.concatenate(parts) for v,parts in models.items()}
                for s,models in probabilities.items()}
-    point,table = paired(y,by_seed,trees)
+    audit_pooled = []
+    point,table = paired(y,by_seed,trees,audit_pooled=audit_pooled)
+    compare_paired(folder/"paired.csv",mode,audit_pooled)
     extra = sensitivity(y,by_seed,trees)
     arms = ablations(y,by_seed,trees)
     for row in table:
@@ -267,10 +269,10 @@ def verify(root,run,mode,*,simulated_subset=False,pred_pin=None,truth_pin=None):
                      (row["horizon"],row["model"],row["reference"],None))
         for k in ("n","trees","all_trees","missing","delta_macro_f1","draws"):
             same(row[k],match[k])
-        if row["trees"] >= 2:
-            for k in ("lo95","hi95","valid"):
-                same(row[k],match[k])
-                same(row["active"][k],match["active_"+k])
+        for k in ("lo95","hi95","valid"):
+            same(row[k],match[k])
+            same(row["active"][k],match["active_"+k])
+        same(row["stable_interval"],match["state"]=="report_interval")
     for r in extra:
         ref = next(z for z in table if all(r[k]==z[k] for k in ("horizon","model","reference")))
         same(r["delta_macro_f1"],ref["delta_macro_f1"])
@@ -279,7 +281,6 @@ def verify(root,run,mode,*,simulated_subset=False,pred_pin=None,truth_pin=None):
     ensemble = read(folder/"ensemble.json")
     require(ensemble["mode"]==mode and ensemble["n_trees"]==len(set(trees)),"tree count mismatch")
     same(point,ensemble["scores"])
-    compare_paired(folder/"paired.csv",mode,table)
     return dict(mode=mode,simulation=mode=="smoke",seeds=SEEDS,epochs=cfg["epochs"],batch=cfg["batch"],
                 trees=len(set(trees)),folds=folds,n=len(y),files=150,d_paired_verified=20,
                 scores=point,contrasts=table,sensitivity=extra,ablations=arms,window_counts=overview,
