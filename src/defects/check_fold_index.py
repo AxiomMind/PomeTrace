@@ -41,6 +41,66 @@ def _review_only(record):
             "只接收未放行的真实候选")
 
 
+def reconcile_increment(docs, source_pin, request, review, *, readback=None):
+    """Compare separately pinned request and changes to an already verified outer index.
+
+    Optional v2 mask-review metadata must also pass check_candidates.inspect.
+    No NPZ, mask or grant is produced. A current-frame human declaration cannot
+    establish the time coverage of an upstream AI pass.
+    """
+    index = docs["candidates"]
+    _review_only(request)
+    _review_only(review)
+    require(valid_sha(source_pin) and source_pin == request["source_sha256"] == docs["checks"]["index_sha256"]
+            and valid_sha(review["source"]) and review["source"] == request["review_zip_sha256"]
+            and request["baseline"] == index["config"]["commit"]
+            and request["config_sha256"] == index["config_sha256"]
+            and all(type(request[k]) is int and request[k] == index[k] for k in ("fold", "cutoff"))
+            and request["approved"] is False and request["status"] == "review"
+            and request["time_verified"] is False, "增量申请来源、折、时点或状态错误")
+    original = {r["path"]: r for r in index["entries"]}
+    qc = {r["key"]: r for r in docs["checks"]["rows"]}
+    updates = {r["key"]: r for r in review["rows"]}
+    require(len(index["entries"]) == len(original) == len(docs["checks"]["rows"]) == len(qc)
+            == len(review["rows"]) == len(updates) > 0 and qc.keys() == updates.keys()
+            and {k + ".npz" for k in qc} == original.keys(), "增量清单重复、缺帧或多帧")
+    changed, reuse, edits = [], [], 0
+    for key, row in sorted(updates.items()):
+        _review_only(row)
+        old = original[key + ".npz"]
+        require(row["original"] == qc[key]["mask_sha256"] and valid_sha(row["final"])
+                and row["feature"] == old["sha256"] == qc[key]["feature_sha256"]
+                and row["changed"] is (row["original"] != row["final"])
+                and type(row["hand_edit"]) is bool, "变更标志、掩膜或原特征不符")
+        require(row["status"] == "review" and row["time_verified"] is False
+                and row["query_week"] == old["week"] and row["human_basis"] == "current"
+                and type(row["human_last"]) is int and row["human_last"] == int(old["week"][-2:]),
+                "人工记录缺失、周次不符或已更改时序状态")
+        edits += row["hand_edit"]
+        (changed if row["changed"] else reuse).append((key, row["original"], row["final"], row["feature"]))
+    require(type(request["pixel_changed"]) is int and request["pixel_changed"] == len(changed)
+            and type(request["reuse_pending"]) is int and request["reuse_pending"] == len(reuse),
+            "增量与条件复用分项计数不符")
+    if readback is not None:
+        _review_only(readback)
+        rows = {r["key"]: r for r in readback["records"]}
+        require(readback.get("released") is False and readback["source_index"] == source_pin
+                and readback["review_archive"] == review["source"]
+                and len(readback["records"]) == len(rows) and rows.keys() == updates.keys(),
+                "修订回读来源或覆盖不符")
+        for k, r in rows.items():
+            _review_only(r)
+            before = updates[k]
+            require(r.get("status", "review") == "review" and r.get("time_verified", False) is False
+                    and r["old_mask"] == before["original"] and r["mask"] == before["final"]
+                    and r["old_feature"] == before["feature"] and valid_sha(r["feature"])
+                    and r["human_review"] is True and r["reencoded"] is before["changed"]
+                    and (r["feature"] != r["old_feature"]) is before["changed"], "修订结果偏离核定清单")
+    return dict(changed=len(changed), reuse_pending=len(reuse), hand_edit=edits,
+                changed_sha256=fingerprint(changed), reuse_sha256=fingerprint(reuse),
+                readback_metadata_checked=readback is not None, time_verified=False, ready=0)
+
+
 def _check_row(row, qc, hashes, scope):
     f, w = row["fruit_id"], row["week"]
     scope.check(f, w)

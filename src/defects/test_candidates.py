@@ -290,3 +290,89 @@ class TestFirstPassIndex(unittest.TestCase):
         self.images.write_text("")
         with self.assertRaises(ValueError):
             self.run_index()
+
+
+class TestIncrementReview(unittest.TestCase):
+    """Two fabricated keys exercise both the re-encode and the reuse paths."""
+
+    def setUp(self):
+        config = dict(commit="fixture")
+        index = dict(fold=1, cutoff=3, config=config, config_sha256=fingerprint(config), entries=[])
+        checks, rows, records = [], [], []
+        for i, changed in enumerate((True, False), 1):
+            week = f"week_{i:02d}"
+            key = week + "__1_701"
+            old, feature = fingerprint(["mask", key]), fingerprint(["feature", key])
+            final = fingerprint(["revision", key]) if changed else old
+            index["entries"].append(dict(path=key+".npz", week=week, sha256=feature))
+            checks.append(dict(key=key, mask_sha256=old, feature_sha256=feature))
+            rows.append(dict(key=key, original=old, final=final, feature=feature, changed=changed,
+                             hand_edit=changed, status="review", query_week=week, time_verified=False,
+                             human_basis="current", human_last=i))
+            records.append(dict(key=key, old_mask=old, mask=final, old_feature=feature,
+                                feature=fingerprint(["updated", key]) if changed else feature,
+                                human_review=True, reencoded=changed))
+        pin, archive = fingerprint(index), fingerprint(rows)
+        docs = dict(candidates=index, checks=dict(index_sha256=pin, rows=checks))
+        request = dict(fold=1, cutoff=3, baseline="fixture", config_sha256=index["config_sha256"],
+                       source_sha256=pin, review_zip_sha256=archive, approved=False, status="review",
+                       time_verified=False, pixel_changed=1, reuse_pending=1)
+        self.args = dict(docs=docs, source_pin=pin, request=request, review=dict(source=archive, rows=rows))
+        self.readback = dict(source_index=pin, review_archive=archive, released=False, records=records)
+
+    def reject(self, *path, **changes):
+        from src.defects.check_fold_index import reconcile_increment
+        args = deepcopy(dict(self.args, readback=self.readback))
+        item = args
+        for key in path:
+            item = item[key]
+        item.update(changes)
+        with self.subTest(path=path, changes=changes), self.assertRaises(ValueError):
+            reconcile_increment(**args)
+
+    def test_pending_and_readback_never_imply_release(self):
+        from src.defects.check_fold_index import reconcile_increment
+        pending = reconcile_increment(**self.args)
+        self.assertFalse(pending["readback_metadata_checked"])
+        self.assertEqual((pending["changed"], pending["reuse_pending"], pending["hand_edit"]), (1, 1, 1))
+        self.assertNotEqual(pending["changed_sha256"], pending["reuse_sha256"])
+        self.readback["records"].reverse()
+        self.assertEqual(reconcile_increment(**self.args, readback=self.readback),
+                         dict(pending, readback_metadata_checked=True, time_verified=False, ready=0))
+
+    def test_changed_requires_reencoding_and_unchanged_preserves_cache(self):
+        self.reject("readback", "records", 0, reencoded=False)
+        self.reject("readback", "records", 0, feature=self.readback["records"][0]["old_feature"])
+        self.reject("readback", "records", 1, feature="a"*64)
+        self.reject("readback", "records", 1, reencoded=True)
+
+    def test_stale_or_swapped_provenance(self):
+        self.reject("request", config_sha256="a"*64)
+        self.reject("review", "rows", 0, feature=self.args["review"]["rows"][1]["feature"])
+        self.reject("review", "rows", 1, original="a"*64)
+        self.reject("readback", review_archive="a"*64)
+        self.reject("readback", "records", 0, mask="a"*64)
+
+    def test_no_promoted_permissions_or_wrong_counts(self):
+        self.reject("request", training_allowed=True)
+        self.reject("review", "rows", 0, status="ready")
+        self.reject("review", "rows", 1, scoring_allowed=True)
+        self.reject("readback", released=True)
+        self.reject("readback", released=None)
+        self.reject("readback", "records", 0, training_allowed=True)
+        self.reject("readback", "records", 0, status="ready")
+        self.reject("readback", "records", 1, time_verified=True)
+        self.reject("request", pixel_changed=True)
+        self.reject("request", reuse_pending=1.0)
+
+    def test_duplicate_or_incomplete_panel(self):
+        self.reject("review", rows=self.args["review"]["rows"][:1]*2)
+        self.reject("docs", "checks", rows=self.args["docs"]["checks"]["rows"][:1]*2)
+        self.reject("readback", records=self.readback["records"][:1]*2)
+        self.reject("readback", records=self.readback["records"][:1])
+
+    def test_current_week_claim_must_match_and_stay_unverified(self):
+        self.reject("request", time_verified=True)
+        for change in (dict(time_verified=True), dict(query_week="week_02"), dict(human_last=True),
+                       dict(human_basis="other"), dict(human_last=2)):
+            self.reject("review", "rows", 0, **change)
