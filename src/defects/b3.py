@@ -76,9 +76,24 @@ def validate_folds(groups):
             and sorted(sum(groups, [])) == list(range(1, 11)), "五折异常")
 
 
+def check_evaluation_flags(record):
+    """Never let an enclosing approval override an explicit restriction."""
+    require(record.get("synthetic", False) is False
+            and all(record.get(field, True) is True
+                    for field in ("approved", "scoring_allowed", "evaluation_allowed")),
+            "模拟或缺少审定授权的输入禁止评分")
+
+
+def check_input_week(row, week):
+    if "input_max_week" in row:
+        require(type(row["input_max_week"]) is int and 1 <= row["input_max_week"] <= int(week[-2:]),
+                "最晚依据周无效")
+
+
 def validate_keys(table, allowed, groups):
     require(table.keys() <= allowed, "协议外果周")
     for (fid, _), r in table.items():
+        check_evaluation_flags(r)
         f = r["fold"]
         require(type(f) is int and 1 <= f <= len(groups) and int(fid.split("_")[0]) in groups[f-1],
                 "果树与留出折不符")
@@ -91,7 +106,6 @@ def compare(truth, predictions, allowed, groups):
     validate_keys(target, allowed, groups)
     for r in target.values():
         require(r.get("reviewed") is True and r.get("evaluation_allowed") is True
-                and r.get("scoring_allowed", True) is True
                 and type(r["scratch"]) is int and r["scratch"] in (0, 1),
                 "评估真值缺失或未经审定授权")
     result = {}
@@ -100,7 +114,8 @@ def compare(truth, predictions, allowed, groups):
         require(pred.keys() == target.keys(), "预测与审定集合不完全相同")
         validate_keys(pred, allowed, groups)
         active = name != "no_scratch"
-        for row in pred.values():
+        for (_, week), row in pred.items():
+            check_input_week(row, week)
             value = row["scratch"]
             if active:
                 require(type(value) is int and value in (0, 1), "缺划痕输出或值非法")
@@ -142,9 +157,7 @@ def scratch_table(rows, allowed):
     require(table.keys() == allowed, "提交前需覆盖全部可读果周，缺失不能视作阴性")
     for (_, week), r in table.items():
         require(type(r.get("scratch")) is int and r["scratch"] in (0, 1), "非明确划痕结果")
-        if "input_max_week" in r:
-            require(type(r["input_max_week"]) is int and 1 <= r["input_max_week"] <= int(week[-2:]),
-                    "划痕判定的最晚依据周无效")
+        check_input_week(r, week)
     return table
 
 
@@ -229,7 +242,7 @@ def run(root, document, pin, *, deliver=False, stage_file=None):
     require(len(allowed) == 2656, "冻结协议应含 2656 个唯一可读果周")
     if not deliver:
         require(stage_file is None, "评估不读取交付表")
-        require(data.get("scoring_allowed", True) is True, "输入禁止评分")
+        check_evaluation_flags(data)
         group_bytes = (protocol / "folds.json").read_bytes()
         require(hashlib.sha256(group_bytes).hexdigest() == data["folds_sha256"], "分折摘要不符")
         groups = json.loads(group_bytes)

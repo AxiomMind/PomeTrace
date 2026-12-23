@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 from zipfile import ZipFile
 
 from openpyxl import Workbook
@@ -98,6 +99,37 @@ class Synthetic(unittest.TestCase):
         joint = view["metrics"]["no_residual"]["scratch"]["either_missed_on_mixed"]
         self.assertEqual(joint, dict(numerator=1, denominator=1, value=1))
 
+    def test_summary_uses_paired_deltas_and_keeps_one_sample_count(self):
+        pred = self.docs[43]["predictions"]["no_residual"][0]
+        pred["stage"] = 0
+        for card in self.cards:
+            if (card["seed"], card["variant"], card["fold"]) == (43, "no_residual", 1):
+                card["predictions_sha256"] = p.rows_sha([pred])
+        summary = p.paired_summary(self.run_bundle())
+        self.assertEqual(len(summary), 16)
+        pooled = summary["pooled"]
+        self.assertEqual(pooled["n"], 5)
+        delta = pooled["full_minus"]["no_residual"]["disease_fp_on_pure"]
+        self.assertEqual(delta, dict(defined_seeds=3, mean=-2/3, minimum=-1, maximum=0))
+        missing = dict(defined_seeds=0, mean=None, minimum=None, maximum=None)
+        self.assertEqual(pooled["full_minus"]["no_scratch"]["scratch_f1"], missing)
+        self.assertEqual(summary["tree_2"]["metrics"]["full"]["mae"], missing)
+
+    def test_summary_does_not_drop_seed_with_no_positive_predictions(self):
+        for row in self.docs[43]["predictions"]["full"]:
+            row["scratch"] = 0
+        scores = {s: p.score_seed(d, *self.scope[:2]) for s, d in self.docs.items()}
+        pooled = p.paired_summary(scores)["pooled"]
+        missing = dict(defined_seeds=2, mean=None, minimum=None, maximum=None)
+        self.assertEqual(pooled["metrics"]["full"]["scratch_precision"], missing)
+        self.assertEqual(pooled["full_minus"]["no_residual"]["scratch_precision"], missing)
+        self.assertEqual(pooled["metrics"]["full"]["scratch_recall"]["mean"], 2/3)
+        self.assertEqual(scores[43]["pooled"]["metrics"]["full"]["scratch"]["precision"],
+                         dict(numerator=0, denominator=0, value=None))
+        del scores[17]
+        with self.assertRaisesRegex(ValueError, "种子"):
+            p.paired_summary(scores)
+
     def test_missing_stratum_or_scratch_head(self):
         views = p.score_seed(self.docs[17], *self.scope[:2])
         for name in ("scratch_precision", "scratch_recall", "scratch_f1",
@@ -158,6 +190,11 @@ class Synthetic(unittest.TestCase):
                                   runs=self.cards)).encode()
             path.write_bytes(raw)
             self.assertEqual(p.evaluate(path, p.digest(raw), self.scope), self.run_bundle())
+            args = ["b3_preflight", "evaluation", str(path), p.digest(raw), "--summary"]
+            with patch("sys.argv", args), patch.object(p, "protocol", return_value=self.scope):
+                result = p.main()
+                self.assertEqual(result["by_seed"], self.run_bundle())
+                self.assertEqual(result["summary"], p.paired_summary(result["by_seed"]))
             with self.assertRaises(ValueError):
                 p.evaluate(path, "0" * 64, self.scope)
             seed_path = path.with_name("evaluation-17.json")
@@ -238,9 +275,31 @@ class Synthetic(unittest.TestCase):
 
     def test_no_scoring_despite_general_approval(self):
         for schema in ("b3-v1", "b3-paired-v1"):
-            with self.assertRaisesRegex(ValueError, "禁止评分"):
-                p.approved(dict(schema=schema, purpose="evaluation", approved=True,
-                                synthetic=False, scoring_allowed=False), schema, "evaluation")
+            for flag in ("scoring_allowed", "evaluation_allowed"):
+                with self.assertRaisesRegex(ValueError, "禁止评分"):
+                    p.approved(dict(schema=schema, purpose="evaluation", approved=True,
+                                    synthetic=False, **{flag: False}), schema, "evaluation")
+
+    def test_nested_restrictions_survive_matching_row_hashes(self):
+        doc = self.docs[29]
+        for item in (self.cards[-1], doc, doc["truth"][0], doc["predictions"]["no_scratch"][0]):
+            for flag, value in (("approved", False), ("synthetic", True), ("scoring_allowed", False),
+                                ("evaluation_allowed", False), ("scoring_allowed", 1), ("synthetic", 0)):
+                original = item.copy()
+                item[flag] = value
+                with self.subTest(flag=flag, value=value), self.assertRaisesRegex(ValueError, "禁止评分"):
+                    self.run_bundle()
+                item.clear()
+                item.update(original)
+
+    def test_prediction_cannot_declare_future_inputs(self):
+        row = self.docs[17]["predictions"]["full"][0]
+        row["input_max_week"] = 3
+        self.run_bundle()
+        for week in (4, 0, True, 3.0, None):
+            row["input_max_week"] = week
+            with self.subTest(week=week), self.assertRaisesRegex(ValueError, "依据周"):
+                self.run_bundle()
 
     def test_seed_drift(self):
         self.docs[43]["seed"] = 17

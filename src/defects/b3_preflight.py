@@ -63,7 +63,7 @@ def approved(d, schema, purpose):
     check(d.get("schema") == schema and d.get("purpose") == purpose
           and d.get("approved") is True and d.get("synthetic") is False, "未核准、模拟或用途错误")
     if purpose == "evaluation":
-        check(d.get("scoring_allowed", True) is True, "输入禁止评分")
+        b3.check_evaluation_flags(d)
 
 
 def validate_cards(cards, docs, groups):
@@ -72,6 +72,7 @@ def validate_cards(cards, docs, groups):
     check(isinstance(cards, list) and len(cards) == len(todo), "需要 45 条运行记录")
     bases, residuals = {}, {}
     for row in cards:
+        b3.check_evaluation_flags(row)
         seed, f, v = row["seed"], row["fold"], row["variant"]
         check(type(seed) is type(f) is int and isinstance(v, str)
               and (seed, f, v) in todo, "重复或非法种子、折、对照")
@@ -115,17 +116,18 @@ def stage_stats(pairs):
                 mae=sum(abs(y["stage"]-p["stage"]) for y, p in pairs) / len(pairs) if pairs else None)
 
 
-def differences(full, baseline):
-    def values(metrics):
-        scratch = metrics["scratch"]
-        return dict(macro_f1=metrics["macro_f1"], mae=metrics["mae"],
-                    **{f"scratch_{k}": scratch[k]["value"] if scratch else None
-                       for k in ("precision", "recall", "f1", "miss_on_mixed")},
-                    either_missed_on_mixed=scratch["either_missed_on_mixed"]["value"] if scratch else None,
-                    **{x: metrics[x]["value"] for x in
-                       ("disease_fp_on_pure", "disease_miss_on_mixed", "early_recall")})
+def metric_values(metrics):
+    scratch = metrics["scratch"]
+    return dict(macro_f1=metrics["macro_f1"], mae=metrics["mae"],
+                **{f"scratch_{k}": scratch[k]["value"] if scratch else None
+                   for k in ("precision", "recall", "f1", "miss_on_mixed")},
+                either_missed_on_mixed=scratch["either_missed_on_mixed"]["value"] if scratch else None,
+                **{x: metrics[x]["value"] for x in
+                   ("disease_fp_on_pure", "disease_miss_on_mixed", "early_recall")})
 
-    a, b = values(full), values(baseline)
+
+def differences(full, baseline):
+    a, b = metric_values(full), metric_values(baseline)
     return {k: None if a[k] is None or b[k] is None else a[k] - b[k] for k in a}
 
 
@@ -159,12 +161,39 @@ def bundle(rows, docs, truth_pin, scope):
     allowed, groups, _, pins = scope
     check(set(docs) == set(SEEDS), "种子不全")
     for seed, d in docs.items():
+        b3.check_evaluation_flags(d)
         check(type(d["seed"]) is int and d["seed"] == seed, "种子文件错配")
         check(d["protocol_sha256"] == pins[FILES[0]] and d["folds_sha256"] == pins[FILES[1]],
               "协议或划分版本不匹配")
         check(rows_sha(d["truth"]) == truth_pin, "审定真值或评分子集不匹配")
     validate_cards(rows, docs, groups)
     return {s: score_seed(docs[s], allowed, groups) for s in SEEDS}
+
+
+def paired_summary(by_seed):
+    """Summarize validated seed panels, never counting a fruit-week three times."""
+    check(set(by_seed) == set(SEEDS), "种子不全")
+
+    def summarize(rows):
+        out = {}
+        for name in rows[0]:
+            values = [r[name] for r in rows if r[name] is not None]
+            complete = len(values) == len(SEEDS)
+            out[name] = dict(defined_seeds=len(values),
+                             mean=sum(values) / len(SEEDS) if complete else None,
+                             minimum=min(values) if complete else None,
+                             maximum=max(values) if complete else None)
+        return out
+
+    views = {}
+    for view in by_seed[SEEDS[0]]:
+        panels = [by_seed[s][view] for s in SEEDS]
+        counts = {p["metrics"][v]["n"] for p in panels for v in FLAGS}
+        check(len(counts) == 1, "各组或种子样本量不一致")
+        metrics = {v: summarize([metric_values(p["metrics"][v]) for p in panels]) for v in FLAGS}
+        delta = {v: summarize([p["full_minus"][v] for p in panels]) for v in FLAGS if v != "full"}
+        views[view] = dict(n=counts.pop(), metrics=metrics, full_minus=delta)
+    return views
 
 
 def evaluate(path, pin, scope):
@@ -243,6 +272,8 @@ def main():
         if purpose == "delivery":
             sub.add_argument("result1", type=Path)
             sub.add_argument("result4", type=Path)
+        else:
+            sub.add_argument("--summary", action="store_true", help="保留逐种子结果，另报三种子配对汇总")
     args = cli.parse_args()
     scope = protocol()
     if args.mode == "status":
@@ -253,7 +284,8 @@ def main():
     if args.mode == "a3-scratch":
         return a3_scratch(args.approval, args.sha256, args.decisions, scope)
     if args.mode == "evaluation":
-        return evaluate(args.input, args.sha256, scope)
+        scores = evaluate(args.input, args.sha256, scope)
+        return dict(by_seed=scores, summary=paired_summary(scores)) if args.summary else scores
     d = checked(args.input.read_bytes(), args.sha256)
     approved(d, "b3-v1", "delivery")
     return crosscheck(d, scope, args.result1.read_bytes(), args.result4.read_bytes())
