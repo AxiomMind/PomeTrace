@@ -17,7 +17,7 @@
   "metrics": {
     "report_figures_verified": 6,
     "archive_files_verified": 8,
-    "public_tests_passed": 59,
+    "public_tests_passed": 63,
     "baseline_rejected_nine_tree_cases": 50,
     "corrected_ten_tree_cases": 5,
     "corrected_nine_tree_cases": 50,
@@ -116,6 +116,22 @@
       "resumed_weights_verified": 3,
       "real_run": false
     }
+  },
+  "equal_tree_validation": {
+    "commit": "dd4001649cba40eef691b8bce62bdd378c709c40",
+    "baseline": "bd061038e93f8203ed40926ed9779ed28bfb8286",
+    "test_command": "python -m unittest src.weather.test_gain",
+    "simulated_only": true,
+    "perfect_vs_cycle_delta": 1.0,
+    "single_active_tree_ci": false,
+    "min_pooled_and_active_fraction": 0.9,
+    "replayed_holdouts": [183, 151, 102],
+    "prediction_files_checked": 450,
+    "d_contrasts_checked": 60,
+    "weighted_deltas_checked": 36,
+    "absolute_tolerance": 1e-12,
+    "existing_weighted_deltas_changed": 0,
+    "existing_paired_rows_changed": 0
   },
   "ablation_validation": {
     "per_suite_frozen_predictions": 150,
