@@ -7,8 +7,8 @@ import platform
 import numpy as np
 import torch
 
-from .d2 import BASE, ROOT, SEEDS, ALL, digest, score, save_probs
-from .d2_data import Windows, fixtures, read_labels
+from .d2 import BASE, ROOT, SEEDS, ALL, digest, score, save_probs, training_labels
+from .d2_data import Windows, fixtures
 from .d2_scope import approved_rows
 from .d2_train import train, predict, save_json
 from .protocol import history_keys, load_protocol, read_rows, weather_index, weather_batches, week
@@ -56,7 +56,7 @@ def refit(run):
         rows = approved_rows(data,rows,training=True)
         meta = json.loads((data/"manifest.json").read_bytes())
         check_refit_cache(data, meta, rows, target)
-        labels = read_labels(data/"train.jsonl")
+        labels = training_labels(data)
     else:
         labels = fixtures(rows)
     wx, wy = weather_batches(rows,target,weather_index(read_rows(ROOT/"local/weather_all.jsonl")))

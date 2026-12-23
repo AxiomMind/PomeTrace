@@ -14,10 +14,12 @@ def stable_seed(*parts):
     return int.from_bytes(hashlib.sha256(data).digest()[:8], "little")
 
 
-def read_labels(path, *, scoring=False):
+def read_labels(path, *, scoring=False, purpose=None):
     stages, scratches = {}, {}
     weeks = {week(i) for i in (range(11, 15) if scoring else range(1, 11))}
     for row in read_rows(path):
+        if purpose and row.get(purpose) is not True:
+            raise ValueError("Missing row-level label permission")
         key = row["fruit_id"], row["week"]
         if row.get("reviewed") is not True or key in stages or key[1] not in weeks:
             raise ValueError("Expected unique reviewed labels in the correct time partition")

@@ -6,7 +6,7 @@ import unittest
 
 import numpy as np
 
-from src.forecast.d2_scope import approved_rows, development_keys
+from src.forecast.d2_scope import approved_rows, development_keys, key_digest
 from src.forecast.protocol import ROOT, load_protocol, read_rows
 from tools.d2_analysis import paired
 
@@ -40,6 +40,9 @@ class FinalChecks(unittest.TestCase):
             meta = dict(version=root.name,policies=pins,reviewed=True,fold_isolation_checked=True,
                         policies_confirmed=True,synthetic_bank=False,training_allowed=True)
             manifest = root/"manifest.json"
+            meta["training_fruits"] = list(allowed)
+            meta["training_keys_sha256"] = key_digest(development_keys(
+                [(root/n, pin) for n, pin in pins.items()], None, 10))
             manifest.write_text(json.dumps(meta))
             self.assertEqual(approved_rows(root,rows,training=True),rows[:1])
             self.assertEqual(approved_rows(root,rows,training=False),rows)

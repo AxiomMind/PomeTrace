@@ -8,9 +8,9 @@ import sys
 import numpy as np
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from src.forecast.d2 import BASE, ALL, SEEDS, score, save_json
+from src.forecast.d2 import BASE, ALL, SEEDS, score, save_json, scoring_labels, training_labels
 from src.forecast.protocol import load_protocol, target_matrix
-from src.forecast.d2_data import fixtures, read_labels
+from src.forecast.d2_data import fixtures
 from src.forecast.d2_scope import approved_rows
 from src.forecast.evaluation import score_horizons
 
@@ -65,8 +65,8 @@ def analyze(run):
     else:
         data = BASE/"inputs"/cfg["version"]
         rows = approved_rows(data,rows,training=False)
-        truth = read_labels(data/"outer.jsonl",scoring=True)[0]
-        stages = read_labels(data/"train.jsonl")[0]
+        truth, _ = scoring_labels(data, folder, rows)
+        stages = training_labels(data)[0]
     batches = [[r for r in rows if r["fold"]==f][:cfg["limit"] or None] for f in cfg["folds"]]
     rows = sum(batches,[])
     trees = np.array([r["tree"] for r in rows])
