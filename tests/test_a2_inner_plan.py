@@ -47,3 +47,27 @@ class TestInnerPlan(unittest.TestCase):
         self.candidates[1, "1_1", "week_01"]["affected"] = False
         with self.assertRaises(ValueError):
             self.check([self.frame])
+
+class TestFullScope(unittest.TestCase):
+    def test_empty_fold_required(self):
+        from src.vision.a2_inner_plan import verify_sets
+        splits = {i: {} for i in range(1, 6)}
+        verify_sets({}, {}, splits)
+        del splits[4]
+        with self.assertRaises(ValueError):
+            verify_sets({}, {}, splits)
+
+    def test_unchanged_and_wrong_key(self):
+        from src.vision.a2_inner_plan import verify_sets
+        k = (1, "1_1", "week_01")
+        other = (1, "1_2", "week_01")
+        full = {k: dict(affected=True), other: dict(affected=False)}
+        selected = {k: full[k]}
+        splits = {i: {} for i in range(1, 6)}
+        splits[1] = selected
+        verify_sets(full, selected, splits)
+        with self.assertRaises(ValueError):
+            verify_sets(full, {other: full[k]}, splits)
+        splits[1], splits[2] = splits[2], splits[1]
+        with self.assertRaises(ValueError):
+            verify_sets(full, selected, splits)
