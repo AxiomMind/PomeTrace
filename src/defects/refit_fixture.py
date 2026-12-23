@@ -60,7 +60,7 @@ def _frames(source, config_sha, support, keys, *, fold=0):
                    path=path.name, support=support, sha256=sha256(path.read_bytes()).hexdigest())
 
 
-def make_fixture(tmp: Path, *, bank_seed=17):
+def make_fixture(tmp: Path, *, bank_seed=17, with_hold=False):
     """Create a new disposable fixture. Only the two dedicated normal fruits can seed a bank."""
     protocol, source = tmp / "protocol", tmp / "source"
     protocol.mkdir()
@@ -89,6 +89,9 @@ def make_fixture(tmp: Path, *, bank_seed=17):
     _write(protocol / "labels_template.jsonl", labels)
     policies = {name: _write(source / name, dict(version="B1-holdout-v1", groups=groups, allowed=data))
                 for name, data in (("original.json", allowed), ("candidate.json", candidate))}
+    if with_hold:
+        held, *development = development
+        allowed = {f: weeks for f, weeks in allowed.items() if f != held}
     labels_sha = _write(source / "train.jsonl", [
         dict(fruit_id=f, week=w, stage=int(f not in normal), scratch=0, reviewed=True,
              training_allowed=False, normal_eligible=f in normal)
@@ -111,5 +114,9 @@ def make_fixture(tmp: Path, *, bank_seed=17):
                 target_inference_allowed=False, policies=policies, rank=2, per_fruit=3, seed=bank_seed,
                 protocol={p.name: sha256(p.read_bytes()).hexdigest() for p in protocol.iterdir()},
                 a1_sha256=a1_sha, labels_sha256=labels_sha, index_sha256=index_sha, config_sha256=config_sha)
+    if with_hold:
+        kept = sorted((f, w) for f, weeks in allowed.items() for w in weeks)
+        plan["development_filter"] = dict(withheld_fruits=[held], keys_sha256=fingerprint(kept))
+        plan["refit_windows_sha256"] = fingerprint([(f, t) for f in development for t in (3, 4)])
     return dict(protocol=protocol, source=source, out=tmp / "synthetic",
                 plan_sha256=_write(source / "plan.json", plan))

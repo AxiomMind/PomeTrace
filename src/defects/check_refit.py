@@ -84,6 +84,15 @@ def readback(d3, load_frame, root, protocol):
         d3.check_refit_cache(root, meta, rows, target)
     # In-memory copy for the layout check only. Never pass this to a training API.
     probe = dict(meta, refit_approved=True)
+    if "development_filter" in meta:
+        # Exercise D3's selector and reader separately. Its approval path still needs
+        # the same development subset, without changing any on-disk permission.
+        from src.forecast.d2_scope import _eligible
+        with np.testing.assert_raises(ValueError):
+            d3.check_refit_cache(root, probe, rows, target)
+        kept = {(r["fruit_id"], r["week"]) for r in d3.read_rows(root / "train.jsonl")}
+        rows = _eligible(rows, kept, training=True)
+        require(len(rows) == meta["refit_windows"], "filtered D3 cohort differs")
     d3.check_refit_cache(root, probe, rows, target)
     with np.testing.assert_raises(ValueError):
         d3.check_refit_cache(root, probe, rows + target[:1], target)
@@ -102,12 +111,12 @@ def readback(d3, load_frame, root, protocol):
           f"bank seed {meta['seed']} | model seeds 17/29/43 | synthetic only | no approval or training")
 
 
-def verify(tree, *, bank_seed=17):
+def verify(tree, *, bank_seed=17, with_hold=False):
     from .refit import export_refit
     from .refit_fixture import make_fixture
 
     with TemporaryDirectory() as temp:
-        kwargs = make_fixture(Path(temp).resolve(), bank_seed=bank_seed)
+        kwargs = make_fixture(Path(temp).resolve(), bank_seed=bank_seed, with_hold=with_hold)
         meta = export_refit(**kwargs)
         require(meta["seed"] == bank_seed, "wrong refit bank seed")
         with receiver(tree) as (d3, load_frame):
@@ -118,5 +127,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--d3", type=Path, required=True, help="trusted D3 checkout root")
     parser.add_argument("--bank-seed", type=int, default=17, help="synthetic bank sampling seed")
+    parser.add_argument("--with-hold", action="store_true", help="exercise whole-fruit filtering")
     args = parser.parse_args()
-    verify(args.d3, bank_seed=args.bank_seed)
+    verify(args.d3, bank_seed=args.bank_seed, with_hold=args.with_hold)

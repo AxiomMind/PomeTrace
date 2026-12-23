@@ -58,6 +58,41 @@ class RefitTests(unittest.TestCase):
                 export_refit(**self.kw)
         self.assertFalse(self.out.exists())
 
+    def test_refit_hold_keeps_prediction_panel_and_binds_windows(self):
+        with TemporaryDirectory() as folder:
+            kw = make_fixture(Path(folder).resolve(), bank_seed=29, with_hold=True)
+            meta = export_refit(**kw)
+            dest = kw["out"]
+            self.assertEqual((meta["refit_windows"], meta["prediction_windows"]), (2, 17))
+            self.assertIn("3_101", read(dest / "original.json")["allowed"])
+            audit = read(dest / "refit_audit.json")
+            self.assertEqual(len(audit["frames"]), 6 + 51)
+            self.assertFalse(any("3_101" in key for key in audit["frames"]))
+            path = dest / "manifest.json"
+            self.assertEqual(verify_refit(dest, sha256(path.read_bytes()).hexdigest()), meta)
+            for change in (dict(refit_windows_sha256="a"*64), dict(development_filter=None),
+                           dict(development_filter=dict(meta["development_filter"], keys_sha256="0"*64))):
+                with self.subTest(change=change), self.assertRaises(ValueError):
+                    verify_refit(dest, write(path, dict(meta, **change)))
+
+    def test_refit_hold_rejects_missing_or_bad_pin_before_loading(self):
+        self.plan["development_filter"] = dict(withheld_fruits=["3_101"], keys_sha256="a"*64)
+        self.reject_before_loading()
+        self.plan.pop("development_filter")
+        self.plan["refit_windows_sha256"] = "0"*64
+        self.reject_before_loading()
+
+    def test_refit_hold_rejects_old_labels_and_index(self):
+        rows = [json.loads(r) for r in (self.src / "train.jsonl").read_bytes().splitlines()]
+        kept = [r for r in rows if r["fruit_id"] != "3_101"]
+        pin = fingerprint(sorted((r["fruit_id"], r["week"]) for r in kept))
+        self.plan["development_filter"] = dict(withheld_fruits=["3_101"], keys_sha256=pin)
+        self.reject_before_loading()
+        self.plan["refit_windows_sha256"] = fingerprint([("5_101", 3), ("5_101", 4)])
+        self.reject_before_loading()
+        self.plan["labels_sha256"] = write(self.src / "train.jsonl", kept)
+        self.reject_before_loading()
+
     def test_one_bank_seed_for_all_refit_groups(self):
         with TemporaryDirectory() as folder:
             params = make_fixture(Path(folder).resolve(), bank_seed=29)

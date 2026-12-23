@@ -7,7 +7,7 @@ import re
 import numpy as np
 
 from .refit import (APPROVALS, BANK_GROUPING, _checked, _check_sampling, _check_use,
-                    _exclusions_pin, _groups, _normal_masks, _week)
+                    _check_windows_pin, _exclusions_pin, _groups, _normal_masks, _refit_scope, _week)
 from .subspace import Scope, fingerprint, parse_json, require, tree, valid_sha, week_number
 
 
@@ -101,6 +101,8 @@ def verify_refit(root, manifest_sha256):
     allowed = [frozenset((f, w) for f, weeks in p.items() for w in weeks) for p in policies]
     require(allowed[0] != allowed[1], "Duplicate policies")
     scope = Scope(0, 10, meta["config_sha256"], frozenset(), targets, allowed[0] & allowed[1])
+    scope = _refit_scope(scope, meta)
+    _check_windows_pin(meta, [(f, t) for f, t in windows if t != 10])
     normal = _normal_masks(_checked(root / "train.jsonl", meta["labels_sha256"]), scope, real)
     # Prior synthetic bundles had no permissions or per-patch quality overrides.
     legacy = (not real and "grouping" not in audit and "sources" not in audit and not any(normal.values())

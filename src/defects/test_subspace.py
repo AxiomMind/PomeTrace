@@ -181,6 +181,13 @@ class TestA2Cache(unittest.TestCase):
         return Scope.from_files(self.root, self.policies if policies is None else policies, 1, 3,
                                 fingerprint(self.config), **dict(self.pins, **overrides))
 
+    def test_reject_float_a1_counts_even_with_matching_pins(self):
+        for field in ("seed", "per_tree"):
+            altered = dict(self.plan, **{field: float(self.plan[field])})
+            path, pin = self.write_json("invalid", altered)
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                self.scope(a1_plan=path, a1_plan_sha256=pin, frozen_sha256=pin)
+
     def test_intersection_and_pins(self):
         scope = self.scope()
         self.assertEqual(scope.permitted, {("1_7", "week_03")})

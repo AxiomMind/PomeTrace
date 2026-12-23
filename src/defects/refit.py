@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 import numpy as np
 
 from .bridge import _check_source, _check_versions, _joint_frame, _read_verified
+from .d2_release import retained_keys
 from .subspace import (NormalFrame, Scope, fingerprint, _fit_normal, parse_json, require,
                        tree, valid_sha, week_number)
 
@@ -77,6 +78,21 @@ def _plan(protocol, source, out, plan_sha256):
                             a1_plan_sha256=plan["a1_sha256"])
     raw["train.jsonl"] = _checked(source / "train.jsonl", plan["labels_sha256"])
     return plan, scope, files, raw
+
+
+def _refit_scope(scope, plan):
+    """Narrow development only. Preserve original policy pins, support and prediction cohort."""
+    require(scope.fold == 0, "Expected independent refit scope")
+    if "development_filter" not in plan:
+        require("refit_windows_sha256" not in plan, "Missing refit development filter")
+        return scope
+    return replace(scope, permitted=retained_keys(scope, plan["development_filter"]))
+
+
+def _check_windows_pin(plan, development):
+    if "development_filter" in plan:
+        require(fingerprint(sorted(development)) == plan.get("refit_windows_sha256"),
+                "Filtered refit windows disagree with plan")
 
 
 def _windows(files, scope):
@@ -280,7 +296,9 @@ def export_refit(*, protocol, source, out, plan_sha256):
     require(not out.exists() and not out.is_symlink() and out.absolute() == out.resolve(),
             "Refusing existing or redirected destination")
     plan, scope, files, raw = _plan(protocol, source, out, plan_sha256)
+    scope = _refit_scope(scope, plan)
     train, targets = _windows(files, scope)
+    _check_windows_pin(plan, train)
     normal = _normal_masks(raw["train.jsonl"], scope, plan["training_allowed"])
     entries = _sources(source, plan, scope, train + targets, set(normal))
     out.parent.mkdir(parents=True, exist_ok=True)

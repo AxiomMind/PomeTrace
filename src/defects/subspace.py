@@ -68,7 +68,8 @@ def _protocol_keys(protocol, name, targets=False):
 
 def _a1_keys(plan, groups, valid, blocked, fold, reconstructed):
     """A1 支持和验收整果都不在开发名单。另行从 A1 计划验证分折和支持键。"""
-    require(plan.get("seed") == 17 and plan.get("per_tree") == 3
+    require(type(plan.get("seed")) is int and plan["seed"] == 17
+            and type(plan.get("per_tree")) is int and plan["per_tree"] == 3
             and len(plan["folds"]) == 5, "A1 计划参数错误")
     all_fruits, items = set(), plan["items"]
     for key, row in items.items():

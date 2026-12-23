@@ -214,6 +214,8 @@ def export_residuals(*, source, index_sha256, scope, windows, banks, version, ou
         note = dict(version=version, fold=scope.fold, seed=seed, synthetic=synthetic,
                     index_sha256=index_sha256, b2_sha256=sha256(raw).hexdigest(),
                     windows=len(requests), frames=len(files), bank_sha256=audits)
+        if "development_filter" in bank.audit:
+            note["development_filter"] = bank.audit["development_filter"]
         (stage / "audit.json").write_text(json.dumps(note, sort_keys=True, indent=2)+"\n", encoding="utf8")
         require(not out.exists() and not out.is_symlink(), "输出已存在")
         stage.rename(out)
