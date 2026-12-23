@@ -600,6 +600,13 @@
       "scoring_allowed": false,
       "unit_tests": 54
     },
+    "a1_input_regression": {
+      "code_commit": "0bf1ed6deee23cbcd447e1f5b862cb47af5ae5ed",
+      "unit_tests": 60,
+      "passed": 60,
+      "complete_folds_required": true,
+      "strict_integer_checks": ["seed", "per_tree", "tree"]
+    },
     "second_batch_freeze": {
       "version": "B1-PT2-v1",
       "purpose": "verification_only",
