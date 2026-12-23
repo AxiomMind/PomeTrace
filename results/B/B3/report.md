@@ -1,6 +1,6 @@
 # B3 · 划痕干扰评估与任务四交付预检
 
-**41 项合成测试通过。** 已核对指标计算、五折三种子的配对条件和交付格式。工作簿在内存和隔离临时目录中回读，测试结束自动清理。真实消融实验尚未运行，未生成正式答题表。
+**45 项合成测试通过。** 已核对指标计算、五折三种子的配对条件和交付格式。工作簿在内存和隔离临时目录中回读，测试结束自动清理。真实消融实验尚未运行，未生成正式答题表。
 
 ## 对照与指标
 
@@ -22,7 +22,7 @@ python tools/test_seed.py
 
 计数用例含五个虚构果周，每折一个。单纯划痕样本被误判为有病的次数为 1/1。两份混合样本分别漏检一项，病害、划痕各漏检 1/2，联合漏检为 2/2。精确率与召回均为 2/3。上述值只用于断言计算逻辑。另测试缺预测头、无阳性预测、重复键、无效真值、错折、漏行、混合病例保留、用途和摘要校验及禁止覆盖。真实五折、三种子和消融差异均待正式输入。
 
-其中 26 项预检测试覆盖三种子配对、训练树越界、阈值来源、配置变更、预测与运行记录错配、协议读取、文件摘要变更及两张工作簿交叉核对。测试复现整折预测为空、任务一模拟表误用、同折残差跨种子变动、评分许可冲突、同一阶段划痕调换、输出写入不完整等情况。测试用例自行生成数据，无需组内文件。
+其中 30 项预检测试覆盖三种子配对、训练树越界、阈值来源、配置变更、预测与运行记录错配、协议读取、文件摘要变更及两张工作簿交叉核对。新增用例验证三种子配对差、部分种子指标缺失、局部评分许可冲突和预测引用未来周。测试用例自行生成数据，无需组内文件。
 
 此前与 A3 `6a75374` 在内存联调。将可读键按周次、果号字符串升序排列，使用 A3 的 `mock_bytes` 生成循环阶段，从索引 0 起每 5 行模拟一个划痕阳性。B3 将输入行逆序交给 `build_workbook`，再调用 `crosscheck` 逐键复查。2,656 个键对齐，模拟阳性 532 项，其中单纯划痕 178 项、混合 354 项。3 个损坏项未恢复。上述数量只用于核对接口。
 
@@ -59,12 +59,18 @@ python -m src.defects.b3_preflight a3-scratch "$A3_APPROVAL" "$A3_APPROVAL_SHA25
 
 ```bash
 python -m src.defects.b3_preflight status
-python -m src.defects.b3_preflight evaluation "$DIR/paired.json" "$PAIRED_PIN"
+python -m src.defects.b3_preflight evaluation "$DIR/paired.json" "$PAIRED_PIN" --summary
 python -m src.defects.b3_preflight delivery "$DIR/delivery.json" "$DELIVERY_PIN" "$RESULT1" "$RESULT4"
 ```
 
 1. `status` 从当前仓库的 protocol 目录读取模板、划分和异常清单。本次只查协议，216 颗果实的 2,656 个可读果周分布为 659、496、462、469、570，另有 3 个解码异常。正式评估范围另行授权。
-2. `evaluation` 要求同目录的 `evaluation-17.json`、`evaluation-29.json`、`evaluation-43.json` 分别符合上述 evaluation 格式并额外声明整数 seed。三份文件的评分键、真值和分折须相同。清单、评估文件或真值行显式声明 `scoring_allowed` 时，该值必须为布尔真。清单 `paired.json` 要求 `schema="b3-paired-v1"`、`purpose="evaluation"`、`approved=true`、`synthetic=false`。其中 inputs_sha256 按字符串种子绑定三份文件的字节摘要，truth_sha256 绑定审定真值，runs 记录五折 × 三种子 × 三组的 45 个唯一组合。
+2. `evaluation` 要求同目录的 `evaluation-17.json`、`evaluation-29.json`、`evaluation-43.json` 分别符合上述 evaluation 格式并额外声明整数 seed。三份文件的评分键、真值和分折须相同。清单 `paired.json` 要求 `schema="b3-paired-v1"`、`purpose="evaluation"`、`approved=true`、`synthetic=false`。其中 inputs_sha256 按字符串种子绑定三份文件的字节摘要，truth_sha256 绑定审定真值，runs 记录五折 × 三种子 × 三组的 45 个唯一组合。各层都核对显式限制，包括清单、种子文件、运行记录、真值行与预测行。若出现 `scoring_allowed`、`evaluation_allowed` 或 `approved`，必须为布尔真，若出现 `synthetic`，必须为布尔假。预测行若提供 `input_max_week`，只接受从 1 到该图周次的整数。未声明时须另核上游输入范围。
 3. 每条 runs 记录包含 seed、fold、variant、residual、scratch_supervision、training_trees、last_fit_week 和 threshold_source。训练树必须排除留出折，最晚拟合周为第 10 周，阈值来源须为 inner_train。同折的训练树、截止周、training_keys_sha256、a2_sha256、common_config_sha256 应一致。去残差组的 b2_sha256 为 null，另外两组在同一折内对三个模型种子共用相同的残差摘要。若提供正常库种子 `bank_seed`，有残差的组必须为整数 29。缺少该字段时仅核对摘要，须从上游记录另核建库种子。去划痕监督组关闭 scratch_supervision，其余两组开启。
 4. truth_sha256 和逐条运行的 predictions_sha256 按 `rows_sha` 计算。前者覆盖全部评分真值，后者仅含本组本种子本折预测。按果实编号及周次的字符串顺序排序，每行取 `[fruit_id, week, fold, stage, scratch]`，整表序列化为无多余空格、无尾换行的 UTF-8 JSON 数组再计算 SHA-256。
 5. `delivery` 使用已核准的 delivery 输入和两份成表，回读并核对阶段、阳性集合、恢复项和混合症状。生成与复核均读取实际存储的所有行列，每份表须只有一张可见工作表。回读返回的 `by_stage` 按 A 的三个阶段列出划痕阳性和阴性数。三行合计应等于完整交付范围，初发、发病两行阳性之和应等于混合病例数。这些计数供 A、B 核对输出，不能用于估计误报和漏检。该步骤不会改写工作簿。正式交付仍需 A 提供任务一表，由 A、B 共同核对混合病例。
+
+### 读取配对汇总
+
+默认按种子返回原有明细。加 `--summary` 后，`by_seed` 保留原明细和分子分母，`summary` 给出总体、五折及十棵树的 16 个视图。每个视图中的 `n` 只计一次共同果周。各组指标按种子等权汇总，`full_minus` 先在同一种子内计算差值，再跨种子汇总。仅当三个值齐全时报告均值、最小值、最大值。缺值时保留有效种子数 `defined_seeds`，三项统计均置空。取值范围描述三个种子的波动，不能当作置信区间。
+
+合成测试中，单纯划痕误报率的三组配对差为 −1、−1、0，汇总均值为 −2/3。另一用例中有一个种子没有划痕阳性预测，精确率仅两个种子有定义，程序保留空均值。两例仅检验汇总逻辑。
