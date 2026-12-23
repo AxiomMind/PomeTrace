@@ -34,7 +34,23 @@ def at_origin(scope, t):
                    held_candidates=visible(scope.held_candidates), allowlist_sha256=fingerprint(context))
 
 
-def _source(source, pin, scope, synthetic, evaluation):
+def _support_scope(scope, cfg, inner_trees, evaluation):
+    """Only a separately pinned inner configuration can narrow the A1 support roster."""
+    if "inner_trees" not in cfg:
+        return scope
+    blocked = cfg["inner_trees"]
+    require(not evaluation and isinstance(blocked, list) and blocked
+            and all(type(i) is int and 1 <= i <= 10 and i not in scope.held for i in blocked)
+            and isinstance(inner_trees, (list, tuple)) and all(type(i) is int for i in inner_trees)
+            and blocked == sorted(set(blocked)) == sorted(inner_trees)
+            and set(blocked) <= {tree(f) for f, _ in scope.support},
+            "独立内层配置与验证树不符或混入留出用途")
+    roster = frozenset(k for k in scope.support if tree(k[0]) not in blocked)
+    require(roster, "内层支持集为空")
+    return replace(scope, support=roster)
+
+
+def _source(source, pin, scope, synthetic, evaluation, *, inner_trees=()):
     path = source / "index.json"
     require(path.resolve() == path.absolute() and path.is_file(), "源索引缺失或重定向")
     raw = path.read_bytes()
@@ -42,6 +58,7 @@ def _source(source, pin, scope, synthetic, evaluation):
     index = parse_json(raw)
     _check_versions(index, scope)
     cfg = index["config"]
+    support_scope = _support_scope(scope, cfg, inner_trees, evaluation)
     require(cfg.get("support_policy") == "training_tree_other_fruit_through_query_week"
             and cfg.get("allowlist_sha256") == scope.allowlist_sha256
             and cfg.get("synthetic", False) is synthetic
@@ -60,7 +77,7 @@ def _source(source, pin, scope, synthetic, evaluation):
         else:
             scope.check(f, w)
             role = "train"
-        _check_source(row, scope, role)
+        _check_source(row, support_scope, role)
         if not synthetic:
             require(row.get("training_allowed") is (role == "train")
                     and row.get("evaluation_allowed") is (role == "eval")
@@ -85,7 +102,7 @@ def inspect_release(*, source, index_sha256, scope, evaluation_keys=frozenset(),
     inner = tuple(inner_trees)
     require(all(type(i) is int and 1 <= i <= 10 and i not in scope.held for i in inner)
             and len(inner) == len(set(inner)), "内层验证树无效")
-    rows = _source(root, index_sha256, scope, False, evaluation_keys)
+    rows = _source(root, index_sha256, scope, False, evaluation_keys, inner_trees=inner)
     require({k for k, r in rows.items() if r["role"] == "eval"} == evaluation_keys,
             "发布的留出历史与核准键不一致")
     conflicts = sum(any(tree(r["fruit_id"]) in inner for r in row["support"]) for row in rows.values())
@@ -180,7 +197,10 @@ def export_residuals(*, source, index_sha256, scope, windows, banks, version, ou
     require(isinstance(evaluation_keys, (set, frozenset)) and evaluation_keys <= scope.held_candidates
             and (not synthetic or not evaluation_keys), "留出核准范围无效")
     require(at_origin(scope, 10) == scope, "来源摘要或范围异常")
-    entries = _source(source, index_sha256, scope, synthetic, evaluation_keys)
+    require(banks, "没有对应正常库")
+    first = next(iter(banks.values())).audit
+    inner = first.get("inner_trees", ())
+    entries = _source(source, index_sha256, scope, synthetic, evaluation_keys, inner_trees=inner)
     requests, seed = _plan(scope, entries, banks, windows, synthetic, index_sha256)
     files, audits = {}, {}
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -214,8 +234,10 @@ def export_residuals(*, source, index_sha256, scope, windows, banks, version, ou
         note = dict(version=version, fold=scope.fold, seed=seed, synthetic=synthetic,
                     index_sha256=index_sha256, b2_sha256=sha256(raw).hexdigest(),
                     windows=len(requests), frames=len(files), bank_sha256=audits)
-        if "development_filter" in bank.audit:
-            note["development_filter"] = bank.audit["development_filter"]
+        if "development_filter" in first:
+            note["development_filter"] = first["development_filter"]
+        if inner:
+            note["inner_trees"] = inner
         (stage / "audit.json").write_text(json.dumps(note, sort_keys=True, indent=2)+"\n", encoding="utf8")
         require(not out.exists() and not out.is_symlink(), "输出已存在")
         stage.rename(out)

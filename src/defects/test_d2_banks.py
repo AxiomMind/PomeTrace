@@ -286,6 +286,74 @@ class BankPlanTests(unittest.TestCase):
                     self.entries[key]["support"] = []
             read.assert_not_called()
 
+    def inner_source(self):
+        self.index()
+        path = self.plan.parent / "index.json"
+        doc = json.loads(path.read_bytes())
+        doc["entries"] = [row for row in doc["entries"] if row["role"] == "train"]
+        doc["config"]["inner_trees"] = [5]
+        doc["config_sha256"] = fingerprint(doc["config"])
+        support = self.scope.support | {("5_501", "week_01")}
+        self.scope = replace(self.scope, config=doc["config_sha256"], support=support)
+        return path, release_fixture(doc, self.scope)
+
+    def test_inner_release_binds_full_remaining_support_and_split(self):
+        from src.defects.d2_residuals import inspect_release
+        path, doc = self.inner_source()
+        pin = _write(path, doc)
+        args = dict(source=path.parent, index_sha256=pin, scope=self.scope)
+        self.assertEqual(inspect_release(**args, inner_trees=[5])["support_conflicts"], 0)
+        for trees in ([], [6], [5, 6], [5, 5], [5.0]):
+            with self.subTest(trees=trees), self.assertRaises(ValueError):
+                inspect_release(**args, inner_trees=trees)
+        with self.assertRaises(ValueError):
+            inspect_release(**args, inner_trees=[5], evaluation_keys=self.held)
+        with self.assertRaises(ValueError):
+            inspect_release(**dict(args, scope=replace(self.scope, support=self.scope.support |
+                            {("8_501", "week_01")})), inner_trees=[5])
+        doc["entries"][0]["support"].append(dict(fruit_id="5_501", week="week_01"))
+        args["index_sha256"] = _write(path, release_fixture(doc, self.scope))
+        with self.assertRaises(ValueError):
+            inspect_release(**args, inner_trees=[5])
+
+    def test_inner_release_cannot_reuse_outer_arrays_by_changing_index(self):
+        path, doc = self.inner_source()
+        outer = dict(doc["config"])
+        outer.pop("inner_trees")
+        row = doc["entries"][0]
+        key = row["fruit_id"], row["week"], row["role"]
+        row.update(next(_frames(path.parent, fingerprint(outer), row["support"], [key], fold=1)))
+        pin = _write(path, release_fixture(doc, self.scope))
+        entries = db._source(path.parent, pin, self.scope, False, set(), inner_trees=[5])
+        with self.assertRaisesRegex(ValueError, "帧版本"):
+            _read_verified(path.parent, entries[key[:2]], self.scope)
+
+    def test_inner_bank_residual_and_patch_review_round_trip(self):
+        from src.defects.patch_review import export_patch_review
+        from hashlib import sha256
+        path, doc = self.inner_source()
+        root = path.parent
+        keys = [(r["fruit_id"], r["week"], r["role"]) for r in doc["entries"]]
+        support = doc["entries"][0]["support"]
+        for row, payload in zip(doc["entries"], _frames(root, self.scope.config, support, keys, fold=1)):
+            row.update(payload)
+        pin = _write(path, release_fixture(doc, self.scope))
+        windows = [("5_1", 5), ("1_1", 5)]
+        banks = self.run_plan(index_sha256=pin, windows=windows, inner_trees=[5],
+                              evaluation_allowed=False, evaluation_keys=[])
+        self.assertTrue(all("5_1" not in b.members for b in banks.values()))
+        residuals = root / "b2"
+        common = dict(source=root, index_sha256=pin, scope=self.scope)
+        note = export_residuals(**common, windows=windows, banks=banks, version="example", out=residuals)
+        self.assertEqual((note["inner_trees"], note["frames"]), ([5], 6))
+        audit = sha256((residuals / "audit.json").read_bytes()).hexdigest()
+        with TemporaryDirectory() as d:
+            out = Path(d).resolve() / "qc"
+            result = export_patch_review(**common, residuals=residuals, audit_sha256=audit,
+                                         fruit_id="5_1", week="week_05", origin=5, out=out)
+            self.assertGreater(result["valid"], 0)
+            self.assertFalse(result["scoring_allowed"])
+
     def test_released_valid_count_rechecked_on_disk(self):
         self.index()
         root = self.plan.parent

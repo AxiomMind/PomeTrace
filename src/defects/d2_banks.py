@@ -85,7 +85,7 @@ def build_banks(*, source, scope, plan_file, plan_sha256, labels_file, cache_mib
     require(isinstance(inner, list) and len(inner) == len(set(inner)), "Invalid inner trees")
     groups = bank_groups(development, windows, masks, inner_trees=inner, evaluation_keys=evaluation)
     source = Path(source)
-    entries = _source(source, pin, scope, False, evaluation)
+    entries = _source(source, pin, scope, False, evaluation, inner_trees=inner)
     if "development_filter" in plan:
         check_withheld_source(entries, set(plan["development_filter"]["withheld_fruits"]))
     required = {(f, f"week_{w:02d}") for f, t in windows for w in range(t - 2, t + 1)}

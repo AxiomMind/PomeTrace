@@ -192,7 +192,8 @@ def _sources(source, plan, scope, windows, normal):
     real = not plan["synthetic_bank"]
     _check_use(index, real)
     cfg = index["config"]
-    require(cfg.get("revision") == "refit-v1" and cfg.get("synthetic") is plan["synthetic_bank"]
+    require("inner_trees" not in cfg and cfg.get("revision") == "refit-v1"
+            and cfg.get("synthetic") is plan["synthetic_bank"]
             and cfg.get("support_policy") == "training_tree_other_fruit_through_query_week",
             "Require dedicated refit features")
     required = {(f, _week(i)) for f, t in windows for i in range(t-2, t+1)} | normal

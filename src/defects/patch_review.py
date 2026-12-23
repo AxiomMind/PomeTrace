@@ -108,7 +108,8 @@ def export_patch_review(*, source, index_sha256, scope, residuals, audit_sha256,
     if "development_filter" in audit:
         kept = retained_keys(scope, audit["development_filter"])
         require((fruit_id, week) in kept, "不能复核暂扣果")
-    entries = _source(source, index_sha256, scope, synthetic, evaluation_keys)
+    entries = _source(source, index_sha256, scope, synthetic, evaluation_keys,
+                      inner_trees=audit.get("inner_trees", ()))
     if "development_filter" in audit:
         check_withheld_source(entries, set(audit["development_filter"]["withheld_fruits"]))
     row = entries.get((fruit_id, week))
