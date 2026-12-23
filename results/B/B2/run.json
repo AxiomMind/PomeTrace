@@ -1,7 +1,7 @@
 {
   "task": "B2",
-  "commit": "8d975f3a6582be4c96de99584e1961de85edcc68",
-  "command": "python -m src.defects.selfcheck --out local/synthetic && python -m src.defects.bridge --input local/a2 --pins local/pins-reviewed.json --out local/bridge && python src/defects/check_bridge.py --bundle local/bridge --d2 ../PomeTrace-D2 && python -m unittest discover -s src/defects -p 'test_*.py' && python tools/check.py && python tools/test_seed.py && python -m src.defects.check_refit --d3 ../PomeTrace-D3 && python -m src.defects.check_candidates --input \"$MANIFEST_DIR\" --pins \"$PINS\" && python -m src.defects.check_candidates --input \"$MANIFEST_DIR\" --pins \"$PINS\" --receipt \"$RECEIPT\" --receipt-sha256 \"$RECEIPT_SHA256\" && python -m unittest src.defects.test_d2_residuals -v && python -m unittest src.defects.test_d2_banks -v && python -m src.defects.check_refit --d3 ../PomeTrace-D3 --bank-seed 29 && python -m src.defects.check_fold_index --archive \"$INDEX_ZIP\" --archive-sha256 \"$INDEX_ZIP_SHA256\" --approval \"$EXTRACTION_APPROVAL\" --approval-sha256 \"$EXTRACTION_SHA256\" --pins \"$FOLD_PINS\" --protocol protocol --image-index local/attachment1_index.jsonl",
+  "commit": "beac850a702cf524b946b840791fe5936a1dcdce",
+  "command": "python -m src.defects.selfcheck --out local/synthetic && python -m src.defects.bridge --input local/a2 --pins local/pins-reviewed.json --out local/bridge && python src/defects/check_bridge.py --bundle local/bridge --d2 ../PomeTrace-D2 && python -m unittest discover -s src/defects -p 'test_*.py' && python tools/check.py && python tools/test_seed.py && python -m src.defects.check_refit --d3 ../PomeTrace-D3 && python -m src.defects.check_candidates --input \"$MANIFEST_DIR\" --pins \"$PINS\" && python -m src.defects.check_candidates --input \"$MANIFEST_DIR\" --pins \"$PINS\" --receipt \"$RECEIPT\" --receipt-sha256 \"$RECEIPT_SHA256\" && python -m unittest src.defects.test_d2_residuals -v && python -m unittest src.defects.test_d2_banks -v && python -m src.defects.check_refit --d3 ../PomeTrace-D3 --bank-seed 29 && python -m src.defects.check_fold_index --archive \"$INDEX_ZIP\" --archive-sha256 \"$INDEX_ZIP_SHA256\" --approval \"$EXTRACTION_APPROVAL\" --approval-sha256 \"$EXTRACTION_SHA256\" --pins \"$FOLD_PINS\" --protocol protocol --image-index local/attachment1_index.jsonl && python -m src.defects.check_refit --d3 ../PomeTrace-D3 --bank-seed 29 --with-hold",
   "environment": "Python 3.11.18, NumPy 2.4.6, PyTorch 2.16.0 CPU. A2 v2 frozen inputs, no encoder weights loaded. Delegated CPU check reported by A: Python 3.10.8, NumPy 1.26.4. B independent CPU readback on server: Python 3.10.8, NumPy 1.26.1.",
   "split": "F1 / W10, A2 v2. Excluded two entire reserved fruits. No approved training or scoring labels. Five-fold model checks use only synthetic vectors. Bank preflight counts use metadata only. F1/W10: B checked the index and verified the delegated report for 773 candidate frames. B subsequently read the same 773 candidate arrays on the server. All remain under review. F2 / W10 candidate-v1 checked separately against its own extraction scope.",
   "seed": 17,
@@ -430,6 +430,24 @@
       "review": 909,
       "ready": 0,
       "manual_reviewed": 0
+    },
+    "filtered_refit_and_patch_qc": {
+      "mode": "synthetic_only",
+      "unit_tests": 112,
+      "passed": 112,
+      "bank_seed": 29,
+      "model_seeds": [
+        17,
+        29,
+        43
+      ],
+      "full_history": 12,
+      "filtered_history": 6,
+      "target_history_per_run": 51,
+      "patch_qc_tests": 6,
+      "real_bank_built": false,
+      "real_models_trained": false,
+      "scored": false
     },
     "whole_fruit_hold": {
       "mode": "synthetic_tests_and_offline_scope_checks",
