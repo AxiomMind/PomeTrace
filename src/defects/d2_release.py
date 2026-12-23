@@ -5,6 +5,26 @@ import re
 from .subspace import fingerprint, require, tree, valid_sha, week_number
 
 
+def retained_keys(scope, selection):
+    """Apply a fold-local whole-fruit hold to development only, after policy checks."""
+    require(isinstance(selection, dict) and selection.keys() == {"withheld_fruits", "keys_sha256"},
+            "缺少开发集暂扣清单或摘要")
+    held = selection["withheld_fruits"]
+    require(isinstance(held, list) and held and all(isinstance(f, str) for f in held)
+            and len(set(held)) == len(held) and set(held) < {f for f, _ in scope.permitted},
+            "暂扣果重复、越界或开发集为空")
+    omitted = set(held)
+    keys = frozenset(k for k in scope.permitted if k[0] not in omitted)
+    require(fingerprint(sorted(keys)) == selection["keys_sha256"], "暂扣后开发键摘要不符")
+    return keys
+
+
+def check_withheld_source(entries, withheld):
+    """Check published entries only. Excluded rows remain in the A2 provenance ledger."""
+    require(all(f not in withheld and all(ref["fruit_id"] not in withheld for ref in row["support"])
+                for (f, _), row in entries.items()), "发布帧或支持图混入本折暂扣果")
+
+
 def check_evidence(row):
     proof = row.get("evidence")
     require(isinstance(proof, dict) and fingerprint(proof) == row.get("evidence_sha256"),

@@ -12,7 +12,8 @@ from tempfile import TemporaryDirectory
 import numpy as np
 
 from .bridge import _check_source, _check_versions, _read_verified, d2_frame
-from .d2_release import check_evidence, check_inner_support, check_release
+from .d2_release import (check_evidence, check_inner_support, check_release,
+                         check_withheld_source, retained_keys)
 from .refit import BANK_SEED
 from .subspace import fingerprint, parse_json, require, tree, valid_sha, week_number
 
@@ -112,6 +113,13 @@ def _plan(scope, entries, banks, windows, synthetic, index_sha256):
     require(requests and len(requests) == len(set(requests)) and set(requests) == banks.keys(),
             "窗口重复、缺失或与正常库分配不同")
     seeds, plans, splits = set(), set(), set()
+    first = banks[requests[0]].audit
+    selection = first.get("development_filter")
+    withheld = set()
+    if "development_filter" in first:
+        retained_keys(scope, selection)
+        withheld = set(selection["withheld_fruits"])
+        check_withheld_source(entries, withheld)
     windows_sha256 = fingerprint(sorted(requests))
     for f, t in requests:
         bank = banks[f, t]
@@ -120,6 +128,10 @@ def _plan(scope, entries, banks, windows, synthetic, index_sha256):
         require((t == 10) == held and not (held and synthetic), "开发起点限 3–9 周，留出仅限第 10 周")
         require(all((f, f"week_{i:02d}") in entries for i in range(t-2, t+1)), "历史帧不完整")
         a = bank.audit
+        require(("development_filter" in a) == ("development_filter" in first)
+                and a.get("development_filter") == selection
+                and f not in withheld and withheld.isdisjoint(bank.members),
+                "暂扣范围不一致或正常库混入暂扣果")
         require(a.get("synthetic", False) is synthetic and (synthetic or bank.scope == query)
                 and (a["fold"], a["origin"], a["config"]) == (scope.fold, t, scope.config)
                 and type(a["seed"]) is int and a["seed"] >= 0

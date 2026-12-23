@@ -383,3 +383,80 @@ class BankPlanTests(unittest.TestCase):
             second = self.run_plan(cache_mib=1)
             self.assertEqual(read.call_count, expected)
             self.assertEqual([b.audit for b in first.values()], [b.audit for b in second.values()])
+
+    def filtered_plan(self):
+        retained = sorted(k for k in self.scope.permitted if k[0] != "4_1")
+        selection = dict(withheld_fruits=["4_1"], keys_sha256=fingerprint(retained))
+        labels = [r for r in self.rows if r["fruit_id"] != "4_1"]
+        return dict(schema="b2-d2-banks-v2", development_filter=selection,
+                    labels_sha256=_write(self.labels, labels))
+
+    def test_whole_fruit_hold_keeps_original_release_and_held_role(self):
+        args = self.filtered_plan()
+        self.index()
+        path = self.plan.parent / "index.json"
+        source = json.loads(path.read_text())
+        ledger = source["provenance"]["train"]
+        ledger["excluded"] = [dict(fruit_id=f, week=w, reason="not_authorized")
+                              for f, w in sorted(self.scope.permitted) if f == "4_1"]
+        ledger["counts"] = {"not_authorized": 5}
+        source["entries"] = [r for r in source["entries"] if r["fruit_id"] != "4_1"]
+        args["index_sha256"] = _write(path, source)
+        rng = np.random.default_rng(29)
+
+        def frame(root, row, scope):
+            self.assertNotIn(row["fruit_id"], {"4_1", "7_1"})
+            self.assertEqual(scope, self.scope)
+            return rng.normal(size=(33, 24)), None
+
+        with patch.object(db, "_read_verified", side_effect=frame):
+            banks = self.run_plan(**args)
+        self.assertIn(("7_1", 10), banks)
+        self.assertIn(("4_1", "week_01"), self.scope.permitted)
+        self.assertTrue(all("4_1" not in b.members for b in banks.values()))
+        entries = {(r["fruit_id"], r["week"]):r for r in source["entries"]}
+        def verify(mapping):
+            return _plan(self.scope, entries, mapping, self.windows, False, args["index_sha256"])
+        self.assertEqual(verify(banks), (sorted(self.windows), 29))
+        key = self.windows[-1]
+        bank = banks[key]
+        for altered in (replace(bank, members=bank.members | {"4_1"}),
+                        replace(bank, audit={k:v for k,v in bank.audit.items() if k != "development_filter"})):
+            with self.assertRaisesRegex(ValueError, "暂扣"):
+                verify({**banks, key:altered})
+
+    def test_missing_duplicate_unknown_or_forged_hold_rejected(self):
+        args = self.filtered_plan()
+        selection = args["development_filter"]
+        with patch.object(db, "_source") as read:
+            for ids in [[], "4_1", [False], ["4_1", "4_1"], ["4_1", "7_1"], ["8_2"],
+                        ["1_1", "1_2", "2_1", "4_1", "5_1"]]:
+                with self.subTest(ids=ids), self.assertRaises(ValueError):
+                    self.run_plan(**{**args, "development_filter":dict(selection, withheld_fruits=ids)})
+            for change in [dict(schema="b2-d2-banks-v1"), dict(development_filter=None),
+                           dict(development_filter=dict(selection, keys_sha256="1"*64)),
+                           dict(development_filter=dict(selection, extra=True)),
+                           dict(windows=self.windows+[("4_1", 3)]), dict(evaluation_allowed=False)]:
+                with self.subTest(change=change), self.assertRaises(ValueError):
+                    self.run_plan(**{**args, **change})
+            read.assert_not_called()
+
+    def test_filtered_labels_require_every_retained_week_and_current_approval(self):
+        args = self.filtered_plan()
+        keep = [r for r in self.rows if r["fruit_id"] != "4_1"]
+        with patch.object(db, "_source") as read:
+            for rows in [self.rows, keep[:-1], keep+[keep[0]], [dict(keep[0], reviewed=False)]+keep[1:]]:
+                with self.assertRaises(ValueError):
+                    self.run_plan(**{**args, "labels_sha256":_write(self.labels, rows)})
+            read.assert_not_called()
+
+    def test_filtered_release_rejects_exposure_before_array_read(self):
+        args = self.filtered_plan()
+        keep = {k:r for k,r in self.entries.items() if k[0] != "4_1"}
+        k = next(iter(keep))
+        bad_support = {**keep, k:dict(keep[k], support=[dict(fruit_id="4_1", week="week_01")])}
+        for entries in (self.entries, bad_support):
+            with patch.object(db, "_source", return_value=entries), patch.object(db, "_read_verified") as read:
+                with self.assertRaisesRegex(ValueError, "暂扣"):
+                    self.run_plan(**args)
+                read.assert_not_called()

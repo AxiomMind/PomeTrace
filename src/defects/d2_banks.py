@@ -1,9 +1,10 @@
 """Group D2 windows by origin and excluded tree. No access to outer labels."""
 from collections import Counter, defaultdict
+from dataclasses import replace
 from pathlib import Path
 
 from .bridge import _read_verified
-from .d2_release import check_inner_support
+from .d2_release import check_inner_support, check_withheld_source, retained_keys
 from .d2_residuals import _source, at_origin
 from .refit import BANK_SEED, _checked, _normal_masks, _quality_patches
 from .subspace import NormalFrame, fingerprint, fit_normal, parse_json, require, tree, valid_sha, week_number
@@ -52,7 +53,7 @@ def build_banks(*, source, scope, plan_file, plan_sha256, labels_file, cache_mib
     """Fit only a separately approved plan. Return banks keyed as export_residuals expects."""
     require(type(cache_mib) is int and cache_mib >= 0, "Invalid in-memory cache budget")
     plan = parse_json(_checked(Path(plan_file), plan_sha256))
-    require(plan.get("schema") == "b2-d2-banks-v1"
+    require(plan.get("schema") in ("b2-d2-banks-v1", "b2-d2-banks-v2")
             and type(plan.get("fold")) is int and plan["fold"] == scope.fold
             and plan.get("allowlist_sha256") == scope.allowlist_sha256
             and all(plan.get(k) is True for k in ("normal_bank_allowed", "training_allowed",
@@ -71,13 +72,22 @@ def build_banks(*, source, scope, plan_file, plan_sha256, labels_file, cache_mib
     require(len(evaluation) == len(plan["evaluation_keys"])
             and plan.get("evaluation_allowed") is bool(evaluation), "Invalid evaluation approval")
     require(at_origin(scope, 10) == scope, "Invalid W10 scope")
+    # The approved plan pin binds this extra restriction. Keep the original scope
+    # for validating the complete A2 release ledger and any separate held history.
+    development = scope
+    if plan["schema"] == "b2-d2-banks-v2":
+        development = replace(scope, permitted=retained_keys(scope, plan.get("development_filter")))
+    else:
+        require("development_filter" not in plan, "暂扣开发果须用 v2 计划")
     raw = _checked(Path(labels_file), plan["labels_sha256"])
-    masks = _normal_masks(raw, scope, real=True)
+    masks = _normal_masks(raw, development, real=True)
     inner = plan.get("inner_trees")
     require(isinstance(inner, list) and len(inner) == len(set(inner)), "Invalid inner trees")
-    groups = bank_groups(scope, windows, masks, inner_trees=inner, evaluation_keys=evaluation)
+    groups = bank_groups(development, windows, masks, inner_trees=inner, evaluation_keys=evaluation)
     source = Path(source)
     entries = _source(source, pin, scope, False, evaluation)
+    if "development_filter" in plan:
+        check_withheld_source(entries, set(plan["development_filter"]["withheld_fruits"]))
     required = {(f, f"week_{w:02d}") for f, t in windows for w in range(t - 2, t + 1)}
     fitting = {k for _, members in groups.values() for k in members}
     required.update(fitting)
@@ -117,6 +127,8 @@ def build_banks(*, source, scope, plan_file, plan_sha256, labels_file, cache_mib
         bank.audit.update(plan_sha256=plan_sha256, labels_sha256=plan["labels_sha256"],
                           index_sha256=pin, excluded_tree=q, inner_trees=sorted(inner),
                           windows_sha256=windows_pin, residual_export_allowed=plan["residual_export_allowed"])
+        if "development_filter" in plan:
+            bank.audit["development_filter"] = plan["development_filter"]
         for fid in queries:
             banks[fid, t] = bank
     return banks
