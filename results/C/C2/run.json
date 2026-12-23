@@ -5661,6 +5661,20 @@
     "contrasts": 24,
     "observed_extension_results": null
   },
+  "stratified_risk_checks": {
+    "commit": "aa936c6d16151e406b64be02773c2e72ef4fa4e8",
+    "command": "python -m src.weather.c2.rehearsal --stratified",
+    "public_tests": "python -m unittest src.weather.c2.test_c2 src.weather.c2.test_reviewed src.weather.c2.test_stability src.weather.c2.test_readiness src.weather.c2.test_stratified src.weather.test_history",
+    "public_tests_passed": 97,
+    "input": "Synthetic nine-tree panel and independent edge-case fixtures",
+    "mode": "SIMULATED",
+    "synthetic_factor_time_pairs": 8,
+    "synthetic_grouped_and_continuous_contrasts": 16,
+    "seed": 17,
+    "draws_per_contrast": 5000,
+    "min_valid_fraction": 0.9,
+    "extension_results": null
+  },
   "manuscript_table_checks": {
     "commit": "ea095230be004b8d28ace3a8bcac16ed2356e313",
     "input": "Artificial workbook and previously generated synthetic model summaries only.",
