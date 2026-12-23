@@ -371,8 +371,227 @@ class TestIncrementReview(unittest.TestCase):
         self.reject("readback", records=self.readback["records"][:1]*2)
         self.reject("readback", records=self.readback["records"][:1])
 
+    def test_review_rejects_issued_granted_and_non_boolean_flags(self):
+        for path in (("request",), ("review",), ("review", "rows", 0),
+                     ("readback",), ("readback", "records", 1)):
+            for name in ("issued", "gpu_slot_granted", "execution_granted", "grant_issued",
+                         "granted", "allowed", "publication_released", "refit_approved", "reuse_allowed"):
+                for invalid in (True, 0, 1, None, "false"):
+                    self.reject(*path, **{name: invalid})
+
+    def test_explicitly_closed_permissions_match_legacy_receipts(self):
+        from src.defects.check_fold_index import reconcile_increment
+        legacy = reconcile_increment(**self.args, readback=self.readback)
+        for record in (self.args["request"], self.args["review"], self.args["review"]["rows"][0],
+                       self.readback, self.readback["records"][1]):
+            record.update(issued=False, gpu_slot_granted=False, execution_granted=False,
+                          reuse_allowed=False, refit_approved=False, source_grant_sha256="a"*64)
+        self.assertEqual(reconcile_increment(**self.args, readback=self.readback), legacy)
+
     def test_current_week_claim_must_match_and_stay_unverified(self):
         self.reject("request", time_verified=True)
         for change in (dict(time_verified=True), dict(query_week="week_02"), dict(human_last=True),
                        dict(human_basis="other"), dict(human_last=2)):
             self.reject("review", "rows", 0, **change)
+
+
+class TestInnerIncrement(unittest.TestCase):
+    """Four artificial frames: two confirmations, one other single and one multiple support."""
+
+    def setUp(self):
+        refs = ["week_01__2_801", "week_02__3_802"]
+        assets = {}
+        for key in refs:
+            week, fid = key.split("__")
+            assets[key] = dict(week=week, fruit_id=fid, image_sha256=fingerprint(["image", key]),
+                               mask_sha256=fingerprint(["support", key]))
+        frames, jobs, rows, entries, plan = [], [], [], [], {}
+        self.keys = []
+        for i, fid in enumerate(("1_811", "6_812", "7_813", "9_814")):
+            week = "week_01" if i < 3 else "week_02"
+            key = week + "__" + fid
+            self.keys.append(key)
+            role = "inner_val" if i == 1 else "inner_train"
+            support = refs[:1] if i < 3 else refs[:]
+            img, mask, feature = [fingerprint([name, key]) for name in ("image", "mask", "feature")]
+            final = mask if i else fingerprint(["revised", key])
+            frames.append(dict(fruit_id=fid, week=week, role=role, support=support, image_sha256=img))
+            jobs.append([fid, week, dict(role=role, affected=True, support=support)])
+            plan[key] = dict(action="reuse_pending_dependency_check" if i else "reencode_pending",
+                             role=role, in_review_export=i < 2, source_feature_sha256=feature,
+                             source_mask_sha256=mask, target_mask_sha256=final)
+            if i < 2:
+                rows.append(dict(key=key, query_week=week, role=role, preview=i+1, status="review",
+                                 human_confirmed=True, human_basis="current", human_last=1,
+                                 source="AI-assisted", ai_reference_week=1, time_verified=False,
+                                 selected_original=False, hand_edit=False, support_max_week=week,
+                                 image_sha256=img, feature_sha256=feature, original=mask, draft=final,
+                                 final=final, changed=i == 0, added=0, removed=0 if i else 5))
+            entries.append(dict(key=key, path=key+".npz", fruit_id=fid, week=week, latest_input_week=week,
+                                role=role, status="review", is_pilot=False, mask_sha256=mask, sha256=feature,
+                                support=[dict(week=assets[k]["week"], fruit_id=assets[k]["fruit_id"])
+                                         for k in support], image_sha256=img, support_max_week=week,
+                                revision=False, human_reviewed=False, valid_patches=32,
+                                priority="single_support" if i < 3 else "normal"))
+        common = dict(fold=4, cutoff=10, inner_trees=[6])
+        scope, deps, weights = map(fingerprint, ("scope", "deps", "weights"))
+        pid = fingerprint(dict(fold=4, tree=6, scope=scope, jobs=jobs))
+        config = dict(common, held=[4, 8], purpose="inner_reextract_review_only",
+                      commit=fingerprint("code")[:40], plan_id=pid, allowlist_sha256=scope,
+                      frozen_sha256=fingerprint("frozen"), groups_sha256=fingerprint("groups"),
+                      dependencies_sha256=deps, weights_sha256=weights)
+        cfg = fingerprint(config)
+        for row in entries:
+            row.update(fold=4, cutoff=10, weights_sha256=weights, config_sha256=cfg)
+        self.index = dict(common, schema=1, config=deepcopy(config), config_sha256=cfg, status="review",
+                          training_allowed=False, publication_allowed=False, weights_sha256=weights,
+                          frozen_sha256=config["frozen_sha256"], groups_sha256=config["groups_sha256"],
+                          allowlist_sha256=scope, entries=entries)
+        grant = dict(common, schema="B-H38-inner-W10-grant-v1", purpose=config["purpose"],
+                     approved=True, issued=True, inner_extraction_allowed=True, extraction_allowed=True,
+                     requires_new_segmentation=True, requires_fresh_features=True, frames=4,
+                     reuse_allowed=False, overwrite_allowed=False, training_allowed=False, plan_id=pid,
+                     output_status="review", dependencies_sha256=deps, actual_config_sha256=cfg,
+                     actual_execution_revision=config["commit"])
+        review = dict(rows=rows, source=fingerprint("export"), source_index_sha256=fingerprint(self.index))
+        request = dict(common, purpose="request_only_review_mask_delta", status="review",
+                       approved=False, issued=False, time_verified=False, extraction_allowed=False,
+                       reuse_allowed=False, source_grant_sha256=fingerprint(grant), config_sha256=cfg,
+                       source_sha256=fingerprint(self.index), review_zip_sha256=review["source"],
+                       baseline=config["commit"], dependencies_sha256=deps, receipt_sha256=fingerprint(review),
+                       changed_keys=self.keys[:1], pixel_changed=1, reuse_pending=3, execution_revision=None)
+        self.docs = dict(inputs=dict(fold=4, cutoff=10, frames=frames, support_assets=assets),
+                         config=config, grant=grant, request=request, review=review, plan=plan)
+
+    @staticmethod
+    def encode(doc):
+        return json.dumps(doc, sort_keys=True, separators=(",", ":")).encode()
+
+    def inspect(self, docs, index=None):
+        from src.defects.check_inner_increment import inspect
+        files = {k: self.encode(v) for k, v in docs.items()}
+        pins = {k: sha256(b).hexdigest() for k, b in files.items()}
+        return inspect(files, pins, source=self.encode(index) if index is not None else None)
+
+    def reject(self, *path, **changes):
+        # Re-pin the changed documents to exercise internal checks independently of file integrity.
+        docs, idx = deepcopy(self.docs), deepcopy(self.index)
+        item = dict(docs, index=idx)
+        for part in path:
+            item = item[part]
+        item.update(changes)
+        if path[0] == "index":
+            docs["request"]["source_sha256"] = docs["review"]["source_index_sha256"] = fingerprint(idx)
+        if path[0] in ("index", "review"):
+            docs["request"]["receipt_sha256"] = fingerprint(docs["review"])
+        if path[0] == "grant":
+            docs["request"]["source_grant_sha256"] = fingerprint(docs["grant"])
+        with self.subTest(path=path, changes=changes), self.assertRaises(ValueError):
+            self.inspect(docs, idx)
+
+    def test_partial_review_and_optional_source_are_metadata_only(self):
+        out = self.inspect(self.docs)
+        self.assertEqual([out[k] for k in ("frames", "reviewed", "changed", "confirmed_unchanged",
+                                            "single_unreviewed", "multiple_unreviewed", "reuse_pending",
+                                            "support_references")], [4, 2, 1, 1, 1, 1, 3, 5])
+        self.assertFalse(out["source_index_checked"])
+        self.assertEqual(self.inspect(self.docs, self.index), dict(out, source_index_checked=True))
+        for key in ("time_verified", "issued", "reuse_allowed", "extraction_allowed"):
+            self.assertIs(out[key], False)
+        for key in ("npz_verified", "pixel_pairs_verified", "ready"):
+            self.assertEqual(out[key], 0)
+
+    def test_no_inherited_or_new_grants(self):
+        self.reject("grant", training_allowed=True)
+        self.reject("grant", synthetic=True)
+        self.reject("grant", released=True)
+        self.reject("grant", gpu_slot_granted=True)
+        self.reject("config", training_allowed=True)
+        self.reject("inputs", "frames", 0, reuse_allowed=True)
+        self.reject("grant", reuse_allowed=True)
+        self.reject("request", issued=True)
+        for flag in ("started", "executed", "completed"):
+            self.reject("request", **{flag: True})
+        self.reject("review", gpu_slot_granted=True)
+        self.reject("plan", self.keys[2], extraction_allowed=True)
+        self.reject("review", "rows", 0, status="ready")
+        self.reject("index", publication_allowed=True)
+        self.reject("index", "entries", 1, reuse_allowed=True)
+
+    def test_strict_types_for_numbers_and_flags(self):
+        self.reject("request", pixel_changed=True)
+        self.reject("request", reuse_pending=3.0)
+        self.reject("request", time_verified=0)
+        self.reject("grant", frames=4.0)
+        self.reject("review", "rows", 0, removed=True)
+        self.reject("review", "rows", 0, preview=True)
+        self.reject("plan", self.keys[1], in_review_export=1)
+        self.reject("index", ready=False)
+        self.reject("index", inner_trees=[6.0])
+        self.reject("index", schema=True)
+        self.reject("index", "entries", 0, fold=4.0)
+        self.reject("index", "entries", 0, valid_patches=True)
+        self.reject("request", execution_revision="incomplete")
+
+    def test_source_version_and_frame_provenance(self):
+        for field in ("weights_sha256", "groups_sha256", "frozen_sha256", "allowlist_sha256"):
+            self.reject("index", **{field: fingerprint("wrong")})
+        for change in (dict(cutoff=9), dict(revision=True), dict(human_reviewed=True),
+                       dict(weights_sha256=fingerprint("wrong")), dict(priority="normal")):
+            self.reject("index", "entries", 0, **change)
+
+    def test_plan_and_confirmed_masks_must_match(self):
+        self.reject("request", changed_keys=self.keys[1:2])
+        self.reject("plan", self.keys[0], action="reuse_pending_dependency_check")
+        self.reject("plan", self.keys[1], role="inner_train")
+        self.reject("plan", self.keys[2], target_mask_sha256=fingerprint("unreviewed"),
+                    action="reencode_pending")
+        self.reject("review", "rows", 0, draft=fingerprint("different"))
+        self.reject("review", "rows", 0, added=0, removed=0)
+        self.reject("review", "rows", 1, human_confirmed=False)
+        self.reject("index", "entries", 2, mask_sha256=fingerprint("stale"))
+
+    def test_missing_repeated_and_foreign_frames(self):
+        self.reject("review", rows=self.docs["review"]["rows"][:1]*2)
+        self.reject("review", rows=self.docs["review"]["rows"][:1])
+        self.reject("review", "rows", 1, key="week_01__8_999")
+        self.reject("inputs", frames=self.docs["inputs"]["frames"][:1]*4)
+        self.reject("index", entries=self.index["entries"][:-1])
+        self.reject("index", entries=self.index["entries"][:1]*4)
+        self.reject("plan", extra={})
+        short = deepcopy(self.docs)
+        del short["plan"][self.keys[-1]]
+        with self.assertRaises(ValueError):
+            self.inspect(short)
+
+    def test_future_or_mislabeled_reference(self):
+        self.reject("review", "rows", 1, ai_reference_week=2)
+        self.reject("review", "rows", 0, human_last=2)
+        self.reject("review", "rows", 0, human_basis="other")
+        self.reject("review", "rows", 0, preview=2)
+        self.reject("index", "entries", 2, latest_input_week="week_02")
+        self.reject("inputs", "frames", 0, support=["week_02__3_802"])
+
+    def test_ordered_support_and_original_job_are_bound(self):
+        self.reject("inputs", "frames", 3, support=self.docs["inputs"]["frames"][3]["support"][::-1])
+        self.reject("index", "entries", 3, support=self.index["entries"][3]["support"][::-1])
+        self.reject("index", "entries", 3, support_max_week="week_01")
+        self.reject("inputs", "frames", 0, support=["week_01__2_801"]*2)
+        self.reject("grant", plan_id=fingerprint("wrong"))
+        self.reject("request", dependencies_sha256=fingerprint("wrong"))
+
+    def test_wrong_pins_and_changed_index(self):
+        from src.defects.check_inner_increment import inspect
+        files = {k: self.encode(v) for k, v in self.docs.items()}
+        pins = {k: sha256(b).hexdigest() for k, b in files.items()}
+        for key in files:
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                inspect(dict(files, **{key: files[key] + b" "}), pins)
+            with self.subTest(missing_file=key), self.assertRaises(ValueError):
+                inspect({k: v for k, v in files.items() if k != key}, pins)
+            with self.subTest(missing_pin=key), self.assertRaises(ValueError):
+                inspect(files, {k: v for k, v in pins.items() if k != key})
+        with self.assertRaises(ValueError):
+            inspect(files, pins, source=self.encode(self.index)+b" ")
+        self.reject("request", source_grant_sha256=fingerprint("stale"))
+        self.reject("request", receipt_sha256=fingerprint("wrong"))

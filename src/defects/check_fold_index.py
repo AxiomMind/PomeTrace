@@ -35,9 +35,11 @@ def _num(value):
 
 
 def _review_only(record):
+    # Older receipts omit some flags. Any declared permission must be a JSON false.
+    flags = {"allowed", "approved", "released", "issued", "granted"}
     require(record.get("synthetic", False) is False and
             all(value is False for key, value in record.items()
-                if key.endswith(("_allowed", "_approved")) or key in ("approved", "released")),
+                if key.rsplit("_", 1)[-1] in flags),
             "只接收未放行的真实候选")
 
 
