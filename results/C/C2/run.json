@@ -5675,6 +5675,15 @@
     "min_valid_fraction": 0.9,
     "extension_results": null
   },
+  "transition_risk_checks": {
+    "commit": "f214940dbac84efdce64598b069db1aa7214f12c",
+    "public_tests": "python -m unittest src.weather.c2.test_c2 src.weather.c2.test_reviewed src.weather.c2.test_stability src.weather.c2.test_readiness src.weather.c2.test_stratified src.weather.c2.test_transition_risk src.weather.test_history",
+    "public_tests_passed": 101,
+    "synthetic_fixture_only": true,
+    "denominators": ["all", "at_risk", "healthy", "early"],
+    "whole_tree_draws": 5000,
+    "real_data_published": false
+  },
   "manuscript_table_checks": {
     "commit": "ea095230be004b8d28ace3a8bcac16ed2356e313",
     "input": "Artificial workbook and previously generated synthetic model summaries only.",
