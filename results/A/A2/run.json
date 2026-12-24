@@ -1,5 +1,73 @@
 {
   "task": "A2",
+  "review_w10_inner_f2_outer_f3_20261224": {
+    "baseline": "fcda20f14b05c181639230629148cd0505c95e78",
+    "device": "RTX 4090 D",
+    "cutoff": 10,
+    "inner_f2": {
+      "fold": 2,
+      "fruits": 57,
+      "frames": 281,
+      "roles": {
+        "inner_train": 227,
+        "inner_val": 54
+      },
+      "reencoded": 281,
+      "reused": 0,
+      "cpu_readback": 281,
+      "verified_files": 281,
+      "support_references": {
+        "fresh": 1294
+      },
+      "valid_patches": 1218218,
+      "min_valid": 3516,
+      "max_valid": 4822,
+      "total_patches": 1438720,
+      "peak_mib": 2283.7041015625,
+      "execution_seconds": 648,
+      "cpu_readback_seconds": 151,
+      "npz_bytes": 2966803440,
+      "allocated_bytes": 2985717760,
+      "source_index_unchanged": true,
+      "status": "review",
+      "ready": 0,
+      "time_verified": false,
+      "training_allowed": false
+    },
+    "outer_f3": {
+      "fold": 3,
+      "fruits": 106,
+      "frames": 922,
+      "roles": {
+        "train": 922
+      },
+      "reencoded": 282,
+      "reused": 640,
+      "cpu_readback": 922,
+      "verified_files": 922,
+      "support_references": {
+        "original_bytes": 2838,
+        "confirmed_mask_encoding": 1536
+      },
+      "valid_patches": 3938956,
+      "min_valid": 2970,
+      "max_valid": 4822,
+      "total_patches": 4720640,
+      "peak_mib": 1411.03466796875,
+      "execution_seconds": 278,
+      "cpu_readback_seconds": 333,
+      "npz_bytes": 9734493692,
+      "allocated_bytes": 9763086336,
+      "source_index_unchanged": true,
+      "status": "review",
+      "ready": 0,
+      "time_verified": false,
+      "training_allowed": false
+    },
+    "training_allowed": false,
+    "publication_allowed": false,
+    "scoring_allowed": false
+  },
   "h38_inner_f1_delta_20261224": {
     "cpu_readback": 405,
     "frames": 405,

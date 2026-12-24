@@ -67,11 +67,18 @@ def make_job(fold, scope, frozen, assets, spec):
 def outer_source(base, relative, pin, scope, job):
     fold = job["fold"]
     path = base/relative
-    require(path.resolve() == path and path.is_relative_to(base/"local/runs/A2/folds")
-            and re.fullmatch(r"local/runs/A2/folds/f%d-w10[-a-z0-9]*/[a-f0-9]{64}(/review)?" % fold,
-                             relative), "Invalid outer path")
+    prefix = f"local/runs/A2/folds/f{fold}-w10"
+    if fold == 3:
+        pattern = prefix + r"-rev282-v2/([a-f0-9]{40})/[a-f0-9]{64}/review"
+    else:
+        pattern = prefix + r"(?:/[a-f0-9]{64}|-rev[0-9]+-v[0-9]+/([a-f0-9]{40})/[a-f0-9]{64}/review)"
+    source = re.fullmatch(pattern, relative)
+    require(source and path.resolve() == path and path.is_relative_to(base/"local/runs/A2/folds"),
+            "Invalid outer path")
     require(not (path/"candidates.json").is_symlink(), "Redirected index")
     ix = pinned(path/"candidates.json", pin)
+    if source.group(1):
+        match(ix["config"], commit=source.group(1))
     match(ix, training_allowed=False, fold=fold, cutoff=10, weights_sha256=WEIGHT_SHA256,
           allowlist_sha256=scope.digest, groups_sha256=scope.groups_sha256,
           frozen_sha256=scope.frozen_sha256, config_sha256=config_digest(ix["config"]))

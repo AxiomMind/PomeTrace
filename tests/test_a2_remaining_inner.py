@@ -69,8 +69,8 @@ class RemainingTests(TestCase):
                                   dict(assets, frames=[dict(self.row, **changes)]), spec)
 
     def test_outer_role_and_index(self):
-        cfg = {"fold": 3}
-        rel = "local/runs/A2/folds/f3-w10-rev282-v2/"+gate.config_digest(cfg)+"/review"
+        cfg = {"fold": 3, "commit": "a"*40}
+        rel = "local/runs/A2/folds/f3-w10-rev282-v2/"+cfg["commit"]+"/"+gate.config_digest(cfg)+"/review"
         folder = self.root/rel
         folder.mkdir(parents=True)
         ix = dict(fold=3, cutoff=10, training_allowed=False, weights_sha256=gate.WEIGHT_SHA256,
@@ -86,6 +86,9 @@ class RemainingTests(TestCase):
         with patch.dict(gate.BATCHES, {3: (10, [8, 2], 1, 0, 1, 1, 1)}):
             row = dict(self.row, role="train", is_pilot=False, status="review")
             self.assertEqual(read(row)["fold"], 3)
+            for bad in (rel.replace(cfg["commit"]+"/", ""), rel.replace("-rev282-v2", "")):
+                with self.assertRaises(ValueError):
+                    read(row, bad)
             for changes in (dict(role="eval"), dict(status="ready"), dict(image_sha256="f"*64)):
                 with self.assertRaises(ValueError):
                     read(dict(row, **changes))
