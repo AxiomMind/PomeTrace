@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 
-from c_weather_plan import reconstruct, validate_coverage
+from c_weather_plan import filter_mock, reconstruct, synthetic_plan, validate_coverage
 
 
 def require(ok, message):
@@ -155,6 +155,47 @@ def check_refit(protocol,train,targets,table,keys):
     return dict(training_windows=len(tr),target_windows=len(pred),scale_keys=len(hist))
 
 
+def check_holds(d2,scope,protocol,weather,table,keys,pins):
+    """Test whole-fruit holds on generated policies, including retained held histories."""
+    groups,train,test,targets = protocol.load_protocol()
+    tr = expected(train,[],keys,True)
+    te = expected(test,range(1,11),keys,False)
+    fitting = {r["fruit_id"] for r in tr}
+    by_tree = {}
+    for r in te:
+        if r["fruit_id"] in fitting:
+            by_tree.setdefault(r["tree"],r["fruit_id"])
+    require(by_tree,"no overlapping synthetic histories to hold")
+    cases = [{f} for f in by_tree.values()]
+    if len(by_tree)>1:
+        cases.append(set(by_tree.values()))
+    folds = range(1,6)
+    total = 0
+    for excluded in cases:
+        subset = {k for k in keys if k[0] not in excluded}
+        parts,counts,overview = synthetic_plan(d2,scope,groups,train,test,folds,keys,
+                                                supervision=subset)
+        validate_coverage(scope.preview_counts(folds,pins,supervision=subset),counts)
+        require(overview["held_windows"]==len(te) and overview["training_windows"]<len(tr),
+                "whole-fruit hold changed the wrong population")
+        require(check_refit(protocol,train,targets,table,subset)["training_windows"]
+                ==overview["training_windows"],"refit scope disagrees")
+        altered = {k:([987654.]*4 if k[0] in excluded else v) for k,v in table.items()}
+        for fold,(fit,held) in parts.items():
+            require(fit==[r for r in tr if r["fold"]!=fold and r["fruit_id"] not in excluded]
+                    and held==[r for r in te if r["fold"]==fold],"supervision leaked into history")
+            check_scale(weather,table,fit,held,fold,protocol)
+            x,y = protocol.weather_batches(fit,held,table)
+            a,b = protocol.weather_batches(fit,held,altered)
+            np.testing.assert_array_equal(x,a)
+            affected = [r["fruit_id"] in excluded for r in held]
+            np.testing.assert_array_equal(y[np.logical_not(affected)],b[np.logical_not(affected)])
+            if any(affected):
+                require(not np.array_equal(y[affected],b[affected],equal_nan=True),"held probe inactive")
+            total += 1
+    return dict(cases=len(cases),fold_checks=total,retained_held_windows=len(te))
+
+
 def run(d_root, synthetic=False):
     sys.path.insert(0,str(d_root.resolve()))
     from src.forecast import protocol, d2, d2_data, d2_scope
@@ -176,7 +217,7 @@ def run(d_root, synthetic=False):
     def choose(fold,keys):
         if modern:
             # Only synthetic keys. Never use this harness for private policies.
-            part,counts = d2_scope._filter_partitions({fold:complete[fold]},keys)
+            part,counts = filter_mock(d2_scope,{fold:complete[fold]},keys)
             a,b = part[fold]
             per_tree = Counter(r["tree"] for r in a+b)
             ref = {str(t):dict(role="test" if t in groups[fold-1] else "train",n=per_tree[t])
@@ -189,7 +230,7 @@ def run(d_root, synthetic=False):
         tr = expected(train,[],keys,True)
         te = expected(test,range(1,11),keys,False)
         return protocol.split_fold(tr,te,fold)
-    count, summary, refit = 0,[],None
+    count, summary, refit, holds = 0,[],None,None
     with TemporaryDirectory() as td:
         tmp = Path(td)
         cohorts = [("ten",universe)]
@@ -207,6 +248,8 @@ def run(d_root, synthetic=False):
                 validate_coverage(d2_scope.preview_counts(range(1,6),pins),expected_counts)
                 validate_coverage(spec["tree_windows"],expected_counts)
                 require(spec["counts"]==overview,"synthetic denominator drift")
+                if hasattr(d2_scope,"supervision_subset"):
+                    holds = check_holds(d2,d2_scope,protocol,weather,table,mock,pins)
             cohorts.append(("mock",mock))
             refit = check_refit(protocol,train,targets,table,mock)
             require(len({r["tree"] for r in expected(test,range(1,11),mock,False)})==9,
@@ -268,7 +311,7 @@ def run(d_root, synthetic=False):
     api = "plan_folds" if modern else "prepare_splits" if fixed else "split_fold"
     return dict(subsets="synthetic permissions only",api=api,paired_role_seed_checks=6*len(summary),
                 sizes=dict(sizes),split=dict(split),scale_and_perturbation_ok=count,
-                mock=summary,refit_weather=refit,errors=dict(errors))
+                mock=summary,refit_weather=refit,whole_fruit_holds=holds,errors=dict(errors))
 
 
 if __name__=="__main__":

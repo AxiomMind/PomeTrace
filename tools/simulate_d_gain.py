@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-from c_weather_plan import digest, synthetic_plan, validate_coverage
+from c_weather_plan import digest, filter_mock, synthetic_plan, validate_coverage
 
 
 def need(row, training):
@@ -150,7 +150,7 @@ def simulate(src, dest, omitted, sizes, epochs=1, batch=128):
             all_parts,empty = original_plan(folds,None)
             if empty:
                 raise ValueError("Unexpected real scope in smoke mode")
-            computed,counts = d2_scope._filter_partitions(all_parts,keys)
+            computed,counts = filter_mock(d2_scope,all_parts,keys)
             validate_coverage(counts,coverage)
             if computed!=splits:
                 raise ValueError("Window plan changed during mock fit or scoring")

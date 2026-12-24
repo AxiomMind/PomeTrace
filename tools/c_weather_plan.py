@@ -100,14 +100,44 @@ def window(row,training,groups):
     return hist,needed
 
 
-def reconstruct(groups,train,test,keys):
+def check_supervision(history, supervision):
+    """A temporary hold removes a fruit's whole supervised history only."""
+    require(history and supervision and supervision<=history,"invalid supervision subset")
+    admitted = {fid for fid,_ in supervision}
+    require(supervision=={k for k in history if k[0] in admitted},
+            "supervision must retain every eligible week of an admitted fruit")
+
+
+def supervision_keys(history,meta):
+    selected = meta.get("training_fruits")
+    require(isinstance(selected,list) and selected and all(type(f) is str for f in selected)
+            and len(set(selected))==len(selected) and set(selected)<={f for f,_ in history},
+            "expected approved whole-fruit training subset")
+    selected = set(selected)
+    supervision = {k for k in history if k[0] in selected}
+    require(digest(sorted(supervision))==meta.get("training_keys_sha256"),
+            "supervision keys differ from the frozen approval")
+    return supervision
+
+
+def window_digests(parts):
+    """Hash the identities independently, including origin, for each role."""
+    return {str(f):{role:digest(sorted((r["fruit_id"],r["origin"]) for r in rows))
+                    for role,rows in zip(("fit","held"),pair,strict=True)}
+            for f,pair in parts.items()}
+
+
+def reconstruct(groups,train,test,keys,*,supervision=None):
     """Recreate train and held membership independently, before any real scoring."""
     require(len(groups)==5 and all(len(g)==2 for g in groups)
             and all(type(t) is int for g in groups for t in g)
             and sorted(sum(groups,[]))==list(range(1,11)),"invalid frozen groups")
+    if supervision is not None:
+        check_supervision(keys,supervision)
     history = {}
     roles = []
     for is_train,rows in ((True,train),(False,test)):
+        allowed = supervision if is_train and supervision is not None else keys
         chosen = []
         ids = set()
         for r in rows:
@@ -115,7 +145,7 @@ def reconstruct(groups,train,test,keys):
             require(k not in ids,"duplicate origin")
             ids.add(k)
             hist,needed = window(r,is_train,groups)
-            if keys is None or needed<=keys:
+            if allowed is None or needed<=allowed:
                 chosen.append(r)
                 history[k] = hist
         roles.append(chosen)
@@ -144,18 +174,31 @@ def reconstruct(groups,train,test,keys):
     return parts,coverage,overview
 
 
-def synthetic_plan(d2,scope,groups,train,test,folds,keys):
+def filter_mock(scope,parts,keys,*,supervision=None):
+    """Bridge the two D smoke APIs. Never silently discard a supervision hold."""
+    if supervision is not None:
+        check_supervision(keys,supervision)
+    if hasattr(scope,"supervision_subset"):
+        return scope._filter_partitions(parts,keys,keys if supervision is None else supervision)
+    require(supervision is None,"this D version cannot simulate separate supervision")
+    return scope._filter_partitions(parts,keys)
+
+
+def synthetic_plan(d2,scope,groups,train,test,folds,keys,*,supervision=None):
     """Use D's smoke partitions only. No manifest, training grant or real labels."""
     folds = tuple(folds)
     if hasattr(d2,"plan_folds"):
         all_parts,empty = d2.plan_folds(folds,None)
         require(not empty,"nonempty real metadata in smoke mode")
-        parts,coverage = scope._filter_partitions(all_parts,keys)
+        parts,coverage = filter_mock(scope,all_parts,keys,supervision=supervision)
     else:
+        require(supervision is None,"separate supervision requires the updated D API")
         parts = d2.prepare_splits(train,test,folds,keys)
         coverage = None
-    expected,counts,overview = reconstruct(groups,train,test,keys)
+    expected,counts,overview = reconstruct(groups,train,test,keys,supervision=supervision)
     require(parts=={i:expected[i] for i in folds},"simulation window order changed")
     if coverage is not None:
         validate_coverage(coverage,{str(i):counts[str(i)] for i in folds})
+    if hasattr(d2,"window_digests"):
+        require(d2.window_digests(parts)==window_digests(parts),"different window digests")
     return parts,counts,overview

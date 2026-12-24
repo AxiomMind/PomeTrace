@@ -10,8 +10,10 @@ from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 
-from c_weather_plan import reconstruct, validate_coverage, require
-from check_d_folds import policy_test
+if __package__:
+    from .c_weather_plan import reconstruct, supervision_keys, validate_coverage, require
+else:
+    from c_weather_plan import reconstruct, supervision_keys, validate_coverage, require
 
 
 def unique(items):
@@ -35,7 +37,19 @@ def read_keys(path,pin,groups,valid):
     return result
 
 
-def reconcile(protocol,scope,pins,omitted,sizes):
+def read_supervision(path,pin,pins,common):
+    raw = path.read_bytes()
+    require(sha256(raw).hexdigest()==pin,"independent manifest digest mismatch")
+    meta = json.loads(raw,object_pairs_hook=unique)
+    require(meta.get("policies")==dict(zip(("original.json","candidate.json"),
+            [p for _,p in pins],strict=True)) and meta.get("synthetic_bank") is False
+            and meta.get("version")==path.parent.name and all(meta.get(k) is True for k in
+              ("training_allowed","policies_confirmed","reviewed","fold_isolation_checked")),
+            "expected approved D supervision manifest for both policy versions")
+    return supervision_keys(common,meta)
+
+
+def reconcile(protocol,scope,pins,omitted,sizes,*,manifest=None,manifest_pin=None):
     groups,train,test,goals = protocol.load_protocol()
     labels = protocol.read_rows(protocol.ROOT/"protocol/labels_template.jsonl")
     excluded = {r["fruit_id"] for r in labels if r["co_review"] is not None}
@@ -49,21 +63,30 @@ def reconcile(protocol,scope,pins,omitted,sizes):
     all_trees = set(range(1,11))
     covered = {int(fid.split("_")[0]) for fid,_ in common}
     require(covered==all_trees-{omitted},"unexpected tree coverage in permission intersection")
-    # D2 preview exposes counts only. Independently recompute, without requesting a
-    # trainable partition, opening a real-input manifest or reading a label file.
-    actual = scope.preview_counts(range(1,6),pins)
-    parts,coverage,overview = reconstruct(groups,train,test,common)
+    # Scope preview never opens images, label rows, or a prediction file.
+    require((manifest is None)==(manifest_pin is None),"pass both manifest and independent digest")
+    supervision = None
+    if manifest is not None:
+        require(hasattr(scope,"supervision_subset"),"updated D role-aware preview required")
+        supervision = read_supervision(manifest,manifest_pin,pins,common)
+        actual = scope.preview_counts(range(1,6),pins,supervision=supervision)
+    else:
+        actual = scope.preview_counts(range(1,6),pins)
+    parts,coverage,overview = reconstruct(groups,train,test,common,supervision=supervision)
     validate_coverage(actual,coverage)
     for fold,hold in enumerate(groups,1):
         a,b = parts[fold]
-        require({r["tree"] for r in a}==covered-set(hold) and {r["tree"] for r in b}==covered&set(hold),
+        train_trees = {r["tree"] for r in a}
+        require(train_trees<=covered-set(hold) and {r["tree"] for r in b}==covered&set(hold)
+                and (supervision is not None or train_trees==covered-set(hold)),
                 "missing or crossed trees")
         history = {(r["fruit_id"],w) for r in a for w in r["history"]}
         train_keys = scope.development_keys(pins,fold,10)
         require(train_keys=={k for k in common if int(k[0].split("_")[0]) not in hold}
-                and history<=train_keys,"wrong scale scope")
+                and history<=train_keys and (supervision is None or history<=supervision),"wrong scale scope")
     counts = [r[k] for k in ("training","held") for r in overview["folds"]]
     return dict(overview,inference_windows=len({r["fruit_id"] for r in goals}),
+                scope="history_baseline" if supervision is None else "approved_supervision",
                 preview_matches=True,agrees_with_supplied_counts=counts==sizes if sizes else None)
 
 
@@ -76,6 +99,8 @@ def main():
     cli.add_argument("--candidate",type=Path)
     cli.add_argument("--original-sha256")
     cli.add_argument("--candidate-sha256")
+    cli.add_argument("--manifest",type=Path,help="D input manifest for separate whole-fruit supervision")
+    cli.add_argument("--manifest-sha256",help="independent SHA-256 of the D manifest")
     cli.add_argument("--self-test",action="store_true",help="Only read simulation created by simulate_d_gain")
     args = cli.parse_args()
     checkout = args.checkout.resolve()
@@ -85,7 +110,9 @@ def main():
     supplied = [args.original,args.candidate,args.original_sha256,args.candidate_sha256]
     with TemporaryDirectory() as temp:
         if args.self_test:
-            require(not any(supplied),"do not mix real policies and self-test")
+            from check_d_folds import policy_test
+            require(not any(supplied) and args.manifest is None and args.manifest_sha256 is None,
+                    "do not mix real policies and self-test")
             fake = json.loads((checkout/"local/mock_scope.json").read_bytes())
             require(fake["mode"]=="smoke","requires synthetic inputs")
             labels = protocol.read_rows(checkout/"protocol/labels_template.jsonl")
@@ -94,7 +121,8 @@ def main():
         else:
             require(all(supplied),"require two policies with independently supplied SHA-256")
             pins = [(args.original,args.original_sha256),(args.candidate,args.candidate_sha256)]
-        report = reconcile(protocol,d2_scope,pins,args.omit,args.counts)
+        report = reconcile(protocol,d2_scope,pins,args.omit,args.counts,
+                           manifest=args.manifest,manifest_pin=args.manifest_sha256)
     report["mode"] = "simulation" if args.self_test else "key_check_only"
     print(json.dumps(report,indent=2))
     if report["agrees_with_supplied_counts"] is False:
