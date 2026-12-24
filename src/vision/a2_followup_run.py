@@ -45,8 +45,8 @@ def audit(folder, docs, ix, old):
     require({p.stem for p in folder.glob("*.npz")} == {key(r) for r in rows}, "Unexpected output")
     entries, checks = [], []
     for r in rows:
-        if req["fold"] == 2:
-            entry, check = inspect_npz(folder, dict(r, fold=2), digest)
+        if docs["config"]["inner_trees"]:
+            entry, check = inspect_npz(folder, dict(r, fold=req["fold"]), digest)
         else:
             entry, check = inspect_frame(folder, old[key(r)], r, digest)
         entries.append(entry)
@@ -81,7 +81,10 @@ def run(args, docs, frozen, ix, qc):
     state = dict(request_sha256=config_digest(req), approval_sha256=args.approval[1])
     records = dict(docs, state=state, environment=docs["dependencies"]["expected_environment"])
     old = {}
-    if fold == 3:
+    inner = docs["config"]["inner_trees"]
+    require((inner and req["resegment"] == len(job["frames"])) or
+            (not inner and fold == 3 and req["resegment"] == 0), "Wrong execution route")
+    if not inner:
         old = {key(r): original(ix, r, qc[key(r)]) for r in ix["entries"]}
     if folder.exists():
         checked(folder/"state.json", config_digest(state))
@@ -97,9 +100,9 @@ def run(args, docs, frozen, ix, qc):
     slot(remaining)
     data = base.parent/"data"
     rows, models = preflight(base, data, base/"local/a1-deps", job, frozen)
-    if fold == 2:
-        split = frozen["folds"][1]
-        split["support"] = [k for k in split["support"] if _tree(k.split("__")[1]) != 6]
+    if inner:
+        split = frozen["folds"][fold - 1]
+        split["support"] = [k for k in split["support"] if _tree(k.split("__")[1]) not in inner]
     else:
         masks = confirmed(args.review, job)
         for k, r in old.items():
@@ -126,8 +129,8 @@ def run(args, docs, frozen, ix, qc):
 
     for i, row in enumerate(rows, 1):
         slot(1)
-        if fold == 2:
-            checkpoint(folder, dict(row, fold=2), cfg, segment)
+        if inner:
+            checkpoint(folder, dict(row, fold=fold), cfg, segment)
         else:
             k = key(row)
             prior = old[k]
