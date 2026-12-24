@@ -1,4 +1,4 @@
-"""Private checkpoints for the F1 inner job. Invoke only through a2_inner."""
+"""F1 checkpoints. Use a2_inner or the separately authorized a2_eval84 entry."""
 import json
 import os
 from pathlib import Path
@@ -162,10 +162,18 @@ def audit(folder, rows, docs, assets):
     cfg = docs["request"]["actual_config_sha256"]
     require({p.stem for p in folder.glob("*.npz")} == {key(r) for r in rows}, "Incomplete batch")
     entries, checks = zip(*(inspect_npz(folder, r, cfg) for r in rows))
-    index = dict(schema=1, fold=1, cutoff=10, inner_trees=[9], config_sha256=cfg,
+    evaluation = docs["request"].get("role") == "eval"
+    require(all((r["role"] == "eval") == evaluation for r in rows), "Mixed frame roles")
+    index = dict(schema=1, fold=1, cutoff=10, inner_trees=[] if evaluation else [9], config_sha256=cfg,
                  config=docs["config"], weights_sha256=WEIGHT_SHA256, status="review",
                  training_allowed=False, publication_allowed=False, entries=entries,
                  **{k: docs["config"][k] for k in ("allowlist_sha256", "groups_sha256", "frozen_sha256")})
+    if evaluation:
+        index.update(role="eval", evaluation_allowed=False, normal_bank_allowed=False,
+                     scoring_allowed=False, support_allowed=False, synthetic=False)
+        for entry in entries:
+            entry.update(training_allowed=False, evaluation_allowed=False, normal_bank_allowed=False,
+                         scoring_allowed=False, support_allowed=False)
     summary = dict(frames=len(entries), cpu_readback=len(checks), status="review", ready=0,
                    npz_bytes=sum(c["bytes"] for c in checks),
                    valid_patches=sum(c["valid_patches"] for c in checks),
@@ -219,11 +227,13 @@ def run(root, args, docs, assets, frozen):
             import torch
             require(torch.cuda.device_count() == 1 and "4090 D" in torch.cuda.get_device_name(),
                     "Expected one scheduled RTX 4090 D")
-            torch.manual_seed(docs["config"]["seed"])
-            np.random.seed(docs["config"]["seed"])
+            seed = docs["dependencies"]["seed"] if req.get("role") == "eval" else docs["config"]["seed"]
+            torch.manual_seed(seed)
+            np.random.seed(seed)
             engine = Extractor(*models)
             publish(folder / "environment.json", canonical(engine.environment))
-        refs, src = references(docs["config"], frozen, row, args.data, root / "local/a1/masks", pool)
+        plan = dict(docs["config"], fold=req["fold"], cutoff=req["cutoff"])
+        refs, src = references(plan, frozen, row, args.data, root / "local/a1/masks", pool)
         require(src == identity(row, req["actual_config_sha256"])["support"], "Runtime support mismatch")
         check_slot(args.slot_end, args.quota_bytes, shutil.disk_usage(folder).free, 1)
         return process(engine, _image(checked_path(args.data, row)), refs)

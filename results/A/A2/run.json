@@ -1,5 +1,30 @@
 {
   "task": "A2",
+  "outer_f4_w10_20261224": {
+    "commit": "dd0dee1c897e5406f4d2bbad091d09bf92849be8",
+    "command": "python -m src.vision.a2_fold --fold 4 --cutoff 10 --policy ORIGINAL PIN1 --policy CANDIDATE PIN2 --data DATA --deps DEPS --approval GRANT PIN --execute",
+    "fold": 4,
+    "cutoff": 10,
+    "frames": 915,
+    "fruits": 103,
+    "support_references": 5151,
+    "cpu_readback": 915,
+    "valid_patches": 3891075,
+    "valid_range": [
+      2971,
+      4877
+    ],
+    "gpu_stage_seconds": 1968,
+    "extraction_seconds": 1966.953,
+    "post_gpu_seconds_to_readback": 54,
+    "peak_allocated_mib": 3051.12,
+    "npz_bytes": 9660587112,
+    "cache_allocated_bytes": 9666351104,
+    "qc_allocated_bytes": 21790720,
+    "manual_reviewed": 0,
+    "status": "review",
+    "training_allowed": false
+  },
   "f3_mixed_evidence": {
     "interface_revision": "e9a20d66d19747c2e1d26b973bc5f247a5f57842",
     "status": "review",
