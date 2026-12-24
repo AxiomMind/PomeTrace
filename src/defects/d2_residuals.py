@@ -119,7 +119,20 @@ def _source(source, pin, scope, synthetic, evaluation, *, inner_trees=(), mixed=
                                            inner_trees, evaluation)
         else:
             support_scope = _support_scope(scope, cfg, inner_trees, evaluation)
-    expected_policy = SUPPORT_POLICY if inner_release else "training_tree_other_fruit_through_query_week"
+    # The encoder's pinned config describes the original review run. A separate
+    # release carries its permissions. Never edit the config to fit a legacy reader.
+    fixed_inner = single_inner and cfg.get("version") == "inner405-single-v1"
+    if fixed_inner:
+        require(cfg.get("purpose") == "inner_fixed_mask_review"
+                and cfg.get("mask_source") == "frozen_final_png"
+                and type(cfg.get("fold")) is int and cfg["fold"] == 1
+                and type(cfg.get("cutoff")) is int and cfg["cutoff"] == 10
+                and cfg.get("held") == [7, 3] and all(type(t) is int for t in cfg["held"])
+                and cfg.get("inner_trees") == [9] and index.get("status") == "ready"
+                and all(index.get(k) is True for k in
+                        ("quality_accepted", "time_verified", "publication_allowed")),
+                "F1 fixed-mask features require the matching approved single-config release")
+    expected_policy = SUPPORT_POLICY if (inner_release or fixed_inner) else "training_tree_other_fruit_through_query_week"
     require(cfg.get("support_policy") == expected_policy
             and cfg.get("allowlist_sha256") == scope.allowlist_sha256
             and cfg.get("synthetic", False) is synthetic
@@ -159,7 +172,7 @@ def _source(source, pin, scope, synthetic, evaluation, *, inner_trees=(), mixed=
                     and (fit_role or row["normal_bank_allowed"] is False),
                     "行级用途未核准或与角色不符")
             check_evidence(row)
-            if inner_release:
+            if inner_release or (fixed_inner and "revision" in row):
                 require(row["evidence"]["revised"] is row["revision"],
                         "F1 revision evidence differs from the mask source")
         result[k] = row

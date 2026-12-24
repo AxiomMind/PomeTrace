@@ -103,6 +103,29 @@ class InnerSourceTests(unittest.TestCase):
                     read()
                 rows[1][name] = not rows[1][name]
 
+            cfg.update(version="inner405-single-v1", purpose="inner_fixed_mask_review",
+                       mask_source="frozen_final_png", fold=1, cutoff=10, held=[7, 3],
+                       inner_trees=[9], support_policy=SUPPORT_POLICY)
+            scope = replace(scope, config=fingerprint(cfg))
+            data.update(config_sha256=scope.config, status="ready", quality_accepted=True,
+                        publication_allowed=True, time_verified=True)
+            rows = list(_frames(root, scope.config, rows[0]["support"],
+                                [(f,w,"train") for f,w in sorted(scope.permitted)], fold=1))
+            data["entries"] = rows
+            release_fixture(data, scope)
+            rows[1].update(training_allowed=False, validation_allowed=True, normal_bank_allowed=False)
+            self.assertEqual(read()["npz_verified"], 2)
+            for field in ("quality_accepted", "publication_allowed", "time_verified"):
+                data[field] = False
+                with self.assertRaises(ValueError):
+                    read()
+                data[field] = True
+            cfg["mask_source"] = "unverified"
+            scope = replace(scope, config=fingerprint(cfg))
+            data["config_sha256"] = scope.config
+            with self.assertRaisesRegex(ValueError, "fixed-mask"):
+                read()
+
     def test_release_keeps_validation_out_of_fit_and_bank(self):
         with TemporaryDirectory() as d:
             root = Path(d).resolve()
