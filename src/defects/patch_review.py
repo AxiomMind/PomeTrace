@@ -8,7 +8,7 @@ import numpy as np
 
 from .bridge import _read_verified
 from .d2_release import check_withheld_source, retained_keys
-from .d2_residuals import _source, at_origin
+from .d2_residuals import _frame_scope, _mixed_pin, _source, at_origin
 from .refit import BANK_SEED
 from .subspace import parse_json, require, valid_sha, week_number
 
@@ -79,7 +79,7 @@ def _map_svg(xy, values, selected, caption, notice):
 
 
 def export_patch_review(*, source, index_sha256, scope, residuals, audit_sha256,
-                        fruit_id, week, origin, out, top_k=12, evaluation_keys=frozenset()):
+                        fruit_id, week, origin, out, top_k=12, evaluation_keys=frozenset(), mixed=None):
     """Use a verified W10 scope, separate A2 index and B2 audit pins and a new private folder.
 
     Only a development query is accepted. evaluation_keys may identify authorized
@@ -109,7 +109,9 @@ def export_patch_review(*, source, index_sha256, scope, residuals, audit_sha256,
         kept = retained_keys(scope, audit["development_filter"])
         require((fruit_id, week) in kept, "不能复核暂扣果")
     entries = _source(source, index_sha256, scope, synthetic, evaluation_keys,
-                      inner_trees=audit.get("inner_trees", ()))
+                      inner_trees=audit.get("inner_trees", ()), mixed=mixed)
+    if mixed is not None:
+        require(audit.get("mixed_sha256") == _mixed_pin(mixed), "残差与逐帧配置登记不符")
     if "development_filter" in audit:
         check_withheld_source(entries, set(audit["development_filter"]["withheld_fruits"]))
     row = entries.get((fruit_id, week))
@@ -117,7 +119,7 @@ def export_patch_review(*, source, index_sha256, scope, residuals, audit_sha256,
     name = window + "/" + row["path"]
     pin = files.get(name)
     raw = _checked(residuals / name, pin)
-    _, xy = _read_verified(source, row, scope)
+    _, xy = _read_verified(source, row, _frame_scope(scope, row, mixed))
     key = f"{week}__{fruit_id}"
     meta = dict(key=key, origin=window, fold=scope.fold, a2_sha256=row["sha256"])
     values = _aligned(raw, xy, meta, origin-2)

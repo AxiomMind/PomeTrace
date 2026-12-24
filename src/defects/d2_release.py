@@ -54,11 +54,12 @@ def check_evidence(row):
             "有效图块数无效")
 
 
-def check_release(index, scope, entries):
+def check_release(index, scope, entries, *, mixed=False):
     """An independent index pin binds both the admitted records and the exclusions."""
     audit = index.get("provenance")
     roles = {row["role"] for row in entries.values()}
-    require(index.get("purpose") == "d2_visual_source" and index.get("synthetic") is False
+    purpose = "mixed_release_v1" if mixed else "d2_visual_source"
+    require(index.get("purpose") == purpose and index.get("synthetic") is False
             and index.get("scoring_allowed") is False
             and isinstance(index.get("version"), str) and re.fullmatch(r"release-[a-zA-Z0-9_-]+", index["version"])
             and index.get("frozen_sha256") == scope.frozen_sha256

@@ -94,3 +94,9 @@ plan = preview_dependencies(scope, ledger, expected_ledger_sha256, windows, norm
 `make_manifest` 依据作业表和前后掩膜核定每帧来源。原字节必须沿用原特征、掩膜、质检统计和旧配置，重编码必须匹配确认掩膜、新特征和新配置。两条路径均保留原始图像摘要、逐帧质检指纹、支持顺序及支持资产指纹。未知字段改变配置、跨折、错角色、未来支持、用途越权或重复键均会被拦截。单帧抽查用 `read_review_frame(root, scope, ledger, expected_ledger_sha256, (fruit_id, week))`。完整回读只逐帧校验特征、有效格和坐标，不复制特征集。
 
 `windows` 使用果号和整数起点。正常候选键用果号及周次字符串。内层规划的 176 个键独立提供，不能用外层摘要补缺。调用方先核对锁定的 H38 清单和组成员摘要，按树排除、内层树和起点减二规则重算。组摘要只纳入本组成员，窗口另绑定有序三周历史。总摘要还覆盖整份版本清单。所有明细和输出保持私有，预检中的内层摘要只用于推演版本变化。
+
+### D2 的 F3 外层正式接口
+
+沿用 D2 `e9a20d6` 的 `mixed_configs`。A 独立发布合格的 `index.json` 后，将 D 的 `folds["3"].mixed` 同一份登记信息传给建库计划的 `mixed`、`inspect_release` 和 `export_residuals`。仅限第三折外层，正常库内层隔离检查照常执行。登记含 `review_sha256`、`configs` 和独立的 `approved`。导出后把 `audit.json` 的文件摘要作为 `b2_audit_sha256` 交 D，勿把输出摘要反写进原计划。
+
+源目录须有 `source.json`、`review.json`、单独发布的索引、逐帧掩膜及 NPZ。按来源选择内嵌配置，组版本绑定登记信息与逐帧依赖。仅有候选包、未核准、内层配置或缺少时序和质检证据时禁止正式导出。

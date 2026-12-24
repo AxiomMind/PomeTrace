@@ -6,7 +6,7 @@ from pathlib import Path
 from .bank_versions import bank_versions
 from .bridge import _read_verified
 from .d2_release import check_inner_support, check_withheld_source, retained_keys
-from .d2_residuals import _source, at_origin
+from .d2_residuals import _frame_scope, _mixed_pin, _source, at_origin
 from .refit import BANK_SEED, _checked, _normal_masks, _quality_patches
 from .subspace import NormalFrame, fingerprint, fit_normal, parse_json, require, tree, valid_sha, week_number
 
@@ -85,7 +85,8 @@ def _prepare(*, source, scope, plan_file, plan_sha256, labels_file):
     require(isinstance(inner, list) and len(inner) == len(set(inner)), "Invalid inner trees")
     groups = bank_groups(development, windows, masks, inner_trees=inner, evaluation_keys=evaluation)
     source = Path(source)
-    entries = _source(source, pin, scope, False, evaluation, inner_trees=inner)
+    mixed = plan.get("mixed")
+    entries = _source(source, pin, scope, False, evaluation, inner_trees=inner, mixed=mixed)
     if "development_filter" in plan:
         check_withheld_source(entries, set(plan["development_filter"]["withheld_fruits"]))
     required = {(f, f"week_{w:02d}") for f, t in windows for w in range(t - 2, t + 1)}
@@ -95,14 +96,14 @@ def _prepare(*, source, scope, plan_file, plan_sha256, labels_file):
     check_inner_support(entries, required, inner)
     require(all(entries[k].get("normal_bank_allowed") is True for k in fitting),
             "A2 frame not authorized for normal bank")
-    # The release reader checks the global configuration. Never silently reinterpret
-    # an entry explicitly carrying another version under that global configuration.
-    require(all(row.get("config_sha256", scope.config) == scope.config for row in entries.values()),
-            "Per-frame configuration differs from released source")
+    for row in entries.values():
+        _frame_scope(scope, row, mixed)
     frame_pins = {k: fingerprint(entries[k]) for k in required}
     context = fingerprint(dict(config=scope.config, scope=scope.allowlist_sha256,
                                inner=sorted(inner), held=sorted(scope.held), seed=seed,
                                selection=plan.get("development_filter"), labels=plan["labels_sha256"]))
+    if mixed is not None:
+        context = fingerprint([context, _mixed_pin(mixed)])
     versions = bank_versions(groups, frame_pins, fold=scope.fold, context_sha256=context)
     # The approved plan already pins the source and labels. A separately compared
     # dependency digest can additionally pin the derived groups and histories.
@@ -143,7 +144,7 @@ def build_banks(*, source, scope, plan_file, plan_sha256, labels_file, cache_mib
                 if not remaining[k]:
                     available += cached.pop(k).nbytes
             else:
-                x, _ = _read_verified(source, entries[k], scope)
+                x, _ = _read_verified(source, entries[k], _frame_scope(scope, entries[k], plan.get("mixed")))
                 x = _quality_patches(x, masks[k])
                 if remaining[k] and x.nbytes <= available:
                     # A view might keep its much larger parent allocation alive.
@@ -160,6 +161,8 @@ def build_banks(*, source, scope, plan_file, plan_sha256, labels_file, cache_mib
                           bank_versions_sha256=versions["bank_versions_sha256"],
                           group_version_sha256=group_pins[t, q],
                           windows_sha256=windows_pin, residual_export_allowed=plan["residual_export_allowed"])
+        if plan.get("mixed") is not None:
+            bank.audit["mixed_sha256"] = _mixed_pin(plan["mixed"])
         if "development_filter" in plan:
             bank.audit["development_filter"] = plan["development_filter"]
         for fid in queries:

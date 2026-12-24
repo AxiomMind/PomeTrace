@@ -14,7 +14,8 @@ import numpy as np
 from .bridge import _check_source, _check_versions, _read_verified, d2_frame
 from .d2_release import (check_evidence, check_inner_support, check_release,
                          check_withheld_source, retained_keys)
-from .refit import BANK_SEED
+from .refit import BANK_SEED, _checked
+from src.forecast.d2_mixed import mixed_configs
 from .subspace import fingerprint, parse_json, require, tree, valid_sha, week_number
 
 
@@ -50,7 +51,23 @@ def _support_scope(scope, cfg, inner_trees, evaluation):
     return replace(scope, support=roster)
 
 
-def _source(source, pin, scope, synthetic, evaluation, *, inner_trees=()):
+def _mixed_pin(mixed):
+    # b2_audit_sha256 is supplied to D after export and cannot be part of its own inputs.
+    return fingerprint({key: mixed[key] for key in ("review_sha256", "configs", "approved")})
+
+
+def _frame_scope(scope, row, mixed):
+    """Only select a registered per-frame digest after _source has reconciled both indexes."""
+    if mixed is None:
+        require(row.get("config_sha256", scope.config) == scope.config,
+                "Per-frame configuration differs from released source")
+        return scope
+    config = mixed["configs"][row["origin"]]
+    require(row["config_sha256"] == config, "Unregistered frame configuration")
+    return replace(scope, config=config)
+
+
+def _source(source, pin, scope, synthetic, evaluation, *, inner_trees=(), mixed=None):
     path = source / "index.json"
     require(path.resolve() == path.absolute() and path.is_file(), "源索引缺失或重定向")
     raw = path.read_bytes()
@@ -58,7 +75,23 @@ def _source(source, pin, scope, synthetic, evaluation, *, inner_trees=()):
     index = parse_json(raw)
     _check_versions(index, scope)
     cfg = index["config"]
-    support_scope = _support_scope(scope, cfg, inner_trees, evaluation)
+    if mixed is not None:
+        require(isinstance(mixed, dict) and scope.fold == 3 and scope.held == {8, 2}
+                and not inner_trees and mixed.get("approved") is (not synthetic)
+                and not index.get("inner_trees") and cfg.get("inner_trees") == [],
+                "Mixed configuration requires a separately approved F3 outer release")
+        review = parse_json(_checked(source / "review.json", mixed.get("review_sha256")))
+        parent = parse_json(_checked(source / "source.json", review.get("source_index_sha256")))
+        try:
+            configs = mixed_configs(index, review, parent, mixed, [8, 2], not synthetic)
+        except (KeyError, AttributeError, TypeError) as exc:
+            raise ValueError("Malformed F3 provenance") from exc
+        support_scope = scope
+    else:
+        require(index.get("purpose") != "mixed_release_v1" and "source_config_sha256" not in index
+                and index.get("status") != "review" and index.get("time_verified") is not False,
+                "Review or missing mixed registry")
+        support_scope = _support_scope(scope, cfg, inner_trees, evaluation)
     require(cfg.get("support_policy") == "training_tree_other_fruit_through_query_week"
             and cfg.get("allowlist_sha256") == scope.allowlist_sha256
             and cfg.get("synthetic", False) is synthetic
@@ -78,6 +111,13 @@ def _source(source, pin, scope, synthetic, evaluation, *, inner_trees=()):
             scope.check(f, w)
             role = "train"
         _check_source(row, support_scope, role)
+        if mixed is not None:
+            require(configs[row["key"]] == row["config_sha256"], "Conflicting F3 registry")
+            _checked(source / "masks" / (row["key"] + ".png"), row["mask_sha256"])
+        else:
+            require("source_config_sha256" not in row and row.get("time_verified") is not False
+                    and row.get("config_sha256", scope.config) == scope.config,
+                    "Missing configuration registry or unverified frame time")
         if not synthetic:
             require(row.get("training_allowed") is (role == "train")
                     and row.get("evaluation_allowed") is (role == "eval")
@@ -88,12 +128,12 @@ def _source(source, pin, scope, synthetic, evaluation, *, inner_trees=()):
             check_evidence(row)
         result[k] = row
     if not synthetic:
-        check_release(index, scope, result)
+        check_release(index, scope, result, mixed=mixed is not None)
     return result
 
 
 def inspect_release(*, source, index_sha256, scope, evaluation_keys=frozenset(),
-                    inner_trees=(), read_arrays=False):
+                    inner_trees=(), read_arrays=False, mixed=None):
     """Read-only A2 fold intake. Never loads labels, fits a bank or emits a grant."""
     root = Path(source)
     require(type(read_arrays) is bool and at_origin(scope, 10) == scope and valid_sha(index_sha256)
@@ -102,7 +142,7 @@ def inspect_release(*, source, index_sha256, scope, evaluation_keys=frozenset(),
     inner = tuple(inner_trees)
     require(all(type(i) is int and 1 <= i <= 10 and i not in scope.held for i in inner)
             and len(inner) == len(set(inner)), "内层验证树无效")
-    rows = _source(root, index_sha256, scope, False, evaluation_keys, inner_trees=inner)
+    rows = _source(root, index_sha256, scope, False, evaluation_keys, inner_trees=inner, mixed=mixed)
     require({k for k, r in rows.items() if r["role"] == "eval"} == evaluation_keys,
             "发布的留出历史与核准键不一致")
     conflicts = sum(any(tree(r["fruit_id"]) in inner for r in row["support"]) for row in rows.values())
@@ -112,7 +152,7 @@ def inspect_release(*, source, index_sha256, scope, evaluation_keys=frozenset(),
         require({p.name for p in root.glob("*.npz")} == {row["path"] for row in rows.values()},
                 "发布目录中有多余或缺失的特征")
         for row in rows.values():
-            vectors, _ = _read_verified(root, row, scope)
+            vectors, _ = _read_verified(root, row, _frame_scope(scope, row, mixed))
             valid += len(vectors)
             verified += 1
             del vectors
@@ -187,7 +227,7 @@ def _plan(scope, entries, banks, windows, synthetic, index_sha256):
 
 
 def export_residuals(*, source, index_sha256, scope, windows, banks, version, out,
-                     evaluation_keys=frozenset()):
+                     evaluation_keys=frozenset(), mixed=None):
     """Assemble one fold's b2/ in a new directory. Does not issue a training manifest."""
     source, out = Path(source), Path(out)
     require(isinstance(version, str) and version.strip() and version != "synthetic" and valid_sha(index_sha256)
@@ -200,8 +240,14 @@ def export_residuals(*, source, index_sha256, scope, windows, banks, version, ou
     require(banks, "没有对应正常库")
     first = next(iter(banks.values())).audit
     inner = first.get("inner_trees", ())
-    entries = _source(source, index_sha256, scope, synthetic, evaluation_keys, inner_trees=inner)
+    entries = _source(source, index_sha256, scope, synthetic, evaluation_keys, inner_trees=inner, mixed=mixed)
     requests, seed = _plan(scope, entries, banks, windows, synthetic, index_sha256)
+    if mixed is not None and not synthetic:
+        require(valid_sha(first.get("bank_versions_sha256"))
+                and all(b.audit.get("mixed_sha256") == _mixed_pin(mixed)
+                        and b.audit.get("bank_versions_sha256") == first["bank_versions_sha256"]
+                        and valid_sha(b.audit.get("group_version_sha256")) for b in banks.values()),
+                "Mixed bank dependencies differ from the A2 release")
     files, audits = {}, {}
     out.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=out.parent) as tmp:
@@ -215,7 +261,7 @@ def export_residuals(*, source, index_sha256, scope, windows, banks, version, ou
             for i in range(t-2, t+1):
                 w = f"week_{i:02d}"
                 row = entries[f, w]
-                x, xy = _read_verified(source, row, scope)
+                x, xy = _read_verified(source, row, _frame_scope(scope, row, mixed))
                 result = d2_frame(x, xy, fruit_id=f, week=w, scope=query, space=bank, version=version,
                                   support_max_week=max(week_number(r["week"]) for r in row["support"]),
                                   evaluation_keys=evaluation_keys if row["role"] == "eval" else None)
@@ -234,6 +280,10 @@ def export_residuals(*, source, index_sha256, scope, windows, banks, version, ou
         note = dict(version=version, fold=scope.fold, seed=seed, synthetic=synthetic,
                     index_sha256=index_sha256, b2_sha256=sha256(raw).hexdigest(),
                     windows=len(requests), frames=len(files), bank_sha256=audits)
+        if mixed is not None:
+            note["mixed_sha256"] = _mixed_pin(mixed)
+            if not synthetic:
+                note["bank_versions_sha256"] = first["bank_versions_sha256"]
         if "development_filter" in first:
             note["development_filter"] = first["development_filter"]
         if inner:
