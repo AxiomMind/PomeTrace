@@ -89,6 +89,17 @@ def _refit_scope(scope, plan):
     return replace(scope, permitted=retained_keys(scope, plan["development_filter"]))
 
 
+def _supervision_pins(plan, scope, *, receipt=False):
+    """D2/D3 consume the post-hold label panel, including fruit without a full window."""
+    pins = dict(training_fruits=sorted({f for f, _ in scope.permitted}),
+                training_keys_sha256=fingerprint(sorted(scope.permitted)),
+                train_sha256=plan["labels_sha256"])
+    for name, value in pins.items():
+        if receipt or name in plan:
+            require(plan.get(name) == value, f"Incorrect D3 supervision field: {name}")
+    return pins
+
+
 def _check_windows_pin(plan, development):
     if "development_filter" in plan:
         require(fingerprint(sorted(development)) == plan.get("refit_windows_sha256"),
@@ -298,6 +309,7 @@ def export_refit(*, protocol, source, out, plan_sha256):
             "Refusing existing or redirected destination")
     plan, scope, files, raw = _plan(protocol, source, out, plan_sha256)
     scope = _refit_scope(scope, plan)
+    supervision = _supervision_pins(plan, scope)
     train, targets = _windows(files, scope)
     _check_windows_pin(plan, train)
     normal = _normal_masks(raw["train.jsonl"], scope, plan["training_allowed"])
@@ -309,7 +321,7 @@ def export_refit(*, protocol, source, out, plan_sha256):
         audit = _generate(stage, source, scope, plan, entries, normal, train + targets)
         for name, data in raw.items():
             (stage / name).write_bytes(data)
-        meta = dict(plan, plan_sha256=plan_sha256, refit_audit_sha256=audit,
+        meta = dict(plan, **supervision, plan_sha256=plan_sha256, refit_audit_sha256=audit,
                     refit_windows=len(train), prediction_windows=len(targets))
         _write(stage / "manifest.json", meta)
         require(not out.exists() and not out.is_symlink(), "Output appeared during export")

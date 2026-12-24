@@ -13,7 +13,7 @@ from src.defects.refit import (APPROVALS, _check_sampling, _check_use, _normal_k
                                export_refit, _windows)
 from src.defects.refit_fixture import make_fixture
 from src.defects.subspace import Scope, fingerprint, tree
-from src.defects.verify_refit import _audit_groups, verify_refit
+from src.defects.verify_refit import _audit_groups, _verify_supervision, verify_refit
 
 
 def read(p):
@@ -74,6 +74,47 @@ class RefitTests(unittest.TestCase):
                            dict(development_filter=dict(meta["development_filter"], keys_sha256="0"*64))):
                 with self.subTest(change=change), self.assertRaises(ValueError):
                     verify_refit(dest, write(path, dict(meta, **change)))
+
+    def test_post_hold_d3_fields_are_required_on_readback(self):
+        with TemporaryDirectory() as folder:
+            kw = make_fixture(Path(folder).resolve(), bank_seed=29, with_hold=True)
+            meta = export_refit(**kw)
+            dest = kw["out"]
+            path = dest / "manifest.json"
+            data = (dest / "train.jsonl").read_bytes()
+            labels = [json.loads(line) for line in data.splitlines()]
+            keys = sorted((r["fruit_id"], r["week"]) for r in labels)
+            self.assertEqual(meta["training_fruits"], ["1_201", "2_201", "5_101"])
+            self.assertEqual(meta["train_sha256"], sha256(data).hexdigest())
+            self.assertEqual(meta["training_keys_sha256"], fingerprint(keys))
+            for name, bad in (("training_fruits", meta["training_fruits"] + ["3_101"]),
+                              ("training_keys_sha256", meta["refit_windows_sha256"]),
+                              ("train_sha256", "f" * 64)):
+                for omit in (True, False):
+                    changed = dict(meta)
+                    if omit:
+                        del changed[name]
+                    else:
+                        changed[name] = bad
+                    with self.subTest(field=name, missing=omit), self.assertRaises(ValueError):
+                        verify_refit(dest, write(path, changed))
+
+    def test_only_ungrouped_legacy_simulation_can_omit_all_d3_fields(self):
+        _, scope, _, _ = _plan(self.protocol, self.src, self.out, self.kw["plan_sha256"])
+        _verify_supervision(self.plan, scope, legacy=True)
+        with self.assertRaisesRegex(ValueError, "supervision"):
+            _verify_supervision(self.plan, scope, legacy=False)
+        for name in ("train_sha256", "training_fruits", "training_keys_sha256"):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "supervision"):
+                _verify_supervision(dict(self.plan, **{name: None}), scope, legacy=True)
+
+    def test_plan_with_conflicting_d3_fields_fails_before_arrays(self):
+        for name, value in (("training_fruits", []), ("training_keys_sha256", "0" * 64),
+                            ("train_sha256", "a" * 64)):
+            with self.subTest(field=name):
+                self.plan[name] = value
+                self.reject_before_loading()
+                del self.plan[name]
 
     def test_refit_hold_rejects_missing_or_bad_pin_before_loading(self):
         self.plan["development_filter"] = dict(withheld_fruits=["3_101"], keys_sha256="a"*64)
@@ -409,7 +450,7 @@ class RefitTests(unittest.TestCase):
             self.assertEqual(z["patch"].shape, (3, 1024))
         verify_refit(self.out, sha256((self.out / "manifest.json").read_bytes()).hexdigest())
         query["excluded_patches"] = [0]
-        meta["labels_sha256"] = write(self.out / "train.jsonl", rows)
+        meta["train_sha256"] = meta["labels_sha256"] = write(self.out / "train.jsonl", rows)
         with self.assertRaisesRegex(ValueError, "Unbound source"):
             verify_refit(self.out, write(self.out / "manifest.json", meta))
 
@@ -421,6 +462,23 @@ class RefitTests(unittest.TestCase):
         meta["refit_audit_sha256"] = write(self.out / "refit_audit.json", audit)
         with self.assertRaisesRegex(ValueError, "source permission"):
             verify_refit(self.out, write(self.out / "manifest.json", meta))
+
+    def test_support_week_must_be_a_causal_integer_scalar_even_after_rehash(self):
+        meta = export_refit(**self.kw)
+        audit = read(self.out / "refit_audit.json")
+        name = next(k for k in audit["frames"] if k.endswith("__week_08.npz"))
+        path = self.out / name
+        with np.load(path, allow_pickle=False) as z:
+            arrays = dict(z)
+        del arrays["support_max_week"]
+        for bad in (None, True, 1.0, [1], 0, 9):
+            with self.subTest(week=bad):
+                frame = arrays if bad is None else dict(arrays, support_max_week=bad)
+                np.savez(path, **frame)
+                audit["frames"][name]["sha256"] = sha256(path.read_bytes()).hexdigest()
+                meta["refit_audit_sha256"] = write(self.out / "refit_audit.json", audit)
+                with self.assertRaisesRegex(ValueError, "support week"):
+                    verify_refit(self.out, write(self.out / "manifest.json", meta))
 
     def test_reject_rehashed_inference_npz_training_flag(self):
         meta = export_refit(**self.kw)

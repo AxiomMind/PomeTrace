@@ -7,7 +7,8 @@ import re
 import numpy as np
 
 from .refit import (APPROVALS, BANK_GROUPING, _checked, _check_sampling, _check_use,
-                    _check_windows_pin, _exclusions_pin, _groups, _normal_masks, _refit_scope, _week)
+                    _check_windows_pin, _exclusions_pin, _groups, _normal_masks, _refit_scope,
+                    _supervision_pins, _week)
 from .subspace import Scope, fingerprint, parse_json, require, tree, valid_sha, week_number
 
 
@@ -74,6 +75,14 @@ def _verify_sampling(members, sources, normal, meta, record):
     require(record["selection_sha256"] == fingerprint(indices), "Sampling digest mismatch")
 
 
+def _verify_supervision(meta, scope, *, legacy):
+    # Only the original ungrouped synthetic archive predates all three fields.
+    fields = {"training_fruits", "training_keys_sha256", "train_sha256"}
+    if legacy and fields.isdisjoint(meta):
+        return
+    _supervision_pins(meta, scope, receipt=True)
+
+
 def verify_refit(root, manifest_sha256):
     root = Path(root)
     meta = parse_json(_checked(root / "manifest.json", manifest_sha256))
@@ -107,6 +116,7 @@ def verify_refit(root, manifest_sha256):
     # Prior synthetic bundles had no permissions or per-patch quality overrides.
     legacy = (not real and "grouping" not in audit and "sources" not in audit and not any(normal.values())
               and all("exclusions_sha256" not in info["audit"] for info in banks.values()))
+    _verify_supervision(meta, scope, legacy=legacy)
     sources = {} if legacy else _grants(audit.get("sources", []), real, windows, targets, normal)
     groups = _audit_groups(windows, audit, real)
     require(len(banks) == len(groups), "Missing or extra query-tree bank")
@@ -154,6 +164,10 @@ def verify_refit(root, manifest_sha256):
                         and (legacy or sources[f, w]["sha256"] == entry["source_sha256"]),
                         "Invalid role, bank or source")
                 with np.load(BytesIO(_checked(root / key, entry["sha256"])), allow_pickle=False) as z:
+                    support_week = z.get("support_max_week")
+                    require(support_week is not None and support_week.shape == ()
+                            and support_week.dtype.kind in "iu" and 1 <= support_week.item() <= i,
+                            "Invalid support week for joint frame")
                     flags = dict(role=entry["role"], bank_sha256=bank, fruit_id=f, week=w,
                                  origin=_week(t), held_fold=0, version=meta["version"],
                                  normal_max_week=a["normal_max_week"], config_sha256=scope.config,

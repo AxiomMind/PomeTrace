@@ -1,6 +1,7 @@
 """CPU-only, temporary synthetic round trip through a trusted D3 source tree."""
 import argparse
 from contextlib import contextmanager
+from hashlib import sha256
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -10,7 +11,6 @@ import numpy as np
 
 from .subspace import require
 from .verify_refit import verify_refit
-from hashlib import sha256
 
 
 @contextmanager
@@ -35,9 +35,10 @@ def receiver(tree):
         sys.dont_write_bytecode = bytecode
 
 
-def check_batch(d3, load_frame, root, version, rows, *, model_seed=17):
+def check_batch(d3, load_frame, root, version, rows, *, pins, model_seed=17):
     met = np.arange(len(rows) * 12, dtype=np.float32).reshape(-1, 3, 4)
-    windows = d3.Windows(rows, met, 0, model_seed, "full", root=root, version=version)
+    windows = d3.Windows(rows, met, 0, model_seed, "full", root=root, version=version,
+                         frame_pins=pins)
     inputs, labels = windows.batch(list(range(len(rows))), "cpu")
     require(labels is None and inputs["observed"].all().item(), "missing history or unexpected labels")
     np.testing.assert_array_equal(inputs["met"].numpy(), met)
@@ -49,7 +50,7 @@ def check_batch(d3, load_frame, root, version, rows, *, model_seed=17):
         for j, (fid, w) in enumerate(d3.history_keys(row)):
             path = root / "fold_0" / origin / f"{fid}__{w}.npz"
             files.add(path)
-            frame = load_frame(root, 0, origin, fid, w, True, version)
+            frame = load_frame(root, 0, origin, fid, w, True, version, frame_pins=pins)
             with np.load(path, allow_pickle=False) as z:
                 expected = dict(held_fold=0, origin=origin, fruit_id=fid, week=w, version=version)
                 require(all(z[k].item() == v for k, v in expected.items()), "wrong frame identity")
@@ -70,6 +71,16 @@ def readback(d3, load_frame, root, protocol):
     meta = verify_refit(root, sha256(original).hexdigest())
     require(meta["refit_approved"] is meta["training_allowed"] is False
             and meta["synthetic_bank"] is True, "fixture must stay unapproved and synthetic")
+    from src.forecast.d2_data import read_labels
+    from src.forecast.d2_scope import _eligible, key_digest
+    label_path = root / "train.jsonl"
+    stages, scratches = read_labels(label_path)
+    kept = set(stages)
+    require(kept == set(scratches), "D3 label columns disagree")
+    require(meta["training_keys_sha256"] == key_digest(kept)
+            and meta["training_fruits"] == sorted({f for f, _ in kept})
+            and meta["train_sha256"] == sha256(label_path.read_bytes()).hexdigest(),
+            "D3 supervision disagrees with synthetic labels")
     rows = d3.read_rows(protocol / "train_joint.jsonl")
     keys = d3.read_rows(protocol / "targets_11_14.jsonl")
     ids = sorted({r["fruit_id"] for r in keys})
@@ -79,21 +90,27 @@ def readback(d3, load_frame, root, protocol):
     target = [dict(fruit_id=f, origin=d3.week(10), history=[d3.week(t) for t in (8, 9, 10)])
               for f in ids]
     with np.testing.assert_raises(ValueError):
+        d3.training_labels(root)
+    with np.testing.assert_raises(ValueError):
         d3.approved_rows(root, rows, training=True)
     with np.testing.assert_raises(ValueError):
         d3.check_refit_cache(root, meta, rows, target)
     # In-memory copy for the layout check only. Never pass this to a training API.
     probe = dict(meta, refit_approved=True)
     if "development_filter" in meta:
-        # Exercise D3's selector and reader separately. Its approval path still needs
-        # the same development subset, without changing any on-disk permission.
-        from src.forecast.d2_scope import _eligible
+        # The unfiltered rows must not match a held-out delivery.
         with np.testing.assert_raises(ValueError):
             d3.check_refit_cache(root, probe, rows, target)
-        kept = {(r["fruit_id"], r["week"]) for r in d3.read_rows(root / "train.jsonl")}
-        rows = _eligible(rows, kept, training=True)
-        require(len(rows) == meta["refit_windows"], "filtered D3 cohort differs")
-    d3.check_refit_cache(root, probe, rows, target)
+    rows = _eligible(rows, kept, training=True)
+    require(len(rows) == meta["refit_windows"], "filtered D3 cohort differs")
+    pins = d3.check_refit_cache(root, probe, rows, target)
+    require(isinstance(pins, dict) and len(pins) == 3 * (len(rows) + len(target)),
+            "D3 must return one digest per joint frame (tested with a446894)")
+    # Reader must reject an incorrect pin even after the initial audit succeeded.
+    path = f"fold_0/week_10/{ids[0]}__week_08.npz"
+    with np.testing.assert_raises(ValueError):
+        load_frame(root, 0, "week_10", ids[0], "week_08", True, meta["version"],
+                   frame_pins={**pins, path: "0" * 64})
     with np.testing.assert_raises(ValueError):
         d3.check_refit_cache(root, probe, rows + target[:1], target)
     version = meta["version"]
@@ -101,8 +118,8 @@ def readback(d3, load_frame, root, protocol):
         load_frame(root, 0, "week_10", ids[0], "week_08", False, version)
     # The same joint files must work across all model seeds without refitting the bank.
     for seed in (17, 29, 43):
-        train_files = check_batch(d3, load_frame, root, version, rows, model_seed=seed)
-        target_files = check_batch(d3, load_frame, root, version, target, model_seed=seed)
+        train_files = check_batch(d3, load_frame, root, version, rows, pins=pins, model_seed=seed)
+        target_files = check_batch(d3, load_frame, root, version, target, pins=pins, model_seed=seed)
         require(len(target_files) == 51 and not set(ids).intersection(r["fruit_id"] for r in rows)
                 and train_files | target_files == set((root / "fold_0").rglob("*.npz")),
                 "target leakage or unexpected frames")
