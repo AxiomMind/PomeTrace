@@ -170,8 +170,12 @@ def scratch_sha256(table):
 def scratch_receipt(data, table):
     """Task 1's three columns alone do not encode the A3 scratch decisions."""
     if data.get("approved") is True:
-        require(all(r.get("approved", True) is True and r.get("synthetic", False) is False
-                    for r in table.values()), "批准件含未核准或模拟划痕行")
+        # Legacy receipts may omit flags, but explicit restrictions apply at each level.
+        for record in (data, *table.values(), *data.get("recovered", [])):
+            require(record.get("synthetic", False) is False
+                    and all(record.get(k, True) is True
+                            for k in ("approved", "reviewed", "delivery_allowed")),
+                    "交付件包含未核准、未复核、模拟或禁止交付的记录")
     pin = scratch_sha256(table)
     supplied = "a3_scratch_sha256" in data
     if supplied:

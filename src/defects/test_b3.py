@@ -186,6 +186,11 @@ class B3(unittest.TestCase):
                 self.assertFalse((root / "final").exists())
                 return
 
+            for bad in (dict(delivery_allowed=False), dict(reviewed=False),
+                        dict(rows=[dict(rows[0], delivery_allowed=False), *rows[1:]]),
+                        dict(rows=[dict(rows[0], reviewed=False), *rows[1:]])):
+                with self.assertRaisesRegex(ValueError, "禁止交付"):
+                    execute(**bad)
             for bad in (dict(approved=False), dict(synthetic=True), dict(purpose="evaluation"),
                         dict(result1_sha256="x"), dict(protocol_sha256="wrong"), dict(pin="0"*64)):
                 with self.subTest(change=bad), self.assertRaises(ValueError):

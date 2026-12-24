@@ -398,6 +398,23 @@ class Synthetic(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.compare([self.a[0][:2]+("待定",)] + self.a[1:], self.b)
 
+    def test_formal_handoff_honors_explicit_delivery_limits(self):
+        self.compare(self.a, self.b, approved=True)
+        for name in ("delivery_allowed", "reviewed"):
+            for value in (False, 0, 1, None, "yes"):
+                bad = {name: value}
+                with self.subTest(name=name, value=value, source="manifest"), self.assertRaises(ValueError):
+                    self.compare(self.a, self.b, approved=True, **bad)
+                with self.subTest(name=name, value=value, source="decision"), self.assertRaises(ValueError):
+                    self.compare(self.a, self.b, approved=True, rows=[dict(self.t[0], **bad), *self.t[1:]])
+
+    def test_explicitly_denied_recovery_is_not_included(self):
+        more = self.a + [(EXTRA["week"], EXTRA["fruit_id"], p.b3.STAGES[1])]
+        with self.assertRaisesRegex(ValueError, "禁止交付"):
+            self.compare(more, self.b + [more[-1][:2]], approved=True,
+                         rows=self.t + [dict(EXTRA, scratch=1)], issues_sha256="c"*64,
+                         recovered=[dict(EXTRA, delivery_allowed=False)])
+
     def test_verified_recovery_only(self):
         more = self.a + [(EXTRA["week"], EXTRA["fruit_id"], p.b3.STAGES[1])]
         payload = dict(rows=self.t + [dict(EXTRA, scratch=1)], issues_sha256="c"*64)
