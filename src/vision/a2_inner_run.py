@@ -48,7 +48,14 @@ def preflight(root, data, deps, assets, frozen):
     for row in rows:
         checked_path(data, row)
     for k, item in assets["support_assets"].items():
-        checked_path(data, dict(item, path=frozen["items"][k]["path"]))
+        # Eval jobs bind identity in the frozen key, inner jobs repeat it in the row.
+        week, fid = k.split("__")
+        require(item.get("week", week) == week and item.get("fruit_id", fid) == fid,
+                "Support identity disagrees with key")
+        ref = frozen["items"][k]
+        require(all(item[field] == ref[field] for field in ("image_sha256", "mask_sha256")),
+                "Support pins disagree with frozen assets")
+        checked_path(data, dict(item, week=week, fruit_id=fid, path=ref["path"]))
         mask = root / "local/a1/masks" / (k + ".png")
         require(not mask.is_symlink() and sha256(mask) == item["mask_sha256"], "Support mask changed")
     models = (deps / "INSID3", deps / "dinov3",
