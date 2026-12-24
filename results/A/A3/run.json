@@ -696,5 +696,24 @@
       }
     }
   },
-  "limitations": "Deterministic simulated values only. No real data, training, recovery or official submission."
+  "limitations": "All metrics are simulated. Only the separate damage audit inspected real source bytes. No official output or training.",
+  "damage_audit": {
+    "reproduction_commit": "7cc8f559057b95c46ba4970f2695c62e65dbf545",
+    "scope": "existing decode failures only",
+    "inputs": 3,
+    "complete_recovery": 0,
+    "previews": 3,
+    "preview_size": [
+      176,
+      176
+    ],
+    "incomplete_rows": [
+      2768,
+      32,
+      0
+    ],
+    "excluded": 3,
+    "official_output": false,
+    "scoring": false
+  }
 }
