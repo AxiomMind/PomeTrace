@@ -54,10 +54,16 @@ def check_evidence(row):
             "有效图块数无效")
 
 
-def check_release(index, scope, entries, *, mixed=False):
+def check_release(index, scope, entries, *, mixed=False, inner_release=False):
     """An independent index pin binds both the admitted records and the exclusions."""
     audit = index.get("provenance")
-    roles = {row["role"] for row in entries.values()}
+    # The development ledger covers the full outer whitelist. Keep each actual
+    # row's fit/validation role unchanged when counting admissions and exclusions.
+    if inner_release:
+        require(mixed and scope.fold == 1 and index.get("inner_trees") == [9]
+                and {r["role"] for r in entries.values()} == {"inner_train", "inner_val"},
+                "Expected both inner development roles and no held history")
+    roles = {"train"} if inner_release else {row["role"] for row in entries.values()}
     purpose = "mixed_release_v1" if mixed else "d2_visual_source"
     require(index.get("purpose") == purpose and index.get("synthetic") is False
             and index.get("scoring_allowed") is False
@@ -71,7 +77,7 @@ def check_release(index, scope, entries, *, mixed=False):
                 ("source_sha256", "grant_sha256", "quality_sha256"))
                 and isinstance(record.get("excluded"), list) and isinstance(record.get("counts"), dict),
                 "A2 发布来源缺少核准、候选或质检摘要")
-        keys = {k for k, r in entries.items() if r["role"] == role}
+        keys = {k for k, r in entries.items() if inner_release or r["role"] == role}
         if role == "eval":
             require(len(keys) == 3 * len({f for f, _ in keys}), "留出历史窗口不完整")
         counts = Counter()

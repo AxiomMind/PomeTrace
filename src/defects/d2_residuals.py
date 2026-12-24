@@ -15,6 +15,7 @@ from .bridge import _check_source, _check_versions, _read_verified, d2_frame
 from .d2_release import (check_evidence, check_inner_support, check_release,
                          check_withheld_source, retained_keys)
 from .refit import BANK_SEED, _checked
+from .f1_inner import SUPPORT_POLICY, inner_configs
 from src.forecast.d2_mixed import mixed_configs
 from .subspace import fingerprint, parse_json, require, tree, valid_sha, week_number
 
@@ -75,24 +76,36 @@ def _source(source, pin, scope, synthetic, evaluation, *, inner_trees=(), mixed=
     index = parse_json(raw)
     _check_versions(index, scope)
     cfg = index["config"]
+    inner_release = mixed is not None and scope.fold == 1
     if mixed is not None:
-        require(isinstance(mixed, dict) and scope.fold == 3 and scope.held == {8, 2}
-                and not inner_trees and mixed.get("approved") is (not synthetic)
-                and not index.get("inner_trees") and cfg.get("inner_trees") == [],
-                "Mixed configuration requires a separately approved F3 outer release")
+        require(isinstance(mixed, dict) and mixed.get("approved") is (not synthetic),
+                "Mixed configuration requires a separately approved registry")
+        if inner_release:
+            require(scope.held == {7, 3} and tuple(inner_trees) == (9,) and not evaluation
+                    and cfg.get("inner_trees") == index.get("inner_trees") == [9],
+                    "F1 inner release is development only, with tree 9 reserved for validation")
+            support_scope = _support_scope(scope, cfg, inner_trees, evaluation)
+        else:
+            require(scope.fold == 3 and scope.held == {8, 2} and not inner_trees
+                    and not index.get("inner_trees") and cfg.get("inner_trees") == [],
+                    "Mixed configuration requires a separately approved F3 outer release")
+            support_scope = scope
         review = parse_json(_checked(source / "review.json", mixed.get("review_sha256")))
         parent = parse_json(_checked(source / "source.json", review.get("source_index_sha256")))
         try:
-            configs = mixed_configs(index, review, parent, mixed, [8, 2], not synthetic)
+            if inner_release:
+                configs = inner_configs(index, review, parent, mixed, [7, 3], not synthetic)
+            else:
+                configs = mixed_configs(index, review, parent, mixed, [8, 2], not synthetic)
         except (KeyError, AttributeError, TypeError) as exc:
-            raise ValueError("Malformed F3 provenance") from exc
-        support_scope = scope
+            raise ValueError("Malformed mixed release provenance") from exc
     else:
         require(index.get("purpose") != "mixed_release_v1" and "source_config_sha256" not in index
                 and index.get("status") != "review" and index.get("time_verified") is not False,
                 "Review or missing mixed registry")
         support_scope = _support_scope(scope, cfg, inner_trees, evaluation)
-    require(cfg.get("support_policy") == "training_tree_other_fruit_through_query_week"
+    expected_policy = SUPPORT_POLICY if inner_release else "training_tree_other_fruit_through_query_week"
+    require(cfg.get("support_policy") == expected_policy
             and cfg.get("allowlist_sha256") == scope.allowlist_sha256
             and cfg.get("synthetic", False) is synthetic
             and index.get("training_allowed") is (not synthetic), "来源、许可或联调状态不符")
@@ -110,25 +123,35 @@ def _source(source, pin, scope, synthetic, evaluation, *, inner_trees=(), mixed=
         else:
             scope.check(f, w)
             role = "train"
+            if inner_release:
+                role = "inner_val" if tree(f) == 9 else "inner_train"
         _check_source(row, support_scope, role)
         if mixed is not None:
-            require(configs[row["key"]] == row["config_sha256"], "Conflicting F3 registry")
+            require(configs[row["key"]] == row["config_sha256"], "Conflicting frame registry")
             _checked(source / "masks" / (row["key"] + ".png"), row["mask_sha256"])
         else:
             require("source_config_sha256" not in row and row.get("time_verified") is not False
                     and row.get("config_sha256", scope.config) == scope.config,
                     "Missing configuration registry or unverified frame time")
         if not synthetic:
-            require(row.get("training_allowed") is (role == "train")
+            fit_role = role in ("train", "inner_train")
+            require(row.get("training_allowed") is fit_role
+                    and (not inner_release or row.get("validation_allowed", False) is (role == "inner_val"))
                     and row.get("evaluation_allowed") is (role == "eval")
                     and row.get("scoring_allowed") is False and row.get("synthetic", False) is False
                     and type(row.get("normal_bank_allowed")) is bool
-                    and (role == "train" or row["normal_bank_allowed"] is False),
+                    and (fit_role or row["normal_bank_allowed"] is False),
                     "行级用途未核准或与角色不符")
             check_evidence(row)
+            if inner_release:
+                require(row["evidence"]["revised"] is row["revision"],
+                        "F1 revision evidence differs from the mask source")
         result[k] = row
     if not synthetic:
-        check_release(index, scope, result, mixed=mixed is not None)
+        check_release(index, scope, result, mixed=mixed is not None, inner_release=inner_release)
+        if inner_release:
+            require(index["provenance"]["train"]["source_sha256"] == mixed["review_sha256"],
+                    "F1 release refers to a different review")
     return result
 
 
@@ -158,8 +181,10 @@ def inspect_release(*, source, index_sha256, scope, evaluation_keys=frozenset(),
             del vectors
         require(sha256((root / "index.json").read_bytes()).hexdigest() == index_sha256,
                 "实读期间索引发生变化")
+    validation = sum(r["role"] == "inner_val" for r in rows.values())
     return dict(fold=scope.fold, index_sha256=index_sha256, entries=len(rows),
-                train=len(rows)-len(evaluation_keys), evaluation=len(evaluation_keys),
+                train=len(rows)-len(evaluation_keys)-validation, validation=validation,
+                evaluation=len(evaluation_keys),
                 revised=sum(row["evidence"]["revised"] for row in rows.values()),
                 inner_trees=sorted(inner), support_conflicts=conflicts,
                 npz_verified=verified, verified_valid_patches=valid, verification_only=True)
