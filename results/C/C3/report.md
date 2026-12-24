@@ -1,6 +1,6 @@
 # C3　任务二报告与气象增益核验
 
-组内已生成 `final/task2.md`、六张图、统计明细和八文件压缩包。首轮审定数据仅用于获准的事后分析。原始标签、私人交接件、分析数值和图表留在组内。第二批的核对状态不构成 C 的扩展许可。尚待 A 最终分期核验和 D 锁定的正式回测。
+组内已生成 `final/task2.md`、六张图、统计明细和八文件压缩包。首轮审定数据仅用于获准的事后分析。原始标签、私人交接件、分析数值和图表留在组内。首轮与扩展组按各自的独立事后分析许可分开处理。该许可不适用于回测。尚待 A 最终分期核验和 D 锁定的正式回测。
 
 ## 复跑任务二
 
@@ -9,10 +9,10 @@
 ```text
 python -m src.weather.task2 ../C2/local/c2_formal_verified --stability ../C2/local/c2_stability
 python -m src.weather.availability ../C2
-python -m unittest src.weather.test_window_plan src.weather.test_gain src.weather.test_ablation src.weather.test_supplement src.weather.test_task2 src.weather.test_history
+python -m unittest src.weather.test_role_scope src.weather.test_window_plan src.weather.test_gain src.weather.test_ablation src.weather.test_supplement src.weather.test_task2 src.weather.test_history
 ```
 
-生成器检查主分析、图表和补充试验的摘要，核对日历周配对、阶段转移、采样诊断和区间。全期与前十周使用同一批果实，检查时间范围的影响。图表区分后验可信区间和按树重采样的置信区间。第二批分析和正式预测增益均未写入。原来的三图版可省略 `--stability` 复跑。
+生成器检查主分析、图表和补充试验的摘要，核对日历周配对、阶段转移、采样诊断和区间。全期与前十周使用同一批果实，检查时间范围的影响。图表区分后验可信区间和按树重采样的置信区间。此首轮生成器不包含扩展分析或正式预测增益。原来的三图版可省略 `--stability` 复跑。
 
 ## 气象输入与分折
 
@@ -75,6 +75,18 @@ python -m src.weather.plot_gain_check local/gain/smoke/sim9/<预测摘要前16�
 ```text
 python tools/check_d_scope.py <D2根目录> --omit <缺席树号> --original <原名单> --original-sha256 <独立摘要> --candidate <候选名单> --candidate-sha256 <独立摘要>
 ```
+
+上述命令返回 `history_baseline`，仅反映两版历史交集。若要按正式的整果监督范围核对窗口数，在同一命令中另加 `--manifest <D输入目录/manifest.json> --manifest-sha256 <该文件独立摘要>`。结果标为 `approved_supervision`，仍不读取训练标签、评分真值或逐帧特征。两种范围的开发窗口数可以不同。
+
+## 训练、留出与评分的分开核对
+
+复审 [D3 3976d1d](https://github.com/AxiomMind/PomeTrace/commit/3976d1dc8b91e62c1d1852190fe08c02d54b8c45) 时，C 在隔离的 CPU 环境重跑 D 的 37 项测试和 C 的 73 项测试。以下数量仅描述生成的测试样例。未用真实分期或特征训练、选模或评分。
+
+- **开发监督**按整果选取两版交集内的所有可用周。核对清单、许可键摘要、训练文件摘要和行级用途。每个窗口需要三周历史和全部非空目标周。气象均值与标准差仅由本折筛选后的训练历史去重计算。
+- **留出历史**仍按原历史交集核对第 8 至 10 周。每折十棵树的计数包含零。另复算五折两种角色的果号与起点摘要，防止相同计数下窗口身份发生变化。模型的目标掩码、输出顺序和概率逐项核对。
+- **评分**在预测冻结后单独核对 `scoring.json`，要求版本、预测清单摘要、外层真值摘要和评分键摘要一致。只接收本次留出窗口中获准果实的有效目标周，逐行要求 `reviewed` 和 `scoring_allowed` 为真。未列入的真值在计算时保持缺失，真值表中的占位值、重复键、越界周次、暂扣果和整折无评分记录均被拒绝。
+- **复算结果**包括 60 组分折与扰动检查、30 组角色及种子检查。另在九树模拟中逐树各暂扣一果，再同时暂扣九果，10 个方案共 50 组分折检查均通过。训练和独立重训排除被暂扣的果实，102 个留出窗口保持不变。改变这些果实的模拟气象未改变拟合输入。核对 150 份预测和 20 行配对统计，连续运行与恢复的 204 个模拟概率相同。
+- **仍需按正式版本复核**支持图的实际来源和内层划分。A2 索引仍可能接受布尔或浮点折号，独立 `fold_0` 还应在执行和恢复前核对每个联合文件的内容摘要。登记相同的帧号和维度无法证明内容保持一致。
 
 ## D2 与 D3 合并后的独立复审
 
@@ -142,4 +154,4 @@ D3 原生模拟使用全十树。独立回放在临时副本中重新生成模�
 python -m src.weather.verify_gain <D2根目录> <运行名> --mode real --predictions-sha256 <冻结预测摘要> --truth-sha256 <锁定评分摘要> --table5
 ```
 
-评分端的聚合结果生成在 `local/gain/real/`。出现差异时保留原评分，先查版本、摘要、许可、顺序和分母。名单一致或模拟通过均不能替代实际授权。
+有独立评分许可文件摘要时，另传 `--scoring-sha256 <评分许可摘要>`。即使未提供这个额外摘要，程序仍核对评分许可与预测、真值和评分键的绑定关系。评分端的聚合结果生成在 `local/gain/real/`。出现差异时保留原评分，先查版本、摘要、许可、顺序和分母。名单一致或模拟通过均不能替代实际授权。

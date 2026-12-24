@@ -2,7 +2,7 @@
   "task": "C3",
   "commit": "26ea51f96d9bbaba939f2bd559bccf3f8cf0f774",
   "command": "python -m src.weather.verify_gain local/sim9 sim9 --mode smoke --simulated-subset --table5",
-  "public_tests": "python -m unittest src.weather.test_window_plan src.weather.test_gain src.weather.test_ablation src.weather.test_supplement src.weather.test_task2 src.weather.test_history",
+  "public_tests": "python -m unittest src.weather.test_role_scope src.weather.test_window_plan src.weather.test_gain src.weather.test_ablation src.weather.test_supplement src.weather.test_task2 src.weather.test_history",
   "simulation": [
     "python tools/simulate_d_gain.py ../D2 local/sim9 --omit 1",
     "python tools/check_d_folds.py local/sim9 --synthetic",
@@ -17,7 +17,7 @@
   "metrics": {
     "report_figures_verified": 6,
     "archive_files_verified": 8,
-    "public_tests_passed": 63,
+    "public_tests_passed": 73,
     "baseline_rejected_nine_tree_cases": 50,
     "corrected_ten_tree_cases": 5,
     "corrected_nine_tree_cases": 50,
@@ -54,7 +54,23 @@
     "formal_results_in_paper": false,
     "method_figures": 2
   },
-  "limitations": "Synthetic tests only. C has not verified real policy identities, received an extended retrospective grant, reconciled final A results or scored formal D predictions.",
+  "limitations": "Public metrics are synthetic only. Retrospective approval is separate from training and scoring. Final A reconciliation and formal prediction gains remain pending.",
+  "role_scope_review": {
+    "commit": "c0bc0e4c06b0cc90435b84682d440afce8a141fd",
+    "d_commit": "3976d1dc8b91e62c1d1852190fe08c02d54b8c45",
+    "synthetic_only": true,
+    "d_tests": 37,
+    "c_tests": 73,
+    "ten_and_nine_tree_scale_checks": 60,
+    "role_seed_checks": 30,
+    "whole_fruit_hold_scenarios": 10,
+    "whole_fruit_fold_checks": 50,
+    "unchanged_held_windows": 102,
+    "verified_prediction_files": 150,
+    "d_paired_rows": 20,
+    "refit_probabilities_reproduced": 204,
+    "real_scoring": false
+  },
   "scope_validation": {
     "commit": "9a3723172a171b8895dcb65b89bc0e0e435b5b8c",
     "command": "python tools/check_d_scope.py local/sim9 --self-test --omit 1",
