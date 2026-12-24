@@ -95,6 +95,8 @@ def fit(args):
         raise ValueError("Interface-only B2 bundle cannot be trained")
     if data:
         meta = json.loads((data / "manifest.json").read_bytes(), object_pairs_hook=unique)
+        if meta.get("feature_release_pending") or meta.get("label_grant_sha256"):
+            raise ValueError("Label-only or inner-fold grant cannot authorize outer training")
         if (meta["version"] != args.version or meta.get("fold_isolation_checked") is not True
                 or meta.get("reviewed") is not True or args.limit):
             raise ValueError("Real runs require reviewed fold-local inputs and no smoke limit")

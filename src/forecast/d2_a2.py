@@ -25,13 +25,20 @@ def tree(fid):
 
 class A2Fold:
     def __init__(self, path, fold, index_sha, *, b2_sha=None, pilot=False, for_training=False,
-                 mixed=None):
+                 mixed=None, inner_tree=None):
+        self.inner_tree = inner_tree
         if type(fold) is not int or not 1 <= fold <= 5:
             raise ValueError("A2Fold requires a held fold in 1..5; use joint NPZ for refit")
         self.path, self.fold, self.pilot = path, fold, pilot
         protocol = (ROOT / "protocol/folds.json").read_bytes().replace(b"\r\n", b"\n")
         held = json.loads(protocol)[fold-1]
         idx = read_index(verified(path / "index.json", index_sha))
+        if inner_tree is not None:
+            if (inner_tree in held or idx.get("inner_trees") != [inner_tree]
+                    or mixed is not None or not for_training):
+                raise ValueError("Wrong inner validation tree or release type")
+        elif idx.get("inner_trees"):
+            raise ValueError("Inner features cannot be used as outer features")
         config = json.dumps(idx["config"], sort_keys=True, separators=(",", ":"),
                             ensure_ascii=False, allow_nan=False).encode()
         if (any(type(idx.get(k)) is not int for k in ("schema", "fold", "cutoff"))
@@ -61,13 +68,19 @@ class A2Fold:
         for row in idx["entries"]:
             fid, w = row["fruit_id"], row["week"]
             role = "eval" if tree(fid) in held else "train"
+            if inner_tree is not None and role == "eval":
+                raise ValueError("Outer tree in inner release")
+            validation = tree(fid) == inner_tree
             key = f"{w}__{fid}"
             if (w not in weeks or key in self.files or row["role"] != role
                     or row["status"] != "ready" or row["path"] != key+".npz"
                     or not row["support"]):
                 raise ValueError("Invalid or unreviewed A2 entry")
             if for_training:
-                if (row.get("is_pilot") is not False or row.get("training_allowed") is not (role == "train")
+                if (row.get("is_pilot") is not False
+                        or row.get("training_allowed") is not (role == "train" and not validation)
+                        or (validation and (row.get("validation_allowed") is not True
+                                            or row.get("normal_bank_allowed") is not False))
                         or (role == "eval" and (row.get("evaluation_allowed") is not True
                                                or row.get("normal_bank_allowed") is not False
                                                or w < week(8)))):
@@ -78,6 +91,7 @@ class A2Fold:
                 raise ValueError("Unexpected per-frame configuration or unverified time")
             for ref in row["support"]:
                 if (ref["fruit_id"] == fid or tree(ref["fruit_id"]) in held
+                        or tree(ref["fruit_id"]) == inner_tree
                         or ref["week"] not in weeks or ref["week"] > w):
                     raise ValueError("A2 support leaks across fruit, tree or time")
             if mixed is not None:
@@ -116,11 +130,12 @@ class A2Fold:
             if residual:
                 name = f"{origin}/{key}.npz"
                 blob = verified(self.path/"b2"/name, self.b2[name])
-                r = join_b2(blob, self.fold, origin, key, self.files[key], keep, z["coords"][keep])
+                r = join_b2(blob, self.fold, origin, key, self.files[key], keep, z["coords"][keep],
+                            inner=self.inner_tree is not None)
             return np.concatenate((x,r),axis=1,dtype=np.float32)
 
 
-def join_b2(blob, fold, origin, key, sha, keep, xy):
+def join_b2(blob, fold, origin, key, sha, keep, xy, *, inner=False):
     views, cells = np.nonzero(keep)
     with np.load(BytesIO(blob), allow_pickle=False) as z:
         meta = dict(fold=fold, origin=origin, key=key, a2_sha256=sha)
@@ -128,7 +143,8 @@ def join_b2(blob, fold, origin, key, sha, keep, xy):
         limit = z["normal_max_week"].item()
         if (z["fold"].shape != () or z["fold"].dtype.kind not in "iu"
                 or any(z[k].item()!=v for k,v in meta.items())
-                or type(limit) is not int or not 1 <= limit <= min(int(origin[-2:]),int(key[5:7]))
+                or type(limit) is not int
+                or not 1 <= limit <= min(int(origin[-2:]) - (2 if inner else 0),int(key[5:7]))
                 or not np.array_equal(z["view_id"],views) or not np.array_equal(z["cell"],cells)
                 or not np.array_equal(z["xy"],xy) or not np.isfinite(xy).all()
                 or r.shape != (len(views),1) or not np.isfinite(r).all()):
