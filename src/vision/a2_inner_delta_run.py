@@ -61,7 +61,7 @@ def encode_mask(engine, image, mask):
 def provenance(old, action, new_config):
     changed = action["action"] == "reencode_pending"
     return dict(key=old["key"], path=old["path"], fruit_id=old["fruit_id"], week=old["week"],
-                fold=1, cutoff=10, role=old["role"], image_sha256=old["image_sha256"],
+                fold=old.get("fold", 1), cutoff=10, role=old["role"], image_sha256=old["image_sha256"],
                 support=old["support"], support_max_week=old["support_max_week"],
                 latest_input_week=old["week"], priority=old["priority"], is_pilot=False,
                 weights_sha256=old["weights_sha256"], source_feature_sha256=old["sha256"],

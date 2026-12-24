@@ -58,7 +58,7 @@ def preflight(root, data, deps, assets, frozen):
 
 
 def metadata(row, cfg):
-    return dict(key=key(row), fold=1, cutoff=10, config_sha256=cfg, weights_sha256=WEIGHT_SHA256)
+    return dict(key=key(row), fold=row.get("fold", 1), cutoff=10, config_sha256=cfg, weights_sha256=WEIGHT_SHA256)
 
 
 def identity(row, cfg):
