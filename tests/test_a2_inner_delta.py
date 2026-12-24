@@ -126,3 +126,20 @@ class DeltaTests(TestCase):
     def test_duplicate_batch(self):
         with self.assertRaises(ValueError):
             gate.split([self.old]*405, {"frames": {self.old["key"]: self.action}}, self.a)
+
+    def test_single_config_reencodes_even_when_mask_is_unchanged(self):
+        src, blob, cb = self.fixture(False)
+        self.old.update(revision=False)
+        self.action.update(action="encode_frozen_mask", in_review_export=False)
+        args = (self.dst, self.old, self.action, self.b)
+        run.stage_frame(*args, src, blob, cb)
+        run.stage_frame(*args, src, blob, cb)
+        e, _ = run.inspect_frame(*args)
+        self.assertEqual(cb.call_count, 1)
+        self.assertFalse(e["revision"])
+        self.assertEqual(e["config_sha256"], self.b)
+        self.assertEqual(e["source_config_sha256"], self.a)
+        self.assertEqual(e["origin"], "frozen_mask_encoding")
+        self.assertEqual(run.file_hash(src), self.old["sha256"])
+        with self.assertRaises(ValueError):
+            run.provenance(self.old, dict(self.action, target_mask_sha256="0"*64), self.b)

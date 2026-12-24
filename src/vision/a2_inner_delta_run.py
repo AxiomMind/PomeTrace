@@ -59,16 +59,19 @@ def encode_mask(engine, image, mask):
 
 
 def provenance(old, action, new_config):
+    fixed = action["action"] == "encode_frozen_mask"
     changed = action["action"] == "reencode_pending"
+    if fixed:
+        require(old["mask_sha256"] == action["target_mask_sha256"], "Frozen mask changed")
     return dict(key=old["key"], path=old["path"], fruit_id=old["fruit_id"], week=old["week"],
                 fold=old.get("fold", 1), cutoff=10, role=old["role"], image_sha256=old["image_sha256"],
                 support=old["support"], support_max_week=old["support_max_week"],
                 latest_input_week=old["week"], priority=old["priority"], is_pilot=False,
                 weights_sha256=old["weights_sha256"], source_feature_sha256=old["sha256"],
                 source_mask_sha256=old["mask_sha256"], source_config_sha256=old["config_sha256"],
-                config_sha256=new_config if changed else old["config_sha256"],
-                mask_sha256=action["target_mask_sha256"], revision=changed,
-                origin="confirmed_mask_encoding" if changed else "original_bytes",
+                config_sha256=new_config if changed or fixed else old["config_sha256"],
+                mask_sha256=action["target_mask_sha256"], revision=old["revision"] if fixed else changed,
+                origin="frozen_mask_encoding" if fixed else ("confirmed_mask_encoding" if changed else "original_bytes"),
                 human_reviewed=action["in_review_export"], time_verified=False, status="review")
 
 
@@ -84,7 +87,7 @@ def stage_frame(folder, old, action, cfg, source_npz, mask_bytes, encode):
         temp = Path(mkdtemp(prefix=".pending-", dir=folder/"qc"))
         (temp/"mask.png").write_bytes(mask_bytes)
         part = temp/target.name
-        if expected["revision"]:
+        if expected["origin"] != "original_bytes":
             arrays, stats = encode(temp/"mask.png")
             with part.open("xb") as stream:
                 np.savez(stream, **arrays, **metadata(old, cfg))
@@ -102,7 +105,7 @@ def stage_frame(folder, old, action, cfg, source_npz, mask_bytes, encode):
     stage = marker/target.name
     require(not stage.is_symlink() and stage.exists() != target.exists(), "Missing or ambiguous checkpoint")
     checked(stage if stage.exists() else target, rec["sha256"])
-    if not expected["revision"]:
+    if expected["origin"] == "original_bytes":
         match(rec, sha256=old["sha256"], stats=old["stats"], valid_patches=old["valid_patches"])
     if stage.exists():
         stage.rename(target)
@@ -114,7 +117,7 @@ def inspect_frame(folder, old, action, cfg):
     require(frame.resolve() == frame and not (frame/"entry.json").is_symlink(), "Redirected QC")
     entry = json.loads((frame/"entry.json").read_bytes(), object_pairs_hook=_unique)
     match(entry, **expected)
-    if not entry["revision"]:
+    if entry["origin"] == "original_bytes":
         match(entry, sha256=old["sha256"], stats=old["stats"], valid_patches=old["valid_patches"])
     path = checked(folder/entry["path"], entry["sha256"])
     meta = metadata(old, entry["config_sha256"])
@@ -148,11 +151,18 @@ def audit(folder, docs, ix):
     index = dict(ix, schema="A-H38-inner-mixed-review-v1", entries=entries, config=docs["config"],
                  config_sha256=cfg, source_config=ix["config"], source_config_sha256=ix["config_sha256"],
                  source_index_sha256=docs["request"]["source_index_sha256"], ready=0, time_verified=False)
+    fixed = docs["request"].get("schema") == "A-F1-single405-request-v1"
+    if fixed:
+        require(all(e["config_sha256"] == cfg and e["origin"] == "frozen_mask_encoding"
+                    for e in entries), "Fresh single configuration required")
+        index.update(schema=1, status="review", publication_allowed=False, training_allowed=False)
+        # The previous index is mixed. Preserve its digest and per-frame lineage only.
+        del index["source_config"], index["source_config_sha256"]
     rows = dict(rows=checks, index_sha256=config_digest(index))
-    summary = dict(status="review", ready=0, frames=405, cpu_readback=405, reencoded=39,
-                   reused=366, npz_bytes=sum(c["bytes"] for c in checks),
+    summary = dict(status="review", ready=0, frames=405, cpu_readback=405, reencoded=405 if fixed else 39,
+                   reused=0 if fixed else 366, npz_bytes=sum(c["bytes"] for c in checks),
                    valid_patches=sum(c["valid_patches"] for c in checks),
-                   peak_mib=max(e["stats"]["peak_mib"] for e in entries if e["revision"]))
+                   peak_mib=max(e["stats"]["peak_mib"] for e in entries if fixed or e["revision"]))
     publish(folder/"checks.json", canonical(rows))
     publish(folder/"summary.json", canonical(summary))
     publish(folder/"FEATURES.sha256", "".join(e["sha256"]+"  "+e["path"]+"\n" for e in entries).encode())
@@ -162,7 +172,12 @@ def audit(folder, docs, ix):
 
 def run(args, docs, ix, masks):
     req = docs["request"]
-    check_grant(args.approval, req)
+    fixed = req.get("schema") == "A-F1-single405-request-v1"
+    if fixed:
+        from .a2_single405 import authorize
+        authorize(args.approval, docs)
+    else:
+        check_grant(args.approval, req)
     base = args.workspace.resolve(strict=True)
     source = base/req["source_output"]
     folder = base/req["execution_output"]
@@ -217,7 +232,7 @@ def run(args, docs, ix, masks):
         require(k == old["key"], "Row order changed")
         src, mask = read_source(source, old)
         action = actions[k]
-        blob = masks[k] if action["in_review_export"] else mask.read_bytes()
+        blob = masks[k] if not fixed and action["in_review_export"] else mask.read_bytes()
 
         def encode(path):
             image = _image(checked_path(data, row))
