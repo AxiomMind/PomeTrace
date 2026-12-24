@@ -9,7 +9,8 @@ import torch
 
 from .d2 import BASE, ROOT, SEEDS, ALL, digest, score, save_probs, training_labels
 from .d2_data import Windows, fixtures
-from .d2_scope import approved_rows
+from .d2_scope import approved_rows, unique
+from .d2_a2 import verified
 from .d2_train import train, predict, save_json
 from .protocol import history_keys, load_protocol, read_rows, weather_index, weather_batches, week
 
@@ -20,7 +21,8 @@ def validate_plan(cfg):
         raise ValueError("Inconsistent experiment mode")
     if mode == "real" and (cfg["version"] == "b2-interface-only" or cfg["limit"]):
         raise ValueError("Refusing pilot data or partial real runs")
-    if (cfg["folds"] != list(range(1,6)) or cfg["seeds"] != list(SEEDS)
+    if (cfg["folds"] != list(range(1,6)) or any(type(f) is not int for f in cfg["folds"])
+            or cfg["seeds"] != list(SEEDS)
             or sorted(cfg["variants"]) != sorted(ALL)):
         raise ValueError("Require the complete D2 experiment")
 
@@ -35,11 +37,32 @@ def check_refit_cache(data, meta, rows, target):
         raise ValueError("A2 indices cannot be used as fold_0 joint frames")
     if not rows or not target or {r["fruit_id"] for r in rows} & {r["fruit_id"] for r in target}:
         raise ValueError("Missing or overlapping refit and prediction cohorts")
-    for row in [*rows, *target]:
-        for fid, w in history_keys(row):
-            path = base / row["origin"] / f"{fid}__{w}.npz"
-            if not path.is_file() or path.resolve() != path.absolute():
-                raise ValueError(f"Missing or redirected joint frame: {path.name}")
+    expected = {}
+    for cohort, role in ((rows, "train"), (target, "inference")):
+        for row in cohort:
+            for fid, w in history_keys(row):
+                path = base / row["origin"] / f"{fid}__{w}.npz"
+                name = path.relative_to(data).as_posix()
+                if not path.is_file() or path.resolve() != path.absolute():
+                    raise ValueError(f"Missing or redirected joint frame: {path.name}")
+                if name in expected:
+                    raise ValueError("Duplicate refit frame")
+                expected[name] = role
+    audit = data / "refit_audit.json"
+    if not audit.is_file() or audit.resolve() != audit.absolute():
+        raise ValueError("Missing or redirected refit audit")
+    raw = verified(audit, meta.get("refit_audit_sha256"))
+    frames = json.loads(raw, object_pairs_hook=unique).get("frames")
+    if not isinstance(frames, dict) or frames.keys() != expected.keys():
+        raise ValueError("Inconsistent refit audit coverage")
+    pins = {}
+    for name, role in expected.items():
+        record = frames[name]
+        if not isinstance(record, dict) or record.get("role") != role:
+            raise ValueError("Incorrect refit frame role")
+        pins[name] = record.get("sha256")
+        verified(data / name, pins[name])
+    return pins
 
 
 def refit(run):
@@ -50,12 +73,14 @@ def refit(run):
     groups, rows, _, keys = load_protocol()
     target = [dict(fruit_id=f,origin=week(10),history=[week(i) for i in (8,9,10)])
               for f in sorted({r["fruit_id"] for r in keys})]
-    data = None
+    data = pins = None
     if cfg["mode"] == "real":
         data = BASE/"inputs"/cfg["version"]
         rows = approved_rows(data,rows,training=True)
-        meta = json.loads((data/"manifest.json").read_bytes())
-        check_refit_cache(data, meta, rows, target)
+        manifest = data / "manifest.json"
+        raw = verified(manifest, cfg["hashes"][manifest.relative_to(ROOT).as_posix()])
+        meta = json.loads(raw, object_pairs_hook=unique)
+        pins = check_refit_cache(data, meta, rows, target)
         labels = training_labels(data)
     else:
         labels = fixtures(rows)
@@ -68,10 +93,10 @@ def refit(run):
     for seed in SEEDS:
         path = out/str(seed)
         args = (0,seed,"full",data,cfg["version"])
-        model = train(Windows(rows,wx,*args,labels=labels),path,device,epochs=cfg["epochs"],
+        model = train(Windows(rows,wx,*args,labels=labels,frame_pins=pins),path,device,epochs=cfg["epochs"],
                       batch_size=cfg["batch"],lr=cfg["lr"],lock=lock,resume=True)
         weights[str(seed)] = digest(path/"last.pt")
-        predictions.append(predict(model,Windows(target,wy,*args),cfg["batch"],device)[0])
+        predictions.append(predict(model,Windows(target,wy,*args,frame_pins=pins),cfg["batch"],device)[0])
     save_probs(out/"forecast.npz",target,np.mean(predictions,axis=0))
     save_json(out/"receipt.json",dict(config=lock,mode=cfg["mode"],weights=weights,
               forecast=digest(out/"forecast.npz"),python=platform.python_version(),

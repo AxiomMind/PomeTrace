@@ -32,7 +32,8 @@ class A2Fold:
         idx = json.loads(verified(path / "index.json", index_sha))
         config = json.dumps(idx["config"], sort_keys=True, separators=(",", ":"),
                             ensure_ascii=False, allow_nan=False).encode()
-        if (idx["schema"] != 1 or idx["fold"] != fold or idx["cutoff"] != 10
+        if (any(type(idx.get(k)) is not int for k in ("schema", "fold", "cutoff"))
+                or idx["schema"] != 1 or idx["fold"] != fold or idx["cutoff"] != 10
                 or idx["groups_sha256"] != hashlib.sha256(protocol).hexdigest()
                 or idx["config_sha256"] != hashlib.sha256(config).hexdigest()
                 or idx["config"]["support_policy"] != "training_tree_other_fruit_through_query_week"):
@@ -74,7 +75,8 @@ class A2Fold:
             return np.empty((0,1025), np.float32)
         raw = verified(self.path/(key+".npz"), self.files[key])
         with np.load(BytesIO(raw), allow_pickle=False) as z:
-            if any(z[k].item() != v for k,v in dict(self.meta,key=key).items()):
+            if (any(z[k].shape != () or z[k].dtype.kind not in "iu" for k in ("fold", "cutoff"))
+                    or any(z[k].item() != v for k,v in dict(self.meta,key=key).items())):
                 raise ValueError("Wrong A2 feature identity")
             keep = z["valid"]
             if (keep.shape != (5,1024) or keep.dtype != np.bool_ or not keep[0].any()
@@ -97,7 +99,8 @@ def join_b2(blob, fold, origin, key, sha, keep, xy):
         meta = dict(fold=fold, origin=origin, key=key, a2_sha256=sha)
         r = z["residual"]
         limit = z["normal_max_week"].item()
-        if (any(z[k].item()!=v for k,v in meta.items())
+        if (z["fold"].shape != () or z["fold"].dtype.kind not in "iu"
+                or any(z[k].item()!=v for k,v in meta.items())
                 or type(limit) is not int or not 1 <= limit <= min(int(origin[-2:]),int(key[5:7]))
                 or not np.array_equal(z["view_id"],views) or not np.array_equal(z["cell"],cells)
                 or not np.array_equal(z["xy"],xy) or not np.isfinite(xy).all()

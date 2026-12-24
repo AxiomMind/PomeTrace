@@ -13,6 +13,18 @@ from src.forecast.d2_a2 import A2Fold, ROOT, join_b2
 
 
 class Handoff(unittest.TestCase):
+    def test_a2_npz_fold_must_be_an_integer_scalar(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = A2Fold.__new__(A2Fold)
+            store.path, store.pilot, store.meta = Path(tmp), False, {"fold": 1}
+            key = "week_03__1_1"
+            path = store.path / (key + ".npz")
+            for bad in (True, 1., [1]):
+                np.savez(path, fold=bad, cutoff=10, key=key)
+                store.files = {key: hashlib.sha256(path.read_bytes()).hexdigest()}
+                with self.subTest(fold=bad), self.assertRaisesRegex(ValueError, "identity"):
+                    store.frame("week_03", "1_1", "week_03", False)
+
     def test_exact_policy_pair(self):
         from src.forecast.d2_scope import development_keys
         groups = json.loads((ROOT/"protocol/folds.json").read_bytes())
@@ -75,6 +87,12 @@ class Handoff(unittest.TestCase):
                 (Path(tmp)/"index.json").write_bytes(data)
                 return A2Fold(Path(tmp), 1, hashlib.sha256(data).hexdigest())
             store = load()
+            for field, bad in (("fold", True), ("fold", 1.0), ("schema", True), ("cutoff", 10.0)):
+                original = index[field]
+                index[field] = bad
+                with self.subTest(field=field, value=bad), self.assertRaises(ValueError):
+                    load()
+                index[field] = original
             with self.assertRaises(KeyError):
                 store.frame("week_03", fid, "week_02", False)
             (Path(tmp)/row["path"]).write_bytes(b"bad")

@@ -1,11 +1,12 @@
 """D2: join fold-local A/B patches and historical C weather without score labels."""
 from collections import defaultdict
+from io import BytesIO
 import hashlib
 
 import numpy as np
 import torch
 
-from .d2_a2 import A2Fold
+from .d2_a2 import A2Fold, verified
 from .protocol import history_keys, read_rows, target_matrix, week
 
 
@@ -60,7 +61,7 @@ def _integer_scalar(archive, key):
     return value.item()
 
 
-def load_frame(root, fold, origin, fid, w, residual, version):
+def load_frame(root, fold, origin, fid, w, residual, version, *, frame_pins=None):
     """One NPZ per image and origin. The A/B producer joins by patch coordinates."""
     if isinstance(root, A2Fold):
         if fold != root.fold:
@@ -72,7 +73,12 @@ def load_frame(root, fold, origin, fid, w, residual, version):
         r = rng.random((4, 1), dtype=np.float32) if residual else np.zeros((4, 1), np.float32)
         return np.concatenate((x, r), axis=1)
     file = root / f"fold_{fold}" / origin / f"{fid}__{w}.npz"
-    with np.load(file, allow_pickle=False) as z:
+    source = file
+    if frame_pins is not None:
+        if file.resolve() != file.absolute():
+            raise ValueError("Redirected joint frame")
+        source = BytesIO(verified(file, frame_pins.get(file.relative_to(root).as_posix())))
+    with np.load(source, allow_pickle=False) as z:
         held = _integer_scalar(z, "held_fold")
         support_week = _integer_scalar(z, "support_max_week")
         if residual:
@@ -105,7 +111,8 @@ def load_frame(root, fold, origin, fid, w, residual, version):
 
 
 class Windows:
-    def __init__(self, rows, met, fold, seed, variant, root=None, version="synthetic", labels=None):
+    def __init__(self, rows, met, fold, seed, variant, root=None, version="synthetic", labels=None, *, frame_pins=None):
+        self.frame_pins = frame_pins
         self.rows, self.fold, self.seed = rows, fold, seed
         self.variant, self.root, self.version = variant, root, version
         if met.shape != (len(rows), 3, 4):
@@ -129,7 +136,8 @@ class Windows:
             keys = [keys[j] for j in order]
             weather.append(self.met[i, order])
             frames.append([load_frame(self.root, self.fold, row["origin"], *key,
-                                      self.variant in ("defects", "full"), self.version)
+                                        self.variant in ("defects", "full"), self.version,
+                                        frame_pins=self.frame_pins)
                            for key in keys])
             if self.labels is not None:
                 stages.append([self.labels[0].get(k, -1) for k in keys])

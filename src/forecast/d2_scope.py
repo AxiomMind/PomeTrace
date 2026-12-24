@@ -69,7 +69,9 @@ def check_bundle(root, policies):
         verified(p,pin)
     info = json.loads((root/"summary.json").read_bytes())
     if (info["training_allowed"] is not False or info["synthetic_bank"] is not True
-            or info["labels_used"] is not False or info["fold"] != 1 or info["origin"] != 10):
+            or info["labels_used"] is not False
+            or type(info.get("fold")) is not int or info["fold"] != 1
+            or type(info.get("origin")) is not int or info["origin"] != 10):
         raise ValueError("Wrong handoff purpose")
     return scope
 

@@ -96,7 +96,38 @@ class FinalChecks(unittest.TestCase):
                     np.savez(path,**frame)
                     loaded = load_frame(root,0,row["origin"],fid,w,True,"test")
                     self.assertEqual(loaded[0,1024],0.5)
-            check_refit_cache(root,meta,tr,target)
+            with self.assertRaisesRegex(ValueError,"refit audit"):
+                check_refit_cache(root,meta,tr,target)
+            frames = {p.relative_to(root).as_posix():dict(
+                sha256=hashlib.sha256(p.read_bytes()).hexdigest(),
+                role="inference" if p.parent.name=="week_10" else "train")
+                for p in root.glob("fold_0/*/*.npz")}
+            audit = root/"refit_audit.json"
+            def write_audit(records):
+                audit.write_bytes(json.dumps(dict(frames=records)).encode())
+                meta["refit_audit_sha256"] = hashlib.sha256(audit.read_bytes()).hexdigest()
+            name = path.relative_to(root).as_posix()
+            write_audit({k:v for k,v in frames.items() if k != name})
+            with self.assertRaisesRegex(ValueError,"coverage"):
+                check_refit_cache(root,meta,tr,target)
+            write_audit({**frames,name:dict(frames[name],role="train")})
+            with self.assertRaisesRegex(ValueError,"role"):
+                check_refit_cache(root,meta,tr,target)
+            write_audit(frames)
+            pins = check_refit_cache(root,meta,tr,target)
+            load_frame(root,0,row["origin"],fid,w,True,"test",frame_pins=pins)
+            with self.assertRaisesRegex(ValueError, "identity"):
+                load_frame(root,0,row["origin"],fid,w,True,"wrong",frame_pins=pins)
+            audit.write_bytes(audit.read_bytes()+b" ")
+            with self.assertRaisesRegex(ValueError,"Digest"):
+                check_refit_cache(root,meta,tr,target)
+            write_audit(frames)
+            # Same identifiers and shapes, different contents after preflight.
+            np.savez(path,**dict(frame,patch=np.zeros((1,1024))))
+            with self.assertRaisesRegex(ValueError,"Digest"):
+                check_refit_cache(root,meta,tr,target)
+            with self.assertRaisesRegex(ValueError,"Digest"):
+                load_frame(root,0,row["origin"],fid,w,True,"test",frame_pins=pins)
             for layout in (None,"a2","legacy"):
                 with self.assertRaises(ValueError):
                     check_refit_cache(root,dict(meta,refit_layout=layout),tr,target)
