@@ -111,3 +111,14 @@ class FollowupTests(TestCase):
             self.assertEqual(c["config_sha256"], ("b" if changed else "a")*64)
             if not changed:
                 self.assertEqual(c["feature_sha256"], old["sha256"])
+
+    def test_fold4_partial_review_is_not_full_human_confirmation(self):
+        path = self.root/"review.zip"
+        changed = dict(self.row, in_review_export=True, target_mask_sha256=sha256(b"new").hexdigest())
+        same = dict(changed, fruit_id="6_2", in_review_export=False)
+        with ZipFile(path, "x") as z:
+            z.writestr("masks/week_02__6_1.png", b"new")
+        job = dict(fold=4, frames=[same, changed], review_zip_sha256=gate.file_hash(path))
+        self.assertEqual(run.confirmed(path, job), {"week_02__6_1": b"new"})
+        self.assertFalse(gate.expected_grant({"fold": 4, "training_allowed": False})["training_allowed"])
+        self.assertTrue(gate.expected_grant({"fold": 4})["reuse_allowed"])

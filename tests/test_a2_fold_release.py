@@ -170,3 +170,50 @@ class Release(unittest.TestCase):
                 run(dict(doc,**bad))
         joint = dict(label,source="final_adjudication",review_status="revised",joint_fields=["scratch"])
         self.assertEqual(run(dict(doc,rows=[joint]))["joint_fields"],["scratch"])
+
+    def test_stage_fit_and_prediction_require_different_grants(self):
+        from argparse import Namespace
+        from src.vision import a2_supervised as stage
+        from src.vision.a2_inner import canonical
+        import torch
+        torch.set_num_threads(1)
+        index = publish(self.s, self.out, self.version, self.binding(), self.binding("eval"))
+        labels = self.root/"labels.json"
+        pin = save(labels, dict(schema="b1-final-v1", version="train-unit", role="train",
+                    fold=1, cutoff=10, source="final_adjudication", purpose="supervised_training",
+                    scope_sha256=self.s.digest, training_allowed=True, scoring_allowed=False,
+                    source_sha256="1"*64, synthetic=False, rows=[
+                        dict(fruit_id="1_7000", week="week_02", stage="健康期",
+                             source="single_primary", review_status="unflagged_primary",
+                             training_allowed=True, role="train", joint_fields=[])]))
+        fit = dict(schema="a2-stage-v1", purpose="stage_training", approved=True,
+                   synthetic=False, prediction_allowed=False, scoring_allowed=False,
+                   training_allowed=True, labels_sha256=pin, batch_size=4, lr=.001, epochs=1,
+                   fold=1, cutoff=10, method="A2-1", seed=17, scope_sha256=self.s.digest,
+                   keys_sha256=digest(canonical([["1_7000", "week_02"]])), index_sha256=index)
+        grant = self.root/"grant.json"
+        cmd = Namespace(action="fit", approval=(grant, save(grant, fit)), policy=[],
+                        labels=labels, model=None, device="cpu", check=False,
+                        index=self.out/"index.json", out=self.root/"local"/"unit")
+        with patch.object(stage, "ROOT", self.root), patch.object(stage, "load_scope", return_value=self.s):
+            rec = stage.run(cmd)
+            self.assertEqual(rec["count"], 1)
+            self.assertFalse((cmd.out/"oof.json").exists())
+            cmd.action, cmd.labels, cmd.model = "predict", None, cmd.out/"model.pt"
+            cmd.out = self.root/"local"/"pred"
+            with self.assertRaises(ValueError):
+                stage.run(cmd)
+            keys = sorted([list(k) for k in self.s.held_candidates if k[1] == "week_10"])
+            pred = dict(fit, training_allowed=False, prediction_allowed=True,
+                        purpose="stage_oof_prediction", model_sha256=rec["sha256"],
+                        keys_sha256=digest(canonical(keys)))
+            cmd.approval = (grant, save(grant, pred))
+            self.assertEqual(stage.run(cmd)["count"], 28)
+            result = json.loads((cmd.out/"oof.json").read_bytes())
+            self.assertTrue(all(r["stage"] == -1 and r["week"] == "week_10" for r in result))
+            self.assertEqual(len(result), 28)
+            with self.assertRaises(ValueError):
+                stage.run(cmd)
+        for bad in (dict(synthetic=True), dict(training_allowed=True), dict(scoring_allowed=True)):
+            with self.assertRaises(ValueError):
+                stage.permission(dict(pred, **bad), "predict")

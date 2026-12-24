@@ -171,7 +171,10 @@ def audit(folder, rows, docs, assets):
     entries, checks = zip(*(inspect_npz(folder, r, cfg) for r in rows))
     evaluation = docs["request"].get("role") == "eval"
     require(all((r["role"] == "eval") == evaluation for r in rows), "Mixed frame roles")
-    index = dict(schema=1, fold=1, cutoff=10, inner_trees=[] if evaluation else [9], config_sha256=cfg,
+    fold = entries[0]["fold"]
+    require(fold == docs["request"].get("fold", fold) == assets.get("fold", fold)
+            and all(e["fold"] == fold for e in entries), "Mixed or incorrect fold")
+    index = dict(schema=1, fold=fold, cutoff=10, inner_trees=[] if evaluation else [9], config_sha256=cfg,
                  config=docs["config"], weights_sha256=WEIGHT_SHA256, status="review",
                  training_allowed=False, publication_allowed=False, entries=entries,
                  **{k: docs["config"][k] for k in ("allowlist_sha256", "groups_sha256", "frozen_sha256")})
@@ -212,7 +215,7 @@ def run(root, args, docs, assets, frozen):
         require(folder.is_dir(), "No execution to verify")
         for name, value in docs.items():
             require((folder / (name + ".json")).read_bytes() == canonical(value), "Run input drift")
-        audit(folder, assets["frames"], docs, assets)
+        audit(folder, [dict(r, fold=req["fold"]) for r in assets["frames"]], docs, assets)
         return
 
     def remaining():
@@ -220,6 +223,8 @@ def run(root, args, docs, assets, frozen):
 
     check_slot(args.slot_end, args.quota_bytes, shutil.disk_usage(root).free, remaining())
     rows, models = preflight(root, args.data, args.deps, assets, frozen)
+    if req.get("role") == "eval":
+        rows = [dict(r, fold=req["fold"]) for r in rows]
     if not folder.exists():
         folder.mkdir(parents=True, exist_ok=False)
         publish(state, binding)

@@ -1,0 +1,181 @@
+"""Private single-fold fit or held prediction with separate, pinned authorizations."""
+import argparse
+from io import BytesIO
+import json
+import math
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import numpy as np
+
+from .a1 import ROOT
+from .a2_allowlist import add_policy_args, load_scope
+from .a2_cache import config_digest
+from .a2_fold_release import check_npz, digest, document, keyed, read
+from .a2_inner import canonical
+from .a2_inner_plan import INNER
+from .a2_labels import prepare
+from .a2_plan import _tree, _week
+from .a2_sources import WEIGHT_SHA256, check_evidence, pin, require
+from .a2_train import SEEDS, fit_head, predict_head
+
+
+def permission(grant, action):
+    fit = action == "fit"
+    require(action in ("fit", "predict") and grant["schema"] == "a2-stage-v1"
+            and grant["purpose"] == ("stage_training" if fit else "stage_oof_prediction")
+            and grant["approved"] is True and grant["synthetic"] is False
+            and grant["training_allowed"] is fit and grant["prediction_allowed"] is (not fit)
+            and grant["scoring_allowed"] is False, "Separate stage authorization required")
+    for k, cap in (("fold", 5), ("cutoff", 10)):
+        require(type(grant[k]) is int and 1 <= grant[k] <= cap, "Invalid context")
+    require(type(grant["seed"]) is int and grant["seed"] in SEEDS
+            and grant["method"] in ("A2-1", "A2-2", "A2-3", "A2-4")
+            and type(grant["batch_size"]) is int and grant["batch_size"] > 0, "Invalid model")
+    if fit:
+        require(type(grant["epochs"]) is int and grant["epochs"] > 0
+                and type(grant["lr"]) in (int, float) and math.isfinite(grant["lr"])
+                and grant["lr"] > 0, "Invalid training settings")
+    for k in ("index_sha256", "scope_sha256", "keys_sha256",
+              "labels_sha256" if fit else "model_sha256"):
+        pin(grant[k])
+
+
+def select(index, scope, grant, fit):
+    role = "train" if fit else "eval"
+    fold, cutoff = scope.fold, scope.cutoff
+    cfg = index["config"]
+    scope.check_config(fold, cutoff, index["groups_sha256"], cfg)
+    require(index["purpose"] == "d2_visual_source" and index["synthetic"] is False
+            and index["schema"] == 1 and index.get("status", "ready") == "ready"
+            and index.get("publication_allowed", True) is True
+            and index["fold"] == fold and index["cutoff"] == cutoff
+            and index["weights_sha256"] == WEIGHT_SHA256
+            and index["allowlist_sha256"] == grant["scope_sha256"] == scope.digest
+            and index["frozen_sha256"] == scope.frozen_sha256
+            and index["config_sha256"] == config_digest(cfg)
+            and index["scoring_allowed"] is False and index.get("time_verified", True) is True
+            and index.get("quality_accepted", True) is True
+            and (not fit or index["training_allowed"] is True), "Not an approved release")
+    inner = index.get("inner_trees", [])
+    require(inner in ([], [INNER[fold-1]]) and (fit or not inner), "Wrong validation split")
+    rows = []
+    for (fruit, week), e in keyed(index["entries"]).items():
+        if e["role"] != role or (not fit and _week(week) != cutoff):
+            continue
+        if fit and _tree(fruit) in inner:
+            require(e["training_allowed"] is False, "Validation tree exposed to training")
+            continue
+        require((fruit, week) in (scope.permitted if fit else scope.held_candidates)
+                and _week(week) <= cutoff and e["status"] == "ready" and e["is_pilot"] is False
+                and e["training_allowed"] is fit and e.get("synthetic", False) is False
+                and e.get("time_verified", True) is True and e.get("quality_accepted", True) is True
+                and e.get("scoring_allowed", False) is False
+                and e.get("fold", fold) == fold and e.get("cutoff", cutoff) == cutoff
+                and e["path"] == week+"__"+fruit+".npz"
+                and (fit or (e["evaluation_allowed"] is True and e["normal_bank_allowed"] is False
+                             and e.get("support_allowed", False) is False)), "Forbidden frame")
+        refs = [(s["fruit_id"], s["week"]) for s in e["support"]]
+        expected = {(f, w) for f, w in scope.support if f != fruit and w <= week and _tree(f) not in inner}
+        require(expected and set(refs) == expected and len(refs) == len(expected), "Support leak")
+        check_evidence(e, e["evidence_sha256"])
+        require(e["mask_sha256"] == e["evidence"]["mask_sha256"], "Mask evidence mismatch")
+        if e["evidence"]["revised"]:
+            require(e["revision_chain_sha256"] == e["evidence"]["inputs"]["revision"]["basis_sha256"],
+                    "Unverified revision")
+        rows.append(e)
+    require(rows, "No applicable rows")
+    return rows
+
+
+def reader(folder, index, entries):
+    """Read only the selected key and validate its per-frame configuration."""
+    records = keyed(entries)
+    allowed = {index["config_sha256"]}
+    if "source_config" in index:
+        require(index["source_config_sha256"] == config_digest(index["source_config"]),
+                "Parent configuration mismatch")
+        allowed.add(index["source_config_sha256"])
+
+    def load(row):
+        import torch
+        e = records[row["fruit_id"], row["week"]]
+        cfg = e.get("config_sha256", index["config_sha256"])
+        require(cfg in allowed and e["role"] == row["role"], "Wrong frame provenance")
+        raw = read(folder/e["path"], e["sha256"])
+        check_npz(raw, e, index["fold"], cfg, cutoff=index["cutoff"])
+        with np.load(BytesIO(raw), allow_pickle=False) as z:
+            views, cells = np.nonzero(z["valid"])
+            return dict(patches=torch.from_numpy(z["patches"][views, cells]),
+                        valid=torch.ones(len(views), dtype=torch.bool),
+                        view_id=torch.from_numpy(views.astype(np.int64, copy=False)),
+                        global_cls=torch.from_numpy(z["global_cls"]))
+    return load
+
+
+def run(args):
+    import torch
+    from .a2_models import A2Model
+
+    g = document(*args.approval)
+    permission(g, args.action)
+    fit = args.action == "fit"
+    require((args.labels is not None) == fit and (args.model is not None) != fit,
+            "Provide labels only for fit, model only for prediction")
+    target = args.out.absolute()
+    parent = (ROOT/"local").absolute()
+    require(target.resolve() == target and target.is_relative_to(parent)
+            and not target.exists() and not target.is_symlink(), "Use a new private directory")
+    ctx = {k: g[k] for k in ("fold", "cutoff", "method", "seed", "scope_sha256")}
+    scope = load_scope(ROOT, args.policy, fold=g["fold"], cutoff=g["cutoff"])
+    index = document(args.index, g["index_sha256"])
+    entries = select(index, scope, g, fit)
+    if fit:
+        rows = [r for r in prepare(args.labels, g["labels_sha256"], scope, entries) if r["stage"] >= 0]
+    else:
+        rows = [dict(e, stage=-1) for e in entries]
+    keys = sorted([[r["fruit_id"], r["week"]] for r in rows])
+    require(digest(canonical(keys)) == g["keys_sha256"], "Effective sample set mismatch")
+    record = dict(ctx, purpose=g["purpose"], count=len(keys), approval_sha256=args.approval[1],
+                  keys_sha256=g["keys_sha256"], index_sha256=g["index_sha256"],
+                  synthetic=False, scoring_allowed=False)
+    opts = dict(method=g["method"], seed=g["seed"], device=args.device, batch_size=g["batch_size"],
+                load_features=reader(args.index.parent, index, entries))
+    if args.check:
+        return dict(record, preflight_only=True)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=target.parent) as tmp:
+        stage = Path(tmp)/"run"
+        stage.mkdir()
+        if fit:
+            model = fit_head(rows, **opts, epochs=g["epochs"], lr=g["lr"])
+            file = stage/"model.pt"
+            torch.save(dict(context=ctx, state=model.state_dict(), provenance=record), file)
+        else:
+            payload = read(args.model, g["model_sha256"])
+            saved = torch.load(BytesIO(payload), map_location="cpu", weights_only=True)
+            require(canonical(saved["context"]) == canonical(ctx)
+                    and saved["provenance"]["purpose"] == "stage_training"
+                    and saved["provenance"]["synthetic"] is False, "Unrelated checkpoint")
+            model = A2Model(g["method"]).to(args.device)
+            model.load_state_dict(saved["state"], strict=True)
+            pred = predict_head(model, rows, **opts, fold=scope.fold, cutoff=scope.cutoff)
+            file = stage/"oof.json"
+            file.write_bytes(canonical([dict(r, role="eval", synthetic=False) for r in pred]))
+        record.update(output=file.name, sha256=digest(file.read_bytes()))
+        (stage/"receipt.json").write_bytes(canonical(record))
+        require(not target.exists() and not target.is_symlink(), "Run already exists")
+        stage.rename(target)
+    return record
+
+
+if __name__ == "__main__":
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("action", choices=("fit", "predict"))
+    cli.add_argument("--approval", required=True, nargs=2)
+    add_policy_args(cli)
+    for field in ("index", "labels", "model", "out"):
+        cli.add_argument("--"+field, type=Path, required=field in ("index", "out"))
+    cli.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
+    cli.add_argument("--check", action="store_true")
+    print(json.dumps(run(cli.parse_args())))

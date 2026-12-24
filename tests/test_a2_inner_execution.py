@@ -161,3 +161,15 @@ class InnerExecution(unittest.TestCase):
         runner.checkpoint(self.root, self.row, self.cfg, wrong)
         with self.assertRaisesRegex(ValueError, "misaligned"):
             runner.inspect_npz(self.root, self.row, self.cfg)
+
+    def test_eval_other_fold_does_not_default_to_first(self):
+        row = dict(self.row, fold=5, role="eval", fruit_id="5_716", week="week_08")
+        runner.checkpoint(self.root, row, self.cfg, self.simulate)
+        docs = self.docs()
+        docs["request"].update(role="eval", fold=5)
+        with self.assertRaises(ValueError):
+            runner.audit(self.root, [row], docs, {"fold": 3, "support_assets": {}})
+        runner.audit(self.root, [row], docs, {"fold": 5, "support_assets": {}})
+        idx = json.loads((self.root/"candidates.json").read_bytes())
+        self.assertEqual((idx["fold"], idx["entries"][0]["fold"]), (5, 5))
+        self.assertFalse(idx["evaluation_allowed"])

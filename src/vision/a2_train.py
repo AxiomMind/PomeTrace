@@ -90,49 +90,67 @@ def collate(rows):
 def fit_fold(rows, groups, *, fold, method, seed, cutoff, epochs=1, batch_size=8,
              device="cpu", lr=1e-3, load_features=None):
     """单折固定轮数。可传 load_features(row) 惰性加载，返回模型、私有 OOF、分组指标。"""
-    import torch
-    from .a2_models import A2Model
-
     if seed not in SEEDS or epochs < 1 or batch_size < 1 or lr <= 0:
         raise ValueError("训练配置无效")
     rows = list(rows)
     check_rows(rows, groups, fold, cutoff)
     train = [r for r in rows if r["role"] == "train" and r["stage"] >= 0]
     held = [r for r in rows if r["role"] == "eval"]
+    model = fit_head(train, method=method, seed=seed, epochs=epochs, batch_size=batch_size,
+                     device=device, lr=lr, load_features=load_features)
+    oof = predict_head(model, held, method=method, seed=seed, fold=fold, cutoff=cutoff,
+                       batch_size=batch_size, device=device, load_features=load_features)
+    report = breakdown(oof)
+    report.update(fold=fold, train_n=len(train),
+                  train_support=[sum(r["stage"] == y for r in train) for y in range(3)])
+    return model, oof, report
+
+
+def _batches(data, batch_size, device, load_features):
+    for start in range(0, len(data), batch_size):
+        part = data[start:start + batch_size]
+        inputs = collate([load_features(r) for r in part] if load_features else part)
+        yield part, {k: v.to(device) for k, v in inputs.items()}
+
+
+def fit_head(train, *, method, seed, epochs, batch_size, device, lr, load_features):
+    """Fit only. No validation, held features, or scoring."""
+    import torch
+    from .a2_models import A2Model
+
+    if not train or any(r["role"] != "train" or r["stage"] not in range(3) for r in train):
+        raise ValueError("Invalid supervised rows")
     torch.manual_seed(seed)
     rng = random.Random(seed)
     model = A2Model(method).to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr)
 
-    def batches(data):
-        for start in range(0, len(data), batch_size):
-            part = data[start:start + batch_size]
-            inputs = collate([load_features(r) for r in part] if load_features else part)
-            yield part, {k: v.to(device) for k, v in inputs.items()}
-
     model.train()
     for _ in range(epochs):
         rng.shuffle(train)
-        for part, inputs in batches(train):
+        for part, inputs in _batches(train, batch_size, device, load_features):
             optimizer.zero_grad(set_to_none=True)
             stage = torch.tensor([r["stage"] for r in part], device=device)
             loss = model.loss(model(**inputs)["logits"], stage)
             loss.backward()
             optimizer.step()
 
+    return model
+
+
+def predict_head(model, held, *, method, seed, fold, cutoff, batch_size, device, load_features):
+    import torch
+
     model.eval()
     oof = []
     with torch.inference_mode():
-        for part, inputs in batches(held):
+        for part, inputs in _batches(held, batch_size, device, load_features):
             prob = model(**inputs)["prob"].cpu()
             for r, p, pred in zip(part, prob.tolist(), prob.argmax(-1).tolist()):
                 oof.append(dict(fruit_id=r["fruit_id"], week=r["week"], is_pilot=r["is_pilot"],
                                 fold=fold, cutoff=cutoff, method=method, seed=seed,
                                 stage=r["stage"], pred=pred, prob=p))
-    report = breakdown(oof)
-    report.update(fold=fold, train_n=len(train),
-                  train_support=[sum(r["stage"] == y for r in train) for y in range(3)])
-    return model, oof, report
+    return oof
 
 
 def save_private(path, oof):

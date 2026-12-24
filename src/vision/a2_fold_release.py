@@ -44,8 +44,8 @@ def keyed(rows):
     return result
 
 
-def check_npz(raw, row, fold, cfg_sha):
-    metadata = dict(key=row["path"][:-4], fold=fold, cutoff=10,
+def check_npz(raw, row, fold, cfg_sha, *, cutoff=10):
+    metadata = dict(key=row["path"][:-4], fold=fold, cutoff=cutoff,
                     weights_sha256=WEIGHT_SHA256, config_sha256=cfg_sha)
     with np.load(BytesIO(raw), allow_pickle=False) as src:
         require(set(src.files) == set(metadata) | set(_ARRAYS)

@@ -19,7 +19,7 @@ from .masks import load_mask
 def original(ix, r, c):
     stats = {n: c[n] for n in ("global_valid", "valid_patches", "background_invariant",
                                "mask_fraction", "total_patches", "seconds", "peak_mib")}
-    return dict(r, key=key(r), fold=3, mask_sha256=c["mask_sha256"], stats=stats,
+    return dict(r, key=key(r), fold=ix["fold"], mask_sha256=c["mask_sha256"], stats=stats,
                 config_sha256=ix["config_sha256"], weights_sha256=ix["weights_sha256"],
                 support_max_week=max(s["week"] for s in r["support"]),
                 priority="single_support" if len(r["support"]) == 1 else "normal")
@@ -31,6 +31,8 @@ def confirmed(path, job):
     with ZipFile(checked(path.resolve(strict=True), job["review_zip_sha256"])) as z:
         require(len(set(z.namelist())) == len(z.namelist()), "Duplicate archive entries")
         for row in job["frames"]:
+            if job.get("fold") == 4 and not row["in_review_export"]:
+                continue
             k = key(row)
             data = z.read("masks/"+k+".png")
             require(sha256(data).hexdigest() == row["target_mask_sha256"], "Changed PNG")
@@ -83,7 +85,7 @@ def run(args, docs, frozen, ix, qc):
     old = {}
     inner = docs["config"]["inner_trees"]
     require((inner and req["resegment"] == len(job["frames"])) or
-            (not inner and fold == 3 and req["resegment"] == 0), "Wrong execution route")
+            (not inner and fold in (3, 4) and req["resegment"] == 0), "Wrong execution route")
     if not inner:
         old = {key(r): original(ix, r, qc[key(r)]) for r in ix["entries"]}
     if folder.exists():
@@ -107,7 +109,9 @@ def run(args, docs, frozen, ix, qc):
         masks = confirmed(args.review, job)
         for k, r in old.items():
             checked(source/r["path"], r["sha256"])
-            checked(base/"local/f3-w10-dd0dee1/qc"/(k+".png"), r["mask_sha256"])
+            path = checked(base/f"local/f{fold}-w10-dd0dee1/qc"/(k+".png"), r["mask_sha256"])
+            if fold == 4 and k not in masks:
+                masks[k] = path.read_bytes()
     import torch
     require(torch.cuda.device_count() == 1 and "4090 D" in torch.cuda.get_device_name(), "Wrong GPU")
     slot(remaining)
@@ -134,6 +138,8 @@ def run(args, docs, frozen, ix, qc):
         else:
             k = key(row)
             prior = old[k]
+            require((row["action"] == "reuse_pending") ==
+                    (row["target_mask_sha256"] == prior["mask_sha256"]), "Invalid reuse")
 
             def encode(path, query=row):
                 image = _image(checked_path(data, query))
