@@ -3,6 +3,7 @@ from collections import Counter, defaultdict
 from dataclasses import replace
 from pathlib import Path
 
+from .bank_versions import bank_versions
 from .bridge import _read_verified
 from .d2_release import check_inner_support, check_withheld_source, retained_keys
 from .d2_residuals import _source, at_origin
@@ -49,9 +50,8 @@ def bank_groups(scope, windows, candidates, *, inner_trees, evaluation_keys=froz
     return groups
 
 
-def build_banks(*, source, scope, plan_file, plan_sha256, labels_file, cache_mib=0):
-    """Fit only a separately approved plan. Return banks keyed as export_residuals expects."""
-    require(type(cache_mib) is int and cache_mib >= 0, "Invalid in-memory cache budget")
+def _prepare(*, source, scope, plan_file, plan_sha256, labels_file):
+    """Shared permission, scope and version checks. Stop before opening any NPZ."""
     plan = parse_json(_checked(Path(plan_file), plan_sha256))
     require(plan.get("schema") in ("b2-d2-banks-v1", "b2-d2-banks-v2")
             and type(plan.get("fold")) is int and plan["fold"] == scope.fold
@@ -95,7 +95,38 @@ def build_banks(*, source, scope, plan_file, plan_sha256, labels_file, cache_mib
     check_inner_support(entries, required, inner)
     require(all(entries[k].get("normal_bank_allowed") is True for k in fitting),
             "A2 frame not authorized for normal bank")
-    windows_pin = fingerprint(sorted(windows))
+    # The release reader checks the global configuration. Never silently reinterpret
+    # an entry explicitly carrying another version under that global configuration.
+    require(all(row.get("config_sha256", scope.config) == scope.config for row in entries.values()),
+            "Per-frame configuration differs from released source")
+    frame_pins = {k: fingerprint(entries[k]) for k in required}
+    context = fingerprint(dict(config=scope.config, scope=scope.allowlist_sha256,
+                               inner=sorted(inner), held=sorted(scope.held), seed=seed,
+                               selection=plan.get("development_filter"), labels=plan["labels_sha256"]))
+    versions = bank_versions(groups, frame_pins, fold=scope.fold, context_sha256=context)
+    # The approved plan already pins the source and labels. A separately compared
+    # dependency digest can additionally pin the derived groups and histories.
+    digest = fingerprint(dict(index_sha256=pin, versions=versions))
+    if "bank_versions_sha256" in plan:
+        require(plan["bank_versions_sha256"] == digest, "Bank dependency version mismatch")
+    return plan, groups, masks, entries, dict(versions, index_sha256=pin, bank_versions_sha256=digest)
+
+
+def inspect_bank_versions(*, source, scope, plan_file, plan_sha256, labels_file):
+    """Local metadata only. No bank fitting, grants or feature reads."""
+    return _prepare(source=source, scope=scope, plan_file=plan_file, plan_sha256=plan_sha256,
+                    labels_file=labels_file)[-1]
+
+
+def build_banks(*, source, scope, plan_file, plan_sha256, labels_file, cache_mib=0):
+    """Fit only a separately approved plan. Return banks keyed as export_residuals expects."""
+    require(type(cache_mib) is int and cache_mib >= 0, "Invalid in-memory cache budget")
+    source = Path(source)
+    plan, groups, masks, entries, versions = _prepare(
+        source=source, scope=scope, plan_file=plan_file, plan_sha256=plan_sha256, labels_file=labels_file)
+    pin, seed, inner = plan["index_sha256"], plan["seed"], plan["inner_trees"]
+    group_pins = {(g["origin"], g["exclude"]): g["bank_sha256"] for g in versions["groups"]}
+    windows_pin = fingerprint(sorted(plan["windows"]))
     # One approved fold, one immutable index and one set of exclusion masks per call.
     # Only retain selected patches with another use. No disk cache or cross-plan reuse.
     remaining = Counter(k for _, members in groups.values() for k in members)
@@ -126,6 +157,8 @@ def build_banks(*, source, scope, plan_file, plan_sha256, labels_file, cache_mib
         del frames
         bank.audit.update(plan_sha256=plan_sha256, labels_sha256=plan["labels_sha256"],
                           index_sha256=pin, excluded_tree=q, inner_trees=sorted(inner),
+                          bank_versions_sha256=versions["bank_versions_sha256"],
+                          group_version_sha256=group_pins[t, q],
                           windows_sha256=windows_pin, residual_export_allowed=plan["residual_export_allowed"])
         if "development_filter" in plan:
             bank.audit["development_filter"] = plan["development_filter"]

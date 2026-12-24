@@ -528,3 +528,89 @@ class BankPlanTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "暂扣"):
                     self.run_plan(**args)
                 read.assert_not_called()
+
+    def version_report(self, **changes):
+        return db.inspect_bank_versions(
+            source=self.plan.parent, scope=self.scope, plan_file=self.plan, labels_file=self.labels,
+            plan_sha256=_write(self.plan, dict(self.cfg, **changes)))
+
+    def test_bank_versions_checked_before_npz_and_fit(self):
+        pin = self.index()
+        with patch.object(db, "_read_verified") as read, patch.object(db, "fit_normal") as fit:
+            report = self.version_report(index_sha256=pin)
+            digest = report["bank_versions_sha256"]
+            self.assertEqual(len(report["windows"]), len(self.windows))
+            self.assertEqual(len(report["groups"]), 3)
+            self.assertEqual(self.version_report(index_sha256=pin, bank_versions_sha256=digest), report)
+            for bad in ("0"*64, None, True):
+                with self.assertRaisesRegex(ValueError, "dependency version"):
+                    self.run_plan(index_sha256=pin, bank_versions_sha256=bad)
+            read.assert_not_called()
+            fit.assert_not_called()
+
+    def test_mixed_config_cannot_borrow_ready_release(self):
+        self.index()
+        path = self.plan.parent / "index.json"
+        doc = json.loads(path.read_text())
+        doc["entries"][0]["config_sha256"] = "8"*64
+        with patch.object(db, "_read_verified") as read, self.assertRaisesRegex(ValueError, "configuration"):
+            self.run_plan(index_sha256=_write(path, doc))
+        read.assert_not_called()
+
+    def test_bank_only_change_propagates_to_dependent_windows(self):
+        # Week 1 of this normal fruit occurs in no query history.
+        with patch.object(db, "_source", return_value=self.entries):
+            first = self.version_report()
+            self.entries["4_1", "week_01"]["mask_sha256"] = "f"*64
+            second = self.version_report()
+            before, after = first["windows"], second["windows"]
+            self.assertTrue(all(a["history_sha256"] == b["history_sha256"] and
+                                a["window_sha256"] != b["window_sha256"] for a, b in zip(before, after)))
+            with self.assertRaisesRegex(ValueError, "dependency version"):
+                self.run_plan(bank_versions_sha256=first["bank_versions_sha256"])
+
+    def test_direct_and_indirect_changes_bound_to_fitted_audit(self):
+        with patch.object(db, "_source", return_value=self.entries):
+            first = self.version_report()
+            self.entries["1_2", "week_03"]["sha256"] = "b"*64
+            second = self.version_report()
+            changed = [(x["fruit_id"], x["origin"]) for x, y in zip(first["windows"], second["windows"])
+                       if x["window_sha256"] != y["window_sha256"]]
+            # At t=3 this is query history. At t=10 it is also a fitting member.
+            self.assertEqual(changed, [("1_2", 3), ("7_1", 10)])
+            direct = [x["fruit_id"] for x, y in zip(first["windows"], second["windows"])
+                      if x["history_sha256"] != y["history_sha256"]]
+            self.assertEqual(direct, ["1_2"])
+            rng = np.random.default_rng(29)
+            with patch.object(db, "_read_verified", side_effect=lambda *a: (rng.normal(size=(32, 24)), None)):
+                banks = self.run_plan(bank_versions_sha256=second["bank_versions_sha256"])
+            for r in second["windows"]:
+                audit = banks[r["fruit_id"], r["origin"]].audit
+                self.assertEqual(audit["group_version_sha256"], r["bank_sha256"])
+                self.assertEqual(audit["bank_versions_sha256"], second["bank_versions_sha256"])
+
+    def test_dependency_coverage_and_causal_membership(self):
+        group = {(3, 1): ({"1_1"}, [("2_1", "week_01")])}
+        pins = {("1_1", f"week_{i:02d}"): "1"*64 for i in (1, 2, 3)}
+        def derive(rows, values):
+            return db.bank_versions(rows, values, fold=1, context_sha256="0"*64)
+        with self.assertRaises(ValueError):
+            derive(group, pins)
+        for bad in [("1_2", "week_01"), ("2_1", "week_02")]:
+            with self.assertRaises(ValueError):
+                derive({(3, 1): ({"1_1"}, [bad])}, {**pins, bad: "a"*64})
+        pins["2_1", "week_01"] = "a"*64
+        with self.assertRaises(ValueError):
+            derive(group, {**pins, ("3_1", "week_01"): "a"*64})
+        with self.assertRaises(ValueError):
+            derive(group, {**pins, ("2_1", "week_01"): None})
+
+    def test_dependency_pin_ignores_window_order_but_binds_label_version(self):
+        pin = self.index()
+        first = self.version_report(index_sha256=pin)
+        self.assertEqual(self.version_report(index_sha256=pin, windows=self.windows[::-1]), first)
+        self.rows[0]["excluded_patches"] = [1]
+        with patch.object(db, "_read_verified") as read, self.assertRaisesRegex(ValueError, "dependency version"):
+            self.run_plan(index_sha256=pin, labels_sha256=_write(self.labels, self.rows),
+                          bank_versions_sha256=first["bank_versions_sha256"])
+        read.assert_not_called()
