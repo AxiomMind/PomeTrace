@@ -1,5 +1,20 @@
 {
   "task": "A2",
+  "inner_f1_single_w10_20261224": {
+    "commit": "ad899e0605d3ee8bb06eaea929fb32987288c37b",
+    "entrypoint": "src.vision.a2_single405",
+    "fold": 1, "cutoff": 10,
+    "reencoded": 405, "reused": 0, "changed_masks": 0,
+    "inner_train": 315, "inner_val": 90,
+    "support_references": 1498, "future_support_references": 0,
+    "gpu_seconds": 330, "peak_mib": 1411.03466796875,
+    "cpu_readback": 405, "cpu_seconds": 142,
+    "valid_patches": 1728292, "npz_bytes": 4275997812, "allocated_bytes": 4290838528,
+    "geometry_matched_frames": 117, "geometry_valid_patches": 491668,
+    "status": "review", "ready": 0, "time_verified": false,
+    "publication_allowed": false, "training_allowed": false,
+    "eval84": {"frames_written": 0, "fix_commit": "a6a4c53", "status": "awaiting_reissued_grant"}
+  },
   "outer_f4_w10_20261224": {
     "commit": "dd0dee1c897e5406f4d2bbad091d09bf92849be8",
     "command": "python -m src.vision.a2_fold --fold 4 --cutoff 10 --policy ORIGINAL PIN1 --policy CANDIDATE PIN2 --data DATA --deps DEPS --approval GRANT PIN --execute",
