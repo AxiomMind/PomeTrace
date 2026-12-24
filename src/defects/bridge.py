@@ -142,7 +142,7 @@ def _read_verified(root, row, scope):
     _check_grid(arrays)
     view, cell = np.nonzero(arrays["valid"])
     selected = arrays["patches"][view, cell]
-    if "evidence" in row:
+    if "evidence" in row or "quality_sha256" in row:
         require(type(row.get("valid_patches")) is int and len(view) == row["valid_patches"]
                 and not arrays["patches"][~arrays["valid"]].any()
                 and np.any(selected != 0, axis=1).all(), "发布帧有效图块数量或内容不符")

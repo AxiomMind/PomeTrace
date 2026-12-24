@@ -56,3 +56,41 @@ print(len(report["groups"]), len(report["windows"]), report["bank_versions_sha25
 ```
 
 只在本地保存逐帧和逐窗清单。已签发的计划保持原样。后续版本如需补入摘要，应另存新计划并重新核准原文件 SHA-256。
+
+## 第三折两版配置的只读核验
+
+`f3_versions` 是独立的 W10 候选核验入口。保留每个 NPZ 的原字节和内嵌配置，不修改发布索引。正式建库、残差导出和评分仍按各自许可检查，不能把此入口的输出传作已批准的正式输入。代码不核准分割语义或严格时序。
+
+```sh
+# 快速回归
+python -m unittest src.defects.test_f3_versions
+# 完整合成回读，临时生成并读取 922 份压缩 NPZ，完成后自动清理
+python -m src.defects.f3_fixture
+```
+
+先按 A1 冻结原件、双许可和新配置摘要建立 `Scope.from_files`。文件内容使用原始 bytes，摘要按独立渠道取得。保留两份原配置文件，入口核对两个索引内嵌的完整配置对象及其规范 JSON 指纹。文件原始 SHA-256 与 JSON 对象指纹分别核对。
+
+| 输入键 | 文件或摘要 |
+|---|---|
+| original_index / original_checks | 旧索引与对应 CPU 质检明细 |
+| job | 已核准范围的增量作业表，含有序支持及支持资产 |
+| index / checks | 混合候选索引与对应 CPU 质检明细 |
+| source_config_sha256 / config_sha256 | 旧、新配置规范 JSON 指纹，仅放入 pins |
+
+```python
+from src.defects.f3_versions import make_manifest, write_manifest, inspect_review, preview_dependencies
+from src.defects.subspace import require, fingerprint
+
+ledger = make_manifest(scope, files, pins)
+require(fingerprint(ledger) == expected_ledger_sha256, "独立清单摘要不一致")
+# 输出至私有新文件，已有文件会被拒绝
+write_manifest(new_path, scope, files, pins)
+# 仅在另行安排只读核验时对交接目录执行
+receipt = inspect_review(root, scope, ledger, expected_ledger_sha256)
+# 不打开特征或读取病害标签。inner_rows 是独立内层规划标识的映射
+plan = preview_dependencies(scope, ledger, expected_ledger_sha256, windows, normal_keys, inner_rows)
+```
+
+`make_manifest` 依据作业表和前后掩膜核定每帧来源。原字节必须沿用原特征、掩膜、质检统计和旧配置，重编码必须匹配确认掩膜、新特征和新配置。两条路径均保留原始图像摘要、逐帧质检指纹、支持顺序及支持资产指纹。未知字段改变配置、跨折、错角色、未来支持、用途越权或重复键均会被拦截。单帧抽查用 `read_review_frame(root, scope, ledger, expected_ledger_sha256, (fruit_id, week))`。完整回读只逐帧校验特征、有效格和坐标，不复制特征集。
+
+`windows` 使用果号和整数起点。正常候选键用果号及周次字符串。内层规划的 176 个键独立提供，不能用外层摘要补缺。调用方先核对锁定的 H38 清单和组成员摘要，按树排除、内层树和起点减二规则重算。组摘要只纳入本组成员，窗口另绑定有序三周历史。总摘要还覆盖整份版本清单。所有明细和输出保持私有，预检中的内层摘要只用于推演版本变化。

@@ -36,7 +36,7 @@ jobs:
               "src.defects.test_auxiliary", "src.defects.test_candidates",
               "src.defects.test_refit", "src.defects.test_subspace",
               "src.defects.test_d2_residuals", "src.defects.test_d2_banks",
-              "src.defects.test_patch_review",
+              "src.defects.test_patch_review", "src.defects.test_f3_versions",
           ])
           result = unittest.TextTestRunner(verbosity=2).run(suite)
           if not result.testsRun or not result.wasSuccessful() or result.skipped:
