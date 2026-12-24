@@ -21,6 +21,18 @@ class DeliveryTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 decisions(bad, keys)
 
+    def test_bound_inputs(self):
+        from src.vision.a3_delivery import align_sources
+        r = dict(week="week_02", fruit_id="1_9001", auto=0, scratch=1, input_max_week=2,
+                 synthetic=False, time_verified=True, status="ready", delivery_allowed=True)
+        keys = {(r["week"], r["fruit_id"])}
+        for edit in (dict(pred=2), dict(status="review"), dict(input_max_week=3),
+                     dict(synthetic=True), dict(delivery_allowed=False), dict(time_verified=False)):
+            with self.assertRaises(ValueError):
+                align_sources([r], [dict(dict(r, pred=0), **edit)], [r], keys)
+        with self.assertRaises(ValueError):
+            align_sources([r], [dict(r, pred=0)], [dict(r, scratch=0)], keys)
+
     def test_temporary_delivery(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
@@ -38,13 +50,26 @@ class DeliveryTests(unittest.TestCase):
             src = root / "decisions.json"
             src.write_bytes(json.dumps(rows[:-3]).encode())
             grant["decisions_sha256"] = sha(src.read_bytes())
+            inputs = {}
+            for name, field in [("a2", "pred"), ("b2", "scratch")]:
+                path = root/(name+".json")
+                path.write_bytes(json.dumps([
+                    dict(week=r["week"], fruit_id=r["fruit_id"], synthetic=False, status="ready",
+                         time_verified=True, delivery_allowed=True, input_max_week=1,
+                         **{field: r["auto" if name == "a2" else "scratch"]}) for r in rows[:-3]
+                ]).encode())
+                inputs[name] = path
+                grant[name+"_sha256"] = sha(path.read_bytes())
             approval = root / "grant.json"
             approval.write_bytes(json.dumps(grant).encode())
             with self.assertRaises(ValueError):
-                release(root, approval, "0"*64, src)
+                release(root, approval, "0"*64, src, **inputs)
             pin = sha(approval.read_bytes())
-            result = release(root, approval, pin, src)
+            with self.assertRaises(ValueError):
+                release(root, approval, pin, src, a2=inputs["b2"], b2=inputs["a2"])
+            self.assertFalse((root/"final/result1.xlsx").exists())
+            result = release(root, approval, pin, src, **inputs)
             self.assertEqual(result["rows"], 2656)
             with self.assertRaises(FileExistsError):
-                release(root, approval, pin, src)
+                release(root, approval, pin, src, **inputs)
             self.assertEqual(result["sha256"], sha((root/"final/result1.xlsx").read_bytes()))

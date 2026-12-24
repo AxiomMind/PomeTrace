@@ -46,7 +46,38 @@ def decisions(rows, expected):
     return sorted(result)
 
 
-def release(root, manifest, independent_sha256, source):
+def align_sources(rows, a2, b2, expected):
+    """The automatic stage and scratch flag must come from their own frozen inputs."""
+    def collect(items, field, levels):
+        result = {}
+        for item in items:
+            key = item["week"], item["fruit_id"]
+            if (key not in expected or key in result or item["synthetic"] is not False
+                    or item.get("example_only", False) is not False
+                    or item.get("status") != "ready" or item["time_verified"] is not True
+                    or item["delivery_allowed"] is not True
+                    or type(item["input_max_week"]) is not int
+                    or not 1 <= item["input_max_week"] <= int(key[0][-2:])
+                    or type(item[field]) is not int or item[field] not in range(levels)):
+                raise ValueError("unapproved, duplicate or non-causal upstream item")
+            result[key] = item
+        if result.keys() != set(expected):
+            raise ValueError("incomplete upstream coverage")
+        return result
+
+    stages = collect(a2, "pred", 3)
+    scratches = collect(b2, "scratch", 2)
+    for row in rows:
+        key = row["week"], row["fruit_id"]
+        if key not in stages:
+            raise ValueError("decision outside delivery scope")
+        p, s = stages[key], scratches[key]
+        if (p["pred"] != row["auto"] or s["scratch"] != row["scratch"]
+                or row["input_max_week"] < max(p["input_max_week"], s["input_max_week"])):
+            raise ValueError("decision differs from original prediction, scratch or input week")
+
+
+def release(root, manifest, independent_sha256, source, *, a2, b2):
     raw = manifest.read_bytes()
     if sha(raw) != independent_sha256:
         raise ValueError("approval digest mismatch")
@@ -65,7 +96,14 @@ def release(root, manifest, independent_sha256, source):
     if sha(payload) != grant["decisions_sha256"]:
         raise ValueError("decision digest mismatch")
     keys = scope(folder)
-    rows = decisions(json.loads(payload, object_pairs_hook=unique), keys)
+    records = json.loads(payload, object_pairs_hook=unique)
+    rows = decisions(records, keys)
+    def upstream(path, name):
+        data = path.read_bytes()
+        if sha(data) != grant[name + "_sha256"]:
+            raise ValueError("upstream digest mismatch")
+        return json.loads(data, object_pairs_hook=unique)
+    align_sources(records, upstream(a2, "a2"), upstream(b2, "b2"), keys)
     book = Workbook()
     book.active.title = "result1"
     book.active.append(HEADER)
@@ -89,7 +127,10 @@ def release(root, manifest, independent_sha256, source):
             stage.rename(target)  # Windows refuses replacement
         else:
             target.hardlink_to(stage)  # exclusive creation on POSIX
-    return dict(rows=len(rows), sha256=sha(output), decisions_sha256=sha(payload))
+    return dict(rows=len(rows), sha256=sha(output), decisions_sha256=sha(payload),
+                a2_sha256=grant["a2_sha256"], b2_sha256=grant["b2_sha256"],
+                approval_sha256=independent_sha256,
+                corrections=sum(r["review"] is not None and r["auto"] != r["review"] for r in records))
 
 
 if __name__ == "__main__":
@@ -97,5 +138,7 @@ if __name__ == "__main__":
     parser.add_argument("--approval", required=True, type=Path)
     parser.add_argument("--sha256", required=True)
     parser.add_argument("--decisions", required=True, type=Path)
+    parser.add_argument("--a2", required=True, type=Path)
+    parser.add_argument("--b2", required=True, type=Path)
     args = parser.parse_args()
-    print(json.dumps(release(ROOT, args.approval, args.sha256, args.decisions)))
+    print(json.dumps(release(ROOT, args.approval, args.sha256, args.decisions, a2=args.a2, b2=args.b2)))
