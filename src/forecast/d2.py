@@ -92,7 +92,7 @@ def fit(args):
     if args.version == "b2-interface-only":
         raise ValueError("Interface-only B2 bundle cannot be trained")
     if data:
-        meta = json.loads((data / "manifest.json").read_text(encoding="utf8"))
+        meta = json.loads((data / "manifest.json").read_bytes(), object_pairs_hook=unique)
         if (meta["version"] != args.version or meta.get("fold_isolation_checked") is not True
                 or meta.get("reviewed") is not True or args.limit):
             raise ValueError("Real runs require reviewed fold-local inputs and no smoke limit")
@@ -143,7 +143,8 @@ def fit(args):
             entry = meta["folds"][str(fold)]
             use_b = bool({"defects","full"}.intersection(args.variants))
             source = A2Fold(data / f"fold_{fold}", fold, entry["index_sha256"],
-                            b2_sha=entry["b2_sha256"] if use_b else None, for_training=True)
+                            b2_sha=entry["b2_sha256"] if use_b else None, for_training=True,
+                            mixed=entry.get("mixed"))
         tr, te = splits[fold]
         if args.limit:
             tr, te = tr[:args.limit], te[:args.limit]

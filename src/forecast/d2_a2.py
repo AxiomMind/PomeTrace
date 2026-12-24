@@ -7,6 +7,7 @@ import re
 import numpy as np
 
 from .protocol import ROOT, week
+from .d2_mixed import mixed_configs, read_index
 
 
 def verified(path, digest):
@@ -23,13 +24,14 @@ def tree(fid):
 
 
 class A2Fold:
-    def __init__(self, path, fold, index_sha, *, b2_sha=None, pilot=False, for_training=False):
+    def __init__(self, path, fold, index_sha, *, b2_sha=None, pilot=False, for_training=False,
+                 mixed=None):
         if type(fold) is not int or not 1 <= fold <= 5:
             raise ValueError("A2Fold requires a held fold in 1..5; use joint NPZ for refit")
         self.path, self.fold, self.pilot = path, fold, pilot
         protocol = (ROOT / "protocol/folds.json").read_bytes().replace(b"\r\n", b"\n")
-        held = set(json.loads(protocol)[fold-1])
-        idx = json.loads(verified(path / "index.json", index_sha))
+        held = json.loads(protocol)[fold-1]
+        idx = read_index(verified(path / "index.json", index_sha))
         config = json.dumps(idx["config"], sort_keys=True, separators=(",", ":"),
                             ensure_ascii=False, allow_nan=False).encode()
         if (any(type(idx.get(k)) is not int for k in ("schema", "fold", "cutoff"))
@@ -44,6 +46,16 @@ class A2Fold:
                              or idx["config"].get("synthetic", False) is not False):
             raise ValueError("A real run requires an approved non-synthetic A2 index")
         self.meta = {k:idx[k] for k in ("fold","cutoff","weights_sha256","config_sha256")}
+        self.frame_configs = {}
+        if mixed is not None:
+            if pilot or not isinstance(mixed, dict):
+                raise ValueError("Invalid mixed configuration registry")
+            review = read_index(verified(path/"review.json", mixed.get("review_sha256")))
+            parent = read_index(verified(path/"source.json", review.get("source_index_sha256")))
+            self.frame_configs = mixed_configs(idx, review, parent, mixed, held, for_training)
+        elif (idx.get("purpose") == "mixed_release_v1" or "source_config_sha256" in idx
+              or idx.get("status") == "review" or idx.get("time_verified") is False):
+            raise ValueError("Unapproved review or missing mixed configuration registry")
         self.files = {}
         weeks = {week(i) for i in range(1,11)}
         for row in idx["entries"]:
@@ -60,12 +72,24 @@ class A2Fold:
                                                or row.get("normal_bank_allowed") is not False
                                                or w < week(8)))):
                     raise ValueError("A2 row lacks role-specific permission")
+            if mixed is None and ("source_config_sha256" in row
+                                  or row.get("config_sha256", idx["config_sha256"]) != idx["config_sha256"]
+                                  or row.get("time_verified") is False):
+                raise ValueError("Unexpected per-frame configuration or unverified time")
             for ref in row["support"]:
                 if (ref["fruit_id"] == fid or tree(ref["fruit_id"]) in held
                         or ref["week"] not in weeks or ref["week"] > w):
                     raise ValueError("A2 support leaks across fruit, tree or time")
+            if mixed is not None:
+                verified(path/"masks"/(key+".png"), row["mask_sha256"])
             self.files[key] = row["sha256"]
-        self.b2 = json.loads(verified(path/"b2/index.json", b2_sha)) if b2_sha else {}
+        self.b2 = read_index(verified(path/"b2/index.json", b2_sha)) if b2_sha else {}
+        if mixed is not None and b2_sha:
+            audit = read_index(verified(path/"b2/audit.json", mixed.get("b2_audit_sha256")))
+            if (type(audit.get("fold")) is not int or audit["fold"] != fold
+                    or audit.get("index_sha256") != index_sha or audit.get("b2_sha256") != b2_sha
+                    or audit.get("inner_trees") or (for_training and audit.get("synthetic") is not False)):
+                raise ValueError("B2 residuals belong to a different release")
 
     def frame(self, origin, fid, w, residual):
         key = f"{w}__{fid}"
@@ -75,8 +99,11 @@ class A2Fold:
             return np.empty((0,1025), np.float32)
         raw = verified(self.path/(key+".npz"), self.files[key])
         with np.load(BytesIO(raw), allow_pickle=False) as z:
+            meta = dict(self.meta, key=key)
+            if key in self.frame_configs:
+                meta["config_sha256"] = self.frame_configs[key]
             if (any(z[k].shape != () or z[k].dtype.kind not in "iu" for k in ("fold", "cutoff"))
-                    or any(z[k].item() != v for k,v in dict(self.meta,key=key).items())):
+                    or any(z[k].item() != v for k,v in meta.items())):
                 raise ValueError("Wrong A2 feature identity")
             keep = z["valid"]
             if (keep.shape != (5,1024) or keep.dtype != np.bool_ or not keep[0].any()

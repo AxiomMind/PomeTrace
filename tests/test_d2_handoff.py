@@ -16,6 +16,7 @@ class Handoff(unittest.TestCase):
     def test_a2_npz_fold_must_be_an_integer_scalar(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = A2Fold.__new__(A2Fold)
+            store.frame_configs = {}
             store.path, store.pilot, store.meta = Path(tmp), False, {"fold": 1}
             key = "week_03__1_1"
             path = store.path / (key + ".npz")
