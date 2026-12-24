@@ -37,7 +37,7 @@ try {
         Invoke-C2Process $uv @('pip','install','--python',$python,'--only-binary',':all:','-r',"$PSScriptRoot\requirements.txt")
         Invoke-C2Process $uv @('pip','check','--python',$python)
     } elseif ($Action -eq 'check') {
-        Invoke-C2Process $python @('-m','unittest','src.weather.c2.test_c2','src.weather.c2.test_reviewed','src.weather.c2.test_stability','src.weather.c2.test_readiness','src.weather.c2.test_stratified','src.weather.test_history')
+        Invoke-C2Process $python @('-m','unittest','src.weather.c2.test_c2','src.weather.c2.test_reviewed','src.weather.c2.test_stability','src.weather.c2.test_readiness','src.weather.c2.test_stratified','src.weather.c2.test_transition_risk','src.weather.test_history')
         Invoke-C2Process $python @('tools/check.py')
         Invoke-C2Process $python @('tools/test_seed.py')
     } else {
