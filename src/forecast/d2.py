@@ -20,6 +20,7 @@ from .protocol import ROOT, target_matrix
 BASE = ROOT / "local/d2"
 SEEDS = (17, 29, 43)
 ALL = ("persistence", "week_only") + VARIANTS
+CORE = ("persistence", "history", "defects", "full")
 
 
 def digest(path):
@@ -34,6 +35,7 @@ def config(args, data):
     if data:
         inputs += [data / "train.jsonl", data / "manifest.json", data/"original.json", data/"candidate.json"]
     return dict(mode=args.mode, version=args.version, device=args.device, epochs=args.epochs,
+                suite="core" if getattr(args, "core", False) else "standard",
                 batch=args.batch, lr=args.lr, folds=args.folds, seeds=args.seeds,
                 variants=args.variants, limit=args.limit, torch=str(torch.__version__),
                 hashes={str(p.relative_to(ROOT).as_posix()):digest(p) for p in inputs})
@@ -246,11 +248,16 @@ def main():
     cli.add_argument("--lr", type=float, default=0.001)
     cli.add_argument("--folds", nargs="+", type=int, choices=range(1,6), default=[1])
     cli.add_argument("--seeds", nargs="+", type=int, choices=SEEDS, default=[17])
-    cli.add_argument("--variants", nargs="+", choices=ALL, default=list(ALL))
+    models = cli.add_mutually_exclusive_group()
+    models.add_argument("--variants", nargs="+", choices=ALL)
+    models.add_argument("--core", action="store_true", help="Run the four prespecified comparisons")
     cli.add_argument("--limit", type=int, default=0)
     cli.add_argument("--next-fold", action="store_true", help="Finish one pending fold and pause")
     cli.add_argument("--resume", action="store_true")
     args = cli.parse_args()
+    args.variants = list(CORE) if args.core else args.variants or list(ALL)
+    if args.core and args.seeds not in ([17], list(SEEDS)):
+        cli.error("Core suite uses seed 17 or the full 17 29 43 sequence")
     if not all(re.fullmatch("[A-Za-z0-9_-]+", v) for v in (args.run, args.version)):
         cli.error("Invalid run or version ID")
     if args.action == "score":

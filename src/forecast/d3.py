@@ -7,7 +7,7 @@ import platform
 import numpy as np
 import torch
 
-from .d2 import BASE, ROOT, SEEDS, ALL, digest, score, save_probs, training_labels
+from .d2 import BASE, ROOT, SEEDS, ALL, CORE, digest, score, save_probs, training_labels
 from .d2_data import Windows, fixtures
 from .d2_scope import approved_rows, unique
 from .d2_a2 import verified
@@ -21,9 +21,13 @@ def validate_plan(cfg):
         raise ValueError("Inconsistent experiment mode")
     if mode == "real" and (cfg["version"] == "b2-interface-only" or cfg["limit"]):
         raise ValueError("Refusing pilot data or partial real runs")
+    suite = cfg.get("suite", "standard")
+    if suite not in ("core", "standard"):
+        raise ValueError("Unknown experiment suite")
     if (cfg["folds"] != list(range(1,6)) or any(type(f) is not int for f in cfg["folds"])
-            or cfg["seeds"] != list(SEEDS)
-            or sorted(cfg["variants"]) != sorted(ALL)):
+            or any(type(s) is not int for s in cfg["seeds"])
+            or cfg["seeds"] not in (([17], list(SEEDS)) if suite == "core" else (list(SEEDS),))
+            or sorted(cfg["variants"]) != sorted(CORE if suite == "core" else ALL)):
         raise ValueError("Require the complete D2 experiment")
 
 
@@ -90,7 +94,7 @@ def refit(run):
     device = torch.device(cfg["device"])
     torch.set_num_threads(2)
     predictions, weights = [], {}
-    for seed in SEEDS:
+    for seed in cfg["seeds"]:
         path = out/str(seed)
         args = (0,seed,"full",data,cfg["version"])
         model = train(Windows(rows,wx,*args,labels=labels,frame_pins=pins),path,device,epochs=cfg["epochs"],
@@ -98,7 +102,7 @@ def refit(run):
         weights[str(seed)] = digest(path/"last.pt")
         predictions.append(predict(model,Windows(target,wy,*args,frame_pins=pins),cfg["batch"],device)[0])
     save_probs(out/"forecast.npz",target,np.mean(predictions,axis=0))
-    save_json(out/"receipt.json",dict(config=lock,mode=cfg["mode"],weights=weights,
+    save_json(out/"receipt.json",dict(config=lock,mode=cfg["mode"],weights=weights,seeds=cfg["seeds"],
               forecast=digest(out/"forecast.npz"),python=platform.python_version(),
               torch=str(torch.__version__),cuda=torch.version.cuda,variant="full",windows=len(rows)))
 
@@ -113,7 +117,8 @@ def export(run):
     receipt = json.loads((out/"receipt.json").read_bytes())
     if (receipt["variant"] != "full" or receipt["mode"] != cfg["mode"] or receipt["config"] != digest(folder/"config.json")
             or digest(out/"forecast.npz") != receipt["forecast"]
-            or receipt["weights"] != {str(s):digest(out/str(s)/"last.pt") for s in SEEDS}):
+            or receipt.get("seeds", list(SEEDS)) != cfg["seeds"]
+            or receipt["weights"] != {str(s):digest(out/str(s)/"last.pt") for s in cfg["seeds"]}):
         raise ValueError("Changed run, forecast or weights")
     real = cfg["mode"] == "real"
     if real:

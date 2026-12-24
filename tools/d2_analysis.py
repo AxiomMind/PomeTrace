@@ -8,7 +8,8 @@ import sys
 import numpy as np
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from src.forecast.d2 import BASE, ALL, SEEDS, score, save_json, scoring_labels, training_labels
+from src.forecast.d2 import BASE, CORE, score, save_json, scoring_labels, training_labels
+from src.forecast.d3 import validate_plan
 from src.forecast.protocol import load_protocol, target_matrix
 from src.forecast.d2_data import fixtures
 from src.forecast.d2_scope import approved_rows
@@ -34,8 +35,11 @@ def paired(y, probs, trees, draws=5000):
                        for t in unique])
         stats[v] = (macro(cm.sum(0)),macro((weights@cm.reshape(len(unique),-1)).reshape(-1,4,3,3)))
     records = []
-    for a,b in [('weather','calendar'),('weather','weather_shuffle'),('full','defects'),
-                ('history','last'),('full','weather')]:
+    pairs = [('weather','calendar'),('weather','weather_shuffle'),('full','defects'),
+             ('history','last'),('full','weather')]
+    if set(probs) == set(CORE):
+        pairs = [('full','defects'),('defects','history'),('history','persistence')]
+    for a,b in pairs:
         diff = stats[a][0]-stats[b][0]
         sims = stats[a][1]-stats[b][1]
         for h,d in enumerate(diff):
@@ -54,8 +58,7 @@ def analyze(run):
     from matplotlib import font_manager
     folder = BASE/"runs"/run
     cfg = json.loads((folder/"config.json").read_bytes())
-    if set(cfg["variants"])!=set(ALL) or sorted(cfg["folds"])!=list(range(1,6)) or cfg["seeds"]!=list(SEEDS):
-        raise ValueError("Require complete paired suite")
+    validate_plan(cfg)
     score(run)
     _,tr,rows,_=load_protocol()
     smoke = cfg["mode"]=="smoke"
@@ -75,8 +78,8 @@ def analyze(run):
     def read(f,s,v):
         with np.load(folder/f"fold{f}/seed{s}/{v}.npz",allow_pickle=False) as z:
             return z["prob"].astype(float)
-    probs = {v:np.concatenate([np.mean([read(f,s,v) for s in SEEDS],axis=0)
-                                for f in cfg["folds"]]) for v in ALL}
+    probs = {v:np.concatenate([np.mean([read(f,s,v) for s in cfg["seeds"]],axis=0)
+                                for f in cfg["folds"]]) for v in cfg["variants"]}
     scores = {v:score_horizons(y,p) for v,p in probs.items()}
     incident = []
     for h in range(4):
@@ -86,7 +89,7 @@ def analyze(run):
         incident.append(dict(horizon=h+1,n=int(known.sum()),cases=int(actual.sum()),
             detected=int((actual & guess).sum()),false_positive=int((~actual & guess).sum()),
             recall=float(guess[actual].mean()) if actual.any() else None))
-    save_json(folder/'ensemble.json',dict(mode=cfg['mode'],n_trees=len(set(trees)),scores=scores,
+    save_json(folder/'ensemble.json',dict(mode=cfg['mode'],seeds=cfg['seeds'],n_trees=len(set(trees)),scores=scores,
               healthy_at_origin=score_horizons(y[healthy],probs['full'][healthy]),incident=incident))
     records = paired(y,probs,trees)
     with (folder/'paired.csv').open('w',newline='',encoding='utf-8-sig') as fp:
@@ -104,7 +107,8 @@ def analyze(run):
     mid = fig.add_gridspec(1,2,top=.61,bottom=.37,left=.07,right=.97,wspace=.50)
     bot = fig.add_gridspec(1,1,top=.21,bottom=.075,left=.07,right=.99)
     fig.text(.5,.935,'阶段编码    0 健康期     1 初发期     2 发病期',ha='center')
-    fig.suptitle(('模拟数据 · 仅验证流程，禁止作为研究结论' if smoke else '留出树回测 · 三种子概率均值')+
+    label = '留出树回测 · 单种子 17' if len(cfg['seeds']) == 1 else '留出树回测 · 三种子概率均值'
+    fig.suptitle(('模拟数据 · 仅验证流程，禁止作为研究结论' if smoke else label)+
                  '     |     D2    四周预测',fontsize=19,color='#84351d' if smoke else '#164e52')
     for h,item in enumerate(scores['full']):
         ax=fig.add_subplot(top[0,h])
@@ -115,7 +119,7 @@ def analyze(run):
         ax.set(xticks=range(3),yticks=range(3),xlabel='预测阶段',ylabel='真实阶段',
                title=f'第 {11+h} 周    n = {item["n"]}')
     ax=fig.add_subplot(mid[0,0])
-    for v in ALL:
+    for v in cfg["variants"]:
         ax.plot(range(11,15),[r['macro_f1'] for r in scores[v]],'o-',label=v,lw=2 if v=='full' else 1)
     ax.set(xticks=range(11,15),title='对照实验 · Macro-F1',xlabel='预测周')
     ax.legend(fontsize=9,loc='upper center',bbox_to_anchor=(.5,-.13),ncol=5)
@@ -127,7 +131,7 @@ def analyze(run):
             ax.plot([lo,hi],[i,i],color='#498886')
             ax.scatter(d,i,color='#143d4e')
     ax.set(yticks=range(12),yticklabels=[f'{a} − {b}   +{h}' for a,b,h,*_ in records[:12]],
-           title='气象增益 · 按树配对的 95% 区间',xlabel='Macro-F1 差值')
+           title='模型对照 · 按树配对的 95% 区间',xlabel='Macro-F1 差值')
     ax.invert_yaxis()
     ax=fig.add_subplot(bot[0,0])
     order=np.argsort(probs['full'][:,:,1:].sum((1,2)))

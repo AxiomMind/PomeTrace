@@ -12,6 +12,23 @@ from tools.d2_analysis import paired
 
 
 class FinalChecks(unittest.TestCase):
+    def test_core_requires_explicit_suite_and_complete_folds(self):
+        from src.forecast.d2 import CORE
+        from src.forecast.d3 import validate_plan
+        cfg = dict(mode="real", version="approved", limit=0, suite="core",
+                   folds=[1,2,3,4,5], seeds=[17], variants=list(CORE))
+        validate_plan(cfg)
+        validate_plan(dict(cfg, seeds=[17,29,43]))
+        for change in (dict(suite="standard"), dict(seeds=[29]), dict(folds=[1]),
+                       dict(limit=1), dict(variants=list(CORE[:-1]))):
+            with self.assertRaises(ValueError):
+                validate_plan({**cfg, **change})
+        y = np.tile(np.arange(3),3)[:,None].repeat(4,axis=1)
+        rows = paired(y, {v:np.eye(3)[y] for v in CORE}, np.arange(9)//3, 20)
+        self.assertEqual(len(rows),12)
+        self.assertEqual({(a,b) for a,b,*_ in rows}, {
+            ("full","defects"), ("defects","history"), ("history","persistence")})
+
     def test_refit_rejects_ambiguous_plan(self):
         from src.forecast.d3 import validate_plan, ALL, SEEDS
         plan = dict(mode="real",version="approved",limit=0,folds=[1,2,3,4,5],
