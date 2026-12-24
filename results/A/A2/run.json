@@ -1,5 +1,27 @@
 {
   "task": "A2",
+  "f3_mixed_evidence": {
+    "interface_revision": "e9a20d66d19747c2e1d26b973bc5f247a5f57842",
+    "status": "review",
+    "fold": 3,
+    "cutoff": 10,
+    "original_bytes": 640,
+    "confirmed_mask_encoding": 282,
+    "verified_target_masks": 922,
+    "verified_changed_prior_masks": 282,
+    "verified_support_references": 4374,
+    "npz_reread": 0,
+    "h38_plan": {
+      "original_bytes": 290,
+      "confirmed_mask_encoding": 74,
+      "inner_pending": 176
+    },
+    "synthetic_d2_mixed_tests": 7,
+    "review_rejections": 3,
+    "ready": 0,
+    "publication_allowed": false,
+    "training_allowed": false
+  },
   "review_w10_inner_f2_outer_f3_20261224": {
     "baseline": "fcda20f14b05c181639230629148cd0505c95e78",
     "device": "RTX 4090 D",
