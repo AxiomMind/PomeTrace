@@ -1,7 +1,7 @@
 {
   "task": "B2",
-  "commit": "5f163a65dd1d0242ed920c1229e69600283fd212",
-  "command": "python -m src.defects.selfcheck --out local/synthetic && python -m src.defects.bridge --input local/a2 --pins local/pins-reviewed.json --out local/bridge && python src/defects/check_bridge.py --bundle local/bridge --d2 ../PomeTrace-D2 && python -m unittest discover -s src/defects -p 'test_*.py' && python tools/check.py && python tools/test_seed.py && python -m src.defects.check_refit --d3 ../PomeTrace-D3 && python -m src.defects.check_candidates --input \"$MANIFEST_DIR\" --pins \"$PINS\" && python -m src.defects.check_candidates --input \"$MANIFEST_DIR\" --pins \"$PINS\" --receipt \"$RECEIPT\" --receipt-sha256 \"$RECEIPT_SHA256\" && python -m unittest src.defects.test_d2_residuals -v && python -m unittest src.defects.test_d2_banks -v && python -m src.defects.check_refit --d3 ../PomeTrace-D3 --bank-seed 29 && python -m src.defects.check_fold_index --archive \"$INDEX_ZIP\" --archive-sha256 \"$INDEX_ZIP_SHA256\" --approval \"$EXTRACTION_APPROVAL\" --approval-sha256 \"$EXTRACTION_SHA256\" --pins \"$FOLD_PINS\" --protocol protocol --image-index local/attachment1_index.jsonl && python -m src.defects.check_refit --d3 ../PomeTrace-D3 --bank-seed 29 --with-hold && python -m unittest src.defects.test_candidates.TestInnerIncrement",
+  "commit": "3b681ad5062539dcf0cdd4164f39b1e3fbab4d45",
+  "command": "python -m src.defects.selfcheck --out local/synthetic && python -m src.defects.bridge --input local/a2 --pins local/pins-reviewed.json --out local/bridge && python src/defects/check_bridge.py --bundle local/bridge --d2 ../PomeTrace-D2 && python -m unittest discover -s src/defects -p 'test_*.py' && python tools/check.py && python tools/test_seed.py && python -m src.defects.check_refit --d3 ../PomeTrace-D3 && python -m src.defects.check_candidates --input \"$MANIFEST_DIR\" --pins \"$PINS\" && python -m src.defects.check_candidates --input \"$MANIFEST_DIR\" --pins \"$PINS\" --receipt \"$RECEIPT\" --receipt-sha256 \"$RECEIPT_SHA256\" && python -m unittest src.defects.test_d2_residuals -v && python -m unittest src.defects.test_d2_banks -v && python -m src.defects.check_refit --d3 ../PomeTrace-D3 --bank-seed 29 && python -m src.defects.check_fold_index --archive \"$INDEX_ZIP\" --archive-sha256 \"$INDEX_ZIP_SHA256\" --approval \"$EXTRACTION_APPROVAL\" --approval-sha256 \"$EXTRACTION_SHA256\" --pins \"$FOLD_PINS\" --protocol protocol --image-index local/attachment1_index.jsonl && python -m src.defects.check_refit --d3 ../PomeTrace-D3 --bank-seed 29 --with-hold && python -m unittest src.defects.test_candidates.TestInnerIncrement && python -m unittest src.defects.test_f3_versions && python -m src.defects.f3_fixture",
   "environment": "Python 3.11.18, NumPy 2.4.6, PyTorch 2.16.0 CPU. A2 v2 frozen inputs, no encoder weights loaded. Delegated CPU check reported by A: Python 3.10.8, NumPy 1.26.4. B independent CPU readback on server: Python 3.10.8, NumPy 1.26.1.",
   "split": "F1 / W10, A2 v2. Excluded two entire reserved fruits. No approved training or scoring labels. Five-fold model checks use only synthetic vectors. Bank preflight counts use metadata only. F1/W10: B checked the index and verified the delegated report for 773 candidate frames. B subsequently read the same 773 candidate arrays on the server. All remain under review. F2 / W10 candidate-v1 checked separately against its own extraction scope.",
   "seed": 17,
@@ -530,9 +530,40 @@
       "legacy_read_only_replay": true,
       "training": false,
       "scoring": false
+    },
+    "f3_review": {
+      "status": "review",
+      "verification_only": true,
+      "frames": 922,
+      "valid_by_origin": {
+        "confirmed_mask_encoding": 1128,
+        "original_bytes": 2559
+      },
+      "synthetic": true,
+      "groups": 49,
+      "windows": 394,
+      "dependencies": 540,
+      "inner_pending": 176,
+      "original_bytes": 640,
+      "confirmed_mask_encoding": 282,
+      "tests": 11,
+      "suite": 153
+    },
+    "f3_scope_simulation": {
+      "mode": "synthetic_identity_perturbation",
+      "frames": 540,
+      "groups": 49,
+      "windows": 394,
+      "group_comparisons": 26460,
+      "window_comparisons": 212760,
+      "incorrect_change_sets": 0,
+      "real_npz_opened": false,
+      "normal_bank_allowed": false,
+      "training_allowed": false,
+      "scoring_allowed": false
     }
   },
-  "limitations": "Synthetic normal bank, interface checks only. Two single-frame histories cannot enter the D2 three-frame reader. No disease or scratch performance estimates. A1 uses a pinned reconstructed plan for this historical interface check. The subsequent index-only check uses the complete A1 frozen plan. A reported reading candidate files on the server. B validated the report and subsequently performed a separate CPU readback on the server. This does not establish mask quality. All candidate frames remain under review. No permission to train or score. Only weight digest declarations were checked. D3 refit interface verified on synthetic data only. No real refit authorization, inference or training. F2 readback was reported by A. B independently checked source images, support pairs and the metadata package only. No manual segmentation review or release.",
+  "limitations": "Synthetic normal bank, interface checks only. Two single-frame histories cannot enter the D2 three-frame reader. No disease or scratch performance estimates. A1 uses a pinned reconstructed plan for this historical interface check. The subsequent index-only check uses the complete A1 frozen plan. A reported reading candidate files on the server. B validated the report and subsequently performed a separate CPU readback on the server. This does not establish mask quality. All candidate frames remain under review. No permission to train or score. Only weight digest declarations were checked. D3 refit interface verified on synthetic data only. No real refit authorization, inference or training. F2 readback was reported by A. B independently checked source images, support pairs and the metadata package only. No manual segmentation review or release. F3 checks used synthetic arrays and a separate metadata-only dependency simulation. No F3 server readback, release, mask quality clearance or temporal approval.",
   "refit_check_commit": "a7f9601e4d02c9669e22de08ed571cd92a66ca26",
   "candidate_index_commit": "fb741d95c674a7979fb5102b6cc22eed3a7caa62"
 }
