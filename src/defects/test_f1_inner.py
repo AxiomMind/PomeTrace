@@ -1,4 +1,5 @@
 """Metadata-only test of the two F1 development roles. No real frames or labels."""
+from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -7,7 +8,7 @@ import unittest
 from src.defects.bridge import WEIGHT_SHA256
 from src.defects.d2_residuals import inspect_release
 from src.defects.f1_inner import SUPPORT_POLICY
-from src.defects.refit_fixture import _write
+from src.defects.refit_fixture import _frames, _write
 from src.defects.subspace import Scope, fingerprint
 
 
@@ -71,6 +72,37 @@ def example(root):
 
 
 class InnerSourceTests(unittest.TestCase):
+    def test_d2_single_config_validation_is_not_fit_data(self):
+        from src.defects.test_d2_residuals import release_fixture
+        with TemporaryDirectory() as d:
+            root = Path(d).resolve()
+            _, args = example(root)
+            scope = args["scope"]
+            cfg = dict(views=["full", "TL", "TR", "BL", "BR"], feature_dim=1024,
+                       allowlist_sha256=scope.allowlist_sha256, groups_sha256=scope.groups_sha256,
+                       frozen_sha256=scope.frozen_sha256, valid_min_fraction=.5,
+                       patch_size=16, image_size=512, local_fraction=.6,
+                       support_policy="training_tree_other_fruit_through_query_week")
+            scope = replace(scope, config=fingerprint(cfg))
+            rows = list(_frames(root, scope.config, [dict(fruit_id="2_100", week="week_01")],
+                                [(f,w,"train") for f,w in sorted(scope.permitted)], fold=1))
+            data = release_fixture(dict(schema=1, fold=1, cutoff=10, config=cfg, inner_trees=[9],
+                                        config_sha256=scope.config, groups_sha256=scope.groups_sha256,
+                                        weights_sha256=WEIGHT_SHA256, entries=rows, training_allowed=True), scope)
+            rows[1].update(training_allowed=False, validation_allowed=True, normal_bank_allowed=False)
+            def read(inner=(9,)):
+                return inspect_release(source=root, index_sha256=_write(root/"index.json", data),
+                                       scope=scope, inner_trees=inner, read_arrays=True)
+            result = read()
+            self.assertEqual((result["train"], result["validation"], result["npz_verified"]), (1,1,2))
+            with self.assertRaises(ValueError):
+                read(())
+            for name in ("training_allowed", "validation_allowed", "normal_bank_allowed"):
+                rows[1][name] = not rows[1][name]
+                with self.assertRaises(ValueError):
+                    read()
+                rows[1][name] = not rows[1][name]
+
     def test_release_keeps_validation_out_of_fit_and_bank(self):
         with TemporaryDirectory() as d:
             root = Path(d).resolve()

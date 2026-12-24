@@ -67,6 +67,17 @@ class BankPlanTests(unittest.TestCase):
         self.assertEqual(a.scope, at_origin(self.scope, 3))
         self.assertEqual(banks["2_1", 4].audit["normal_max_week"], 2)
         self.assertEqual(banks["7_1", 10].members, {"1_1", "1_2", "2_1", "4_1"})
+        out = self.plan.parent / "banks"
+        index = db.save_banks(banks, out)
+        self.assertEqual(len(index["groups"]), 3)
+        v = index["windows"]["week_03/1_1"]
+        self.assertEqual(v, index["windows"]["week_03/1_2"])
+        with np.load(out/index["groups"][v]["file"], allow_pickle=False) as saved:
+            self.assertEqual(set(saved.files), {"mean", "axes", "members"})
+            np.testing.assert_array_equal(saved["axes"], a.axes)
+            np.testing.assert_array_equal(saved["mean"], a.mean)
+        with self.assertRaises(ValueError):
+            db.save_banks(banks, out)
 
     def test_missing_or_invalid_grant_before_source_read(self):
         with patch.object(db, "_source") as read:

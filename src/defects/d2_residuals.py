@@ -77,6 +77,9 @@ def _source(source, pin, scope, synthetic, evaluation, *, inner_trees=(), mixed=
     _check_versions(index, scope)
     cfg = index["config"]
     inner_release = mixed is not None and scope.fold == 1
+    # D2 inner_tree=9 uses role=train on both sides, with separate row permissions.
+    # Never treat a validation row as eligible for fitting on the basis of role alone.
+    single_inner = mixed is None and bool(index.get("inner_trees"))
     if mixed is not None:
         require(isinstance(mixed, dict) and mixed.get("approved") is (not synthetic),
                 "Mixed configuration requires a separately approved registry")
@@ -103,7 +106,19 @@ def _source(source, pin, scope, synthetic, evaluation, *, inner_trees=(), mixed=
         require(index.get("purpose") != "mixed_release_v1" and "source_config_sha256" not in index
                 and index.get("status") != "review" and index.get("time_verified") is not False,
                 "Review or missing mixed registry")
-        support_scope = _support_scope(scope, cfg, inner_trees, evaluation)
+        if single_inner:
+            require(scope.fold == 1 and scope.held == {7, 3} and not synthetic
+                    and index["inner_trees"] == [9] and tuple(inner_trees) == (9,)
+                    and cfg.get("inner_trees", [9]) == [9] and not evaluation
+                    and type(index["inner_trees"][0]) is int
+                    and type(cfg.get("inner_trees", [9])[0]) is int
+                    and index.get("evaluation_allowed", False) is False,
+                    "Single-config F1 requires a separate tree 9 validation partition")
+            # Only narrow the support roster. The signed NPZ configuration is unchanged.
+            support_scope = _support_scope(scope, {"inner_trees": index["inner_trees"]},
+                                           inner_trees, evaluation)
+        else:
+            support_scope = _support_scope(scope, cfg, inner_trees, evaluation)
     expected_policy = SUPPORT_POLICY if inner_release else "training_tree_other_fruit_through_query_week"
     require(cfg.get("support_policy") == expected_policy
             and cfg.get("allowlist_sha256") == scope.allowlist_sha256
@@ -134,9 +149,10 @@ def _source(source, pin, scope, synthetic, evaluation, *, inner_trees=(), mixed=
                     and row.get("config_sha256", scope.config) == scope.config,
                     "Missing configuration registry or unverified frame time")
         if not synthetic:
-            fit_role = role in ("train", "inner_train")
+            validation = role == "inner_val" or (single_inner and tree(f) == 9)
+            fit_role = role in ("train", "inner_train") and not validation
             require(row.get("training_allowed") is fit_role
-                    and (not inner_release or row.get("validation_allowed", False) is (role == "inner_val"))
+                    and row.get("validation_allowed", False) is validation
                     and row.get("evaluation_allowed") is (role == "eval")
                     and row.get("scoring_allowed") is False and row.get("synthetic", False) is False
                     and type(row.get("normal_bank_allowed")) is bool
@@ -181,7 +197,7 @@ def inspect_release(*, source, index_sha256, scope, evaluation_keys=frozenset(),
             del vectors
         require(sha256((root / "index.json").read_bytes()).hexdigest() == index_sha256,
                 "实读期间索引发生变化")
-    validation = sum(r["role"] == "inner_val" for r in rows.values())
+    validation = sum(r.get("validation_allowed") is True for r in rows.values())
     return dict(fold=scope.fold, index_sha256=index_sha256, entries=len(rows),
                 train=len(rows)-len(evaluation_keys)-validation, validation=validation,
                 evaluation=len(evaluation_keys),

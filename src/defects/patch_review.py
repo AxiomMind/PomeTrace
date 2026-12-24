@@ -115,7 +115,8 @@ def export_patch_review(*, source, index_sha256, scope, residuals, audit_sha256,
     if "development_filter" in audit:
         check_withheld_source(entries, set(audit["development_filter"]["withheld_fruits"]))
     row = entries.get((fruit_id, week))
-    require(row and row["role"] in ("train", "inner_train"), "只可复核拟合侧开发帧")
+    require(row and row["role"] in ("train", "inner_train")
+            and row.get("validation_allowed", False) is False, "只可复核拟合侧开发帧")
     name = window + "/" + row["path"]
     pin = files.get(name)
     raw = _checked(residuals / name, pin)

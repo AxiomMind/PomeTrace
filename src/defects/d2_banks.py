@@ -1,7 +1,12 @@
 """Group D2 windows by origin and excluded tree. No access to outer labels."""
 from collections import Counter, defaultdict
 from dataclasses import replace
+from hashlib import sha256
+import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import numpy as np
 
 from .bank_versions import bank_versions
 from .bridge import _read_verified
@@ -168,3 +173,39 @@ def build_banks(*, source, scope, plan_file, plan_sha256, labels_file, cache_mib
         for fid in queries:
             banks[fid, t] = bank
     return banks
+
+
+def save_banks(banks, out):
+    """Save one fitted subspace per group privately, without the source patch tensors."""
+    out = Path(out)
+    require(banks and not out.exists() and out.resolve() == out.absolute(), "Need new bank directory")
+    plans = {b.audit["plan_sha256"] for b in banks.values()}
+    require(len(plans) == 1 and valid_sha(next(iter(plans))), "Different bank plans")
+    groups, windows = {}, {}
+    with TemporaryDirectory(dir=out.parent) as tmp:
+        stage = Path(tmp) / "banks"
+        stage.mkdir(mode=0o700)
+        for (fid, t), bank in sorted(banks.items()):
+            a = bank.audit
+            version = a["group_version_sha256"]
+            require(valid_sha(version) and a["origin"] == t and a["seed"] == BANK_SEED
+                    and a["training_allowed"] is True and not a.get("synthetic")
+                    and a["normal_max_week"] <= t-2 and fid not in bank.members
+                    and a["excluded_tree"] == (None if tree(fid) in bank.scope.held else tree(fid)),
+                    "Bank and query do not match")
+            windows[f"week_{t:02d}/{fid}"] = version
+            if version in groups:
+                require(groups[version][0] is bank, "Different fits use the same version")
+                continue
+            path = stage / (version + ".npz")
+            with path.open("xb") as f:
+                np.savez(f, mean=bank.mean, axes=bank.axes, members=sorted(bank.members))
+            groups[version] = (bank, dict(file=path.name, sha256=sha256(path.read_bytes()).hexdigest(),
+                                         audit=a, audit_sha256=fingerprint(a)))
+        index = dict(plan_sha256=plans.pop(), windows=windows,
+                     groups={v:item for v, (_, item) in groups.items()})
+        (stage/"index.json").write_text(json.dumps(index, sort_keys=True, allow_nan=False) + "\n",
+                                       encoding="utf-8")
+        require(not out.exists() and not out.is_symlink(), "Bank output already exists")
+        stage.rename(out)
+    return index
