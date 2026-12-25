@@ -183,5 +183,28 @@
       "comparison_atol": 1e-12
     },
     "real_results": null
+  },
+  "core_outer": {
+    "commit": "4094d47d47b3c267b89d857f28437d4289d6d7d8",
+    "d_commit": "76e5a69143c425d5e7d8fcfc13a8e0ecf43f6638",
+    "mode": "smoke",
+    "seed": 17,
+    "commands": [
+      "python -m src.weather.verify_gain <D-checkout> first --mode smoke --table5",
+      "python -m src.weather.verify_gain <D-checkout> pooled --mode smoke --table5"
+    ],
+    "first_outer": {
+      "prediction_files": 4,
+      "intervals": false
+    },
+    "five_outer": {
+      "prediction_files": 20,
+      "d_paired_rows": 12
+    },
+    "primary_pair": [
+      "full",
+      "defects"
+    ],
+    "real_results": null
   }
 }
