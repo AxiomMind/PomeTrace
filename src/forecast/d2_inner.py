@@ -33,7 +33,27 @@ def split_inner(rows, windows, inner):
     return fit, valid
 
 
-def prepare(receipt, pin):
+def visual_scope(fit, valid, bank, plan):
+    """Exclude suspect visual inputs without discarding adjudicated targets."""
+    held = set(map(tuple, plan["held"]))
+    require(len(held) == 9 and held <= bank, "Unexpected visual hold")
+    old = {k for r in fit + valid for k in history_keys(r)} | bank
+    fit, valid = ([r for r in rows if not held.intersection(history_keys(r))]
+                  for rows in (fit, valid))
+    bank = bank - held
+    history = {k for r in fit + valid for k in history_keys(r)}
+    required = history | bank
+    windows = [(r["fruit_id"], int(r["origin"][-2:])) for r in fit + valid]
+    active = {(tree(f), o) for f, o in windows}
+    for name, values in dict(windows=windows, history=history, required=required,
+                             normal=bank, unused=old-required-held, held=held).items():
+        require(sorted(values) == sorted(map(tuple, plan[name])), "Mismatch: " + name)
+    require((len(fit), len(valid), len(history), len(bank), len(required), len(active))
+            == (205, 70, 369, 108, 392, 51), "Unexpected visual partition")
+    return fit, valid, history, bank
+
+
+def prepare(receipt, pin, qc=None):
     with ZipFile(BytesIO(verified(receipt, pin))) as archive, TemporaryDirectory(dir=receipt.parent) as tmp:
         grant = json.loads(archive.read("F1-label-grant.json"), object_pairs_hook=unique)
         scope = json.loads(archive.read("F1-B2-scope.json"), object_pairs_hook=unique)
@@ -67,6 +87,8 @@ def prepare(receipt, pin):
                       and int(k[1][-2:]) <= group["origin"] - 2)
         require(len(keys) == group["count"] and key_digest(keys) == group["members_sha256"],
                 "Bank group mismatch")
+    if qc is not None:
+        fit, valid, frames, bank = visual_scope(fit, valid, bank, qc)
     fit_fruits = {r["fruit_id"] for r in fit}
     labels = tuple({k: v for k, v in part.items() if k[0] in fit_fruits} for part in labels)
     weather = WeatherHistory()
@@ -102,8 +124,13 @@ def main():
     cli.add_argument("--fit", action="store_true")
     cli.add_argument("--release-sha256")
     cli.add_argument("--output", type=Path)
+    cli.add_argument("--qc-plan", type=Path, help="QC9 visual scope; fitting requires separate approval")
     args = cli.parse_args()
-    parts = prepare(args.receipt, args.sha256)
+    if args.fit and not args.qc_plan:
+        cli.error("Original scope suspended: provide the QC9 plan and separate release")
+    raw = args.qc_plan.read_bytes() if args.qc_plan else None
+    qc = json.loads(raw, object_pairs_hook=unique) if raw is not None else None
+    parts = prepare(args.receipt, args.sha256, qc)
     if not args.fit:
         return
     if not args.release_sha256 or not args.output:
@@ -111,7 +138,8 @@ def main():
     root = args.receipt.parent
     release = json.loads(verified(root/"inner_release.json", args.release_sha256),
                          object_pairs_hook=unique)
-    require(release["receipt_sha256"] == args.sha256 and release["inner_training_allowed"] is True
+    require(isinstance(qc, dict) and release.get("qc_plan_sha256") == hashlib.sha256(raw).hexdigest()
+            and release["receipt_sha256"] == args.sha256 and release["inner_training_allowed"] is True
             and type(release["fold"]) is int and release["b2_sha256"]
             and release["validation_allowed"] is True and release["normal_seed"] == 29
             and release["inner_trees"] == [9] and release["fold"] == 1,

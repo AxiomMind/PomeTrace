@@ -23,6 +23,27 @@ def tree(fid):
     return int(fid.split("_")[0])
 
 
+def checked_policy(idx, fold, held, inner_tree):
+    """The frozen-mask policy belongs only to a separately approved F1 inner release."""
+    cfg = idx["config"]
+    if cfg.get("support_policy") == "training_tree_other_fruit_through_query_week":
+        return cfg.get("version") != "inner405-single-v1"
+    return (cfg.get("support_policy") == "frozen_order_exclude_held_inner_same_fruit_and_future"
+            and fold == 1 and type(inner_tree) is int and inner_tree == 9 and held == [7, 3]
+            and type(cfg.get("fold")) is int and cfg["fold"] == fold
+            and type(cfg.get("cutoff")) is int and cfg["cutoff"] == 10
+            and cfg.get("held") == held and all(type(t) is int for t in cfg["held"])
+            and cfg.get("inner_trees") == idx.get("inner_trees") == [9]
+            and type(cfg["inner_trees"][0]) is type(idx["inner_trees"][0]) is int
+            and cfg.get("version") == "inner405-single-v1"
+            and cfg.get("purpose") == "inner_fixed_mask_review"
+            and cfg.get("mask_source") == "frozen_final_png"
+            and idx.get("purpose") == "d2_visual_source" and idx.get("status") == "ready"
+            and idx.get("scoring_allowed") is False and idx.get("evaluation_allowed", False) is False
+            and all(idx.get(k) is True for k in ("quality_accepted", "time_verified",
+                                                "publication_allowed", "training_allowed")))
+
+
 class A2Fold:
     def __init__(self, path, fold, index_sha, *, b2_sha=None, pilot=False, for_training=False,
                  mixed=None, inner_tree=None):
@@ -45,7 +66,7 @@ class A2Fold:
                 or idx["schema"] != 1 or idx["fold"] != fold or idx["cutoff"] != 10
                 or idx["groups_sha256"] != hashlib.sha256(protocol).hexdigest()
                 or idx["config_sha256"] != hashlib.sha256(config).hexdigest()
-                or idx["config"]["support_policy"] != "training_tree_other_fruit_through_query_week"):
+                or not checked_policy(idx, fold, held, inner_tree)):
             raise ValueError("Incompatible A2 fold, configuration or support policy")
         if for_training and (pilot or idx.get("training_allowed") is not True
                              or idx.get("purpose") in ("synthetic", "verification_only")
@@ -71,6 +92,13 @@ class A2Fold:
             if inner_tree is not None and role == "eval":
                 raise ValueError("Outer tree in inner release")
             validation = tree(fid) == inner_tree
+            if idx["config"].get("version") == "inner405-single-v1" and (
+                    row.get("quality_accepted") is not True or row.get("time_verified") is not True
+                    or row.get("config_sha256") != idx["config_sha256"]
+                    or row.get("validation_allowed") is not validation
+                    or row.get("evaluation_allowed") is not False
+                    or row.get("scoring_allowed") is not False):
+                raise ValueError("Missing single-config quality, time or role approval")
             key = f"{w}__{fid}"
             if (w not in weeks or key in self.files or row["role"] != role
                     or row["status"] != "ready" or row["path"] != key+".npz"

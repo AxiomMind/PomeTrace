@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from src.forecast.d2_a2 import A2Fold, ROOT, join_b2
+from src.forecast.d2_a2 import A2Fold, ROOT, join_b2, checked_policy
 from src.forecast.d2_data import fixtures
 from src.forecast.d2_inner import run_models, split_inner
 
@@ -20,6 +20,24 @@ def row(t):
 
 
 class Inner(unittest.TestCase):
+    def test_frozen_policy_requires_approved_single_release(self):
+        cfg = dict(support_policy="frozen_order_exclude_held_inner_same_fruit_and_future",
+                   fold=1, cutoff=10, held=[7, 3], inner_trees=[9], version="inner405-single-v1",
+                   purpose="inner_fixed_mask_review", mask_source="frozen_final_png")
+        idx = dict(config=cfg, purpose="d2_visual_source", status="ready", inner_trees=[9],
+                   scoring_allowed=False, evaluation_allowed=False, quality_accepted=True,
+                   time_verified=True, publication_allowed=True, training_allowed=True)
+        def accepted(index):
+            return checked_policy(index, 1, [7, 3], 9)
+        self.assertTrue(accepted(idx))
+        self.assertFalse(checked_policy(idx, 1, [7, 3], None))
+        for change in (dict(time_verified=False), dict(status="review"), dict(inner_trees=[9.0]),
+                       dict(scoring_allowed=True), dict(quality_accepted=False),
+                       dict(config=dict(cfg, fold=True)), dict(config=dict(cfg, version="mixed")),
+                       dict(config=dict(cfg, support_policy="training_tree_other_fruit_through_query_week"))):
+            with self.subTest(change=change):
+                self.assertFalse(accepted(dict(idx, **change)))
+
     def test_partition(self):
         a, b = row(1), row(9)
         windows = [["1_1", 3], ["9_1", 3]]
