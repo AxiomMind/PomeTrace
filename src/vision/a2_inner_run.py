@@ -1,4 +1,4 @@
-"""F1 checkpoints. Use a2_inner or the separately authorized a2_eval84 entry."""
+"""Checkpoint and audit authorized fresh segmentations, one fold at a time."""
 import json
 import os
 from pathlib import Path
@@ -174,7 +174,9 @@ def audit(folder, rows, docs, assets):
     fold = entries[0]["fold"]
     require(fold == docs["request"].get("fold", fold) == assets.get("fold", fold)
             and all(e["fold"] == fold for e in entries), "Mixed or incorrect fold")
-    index = dict(schema=1, fold=fold, cutoff=10, inner_trees=[] if evaluation else [9], config_sha256=cfg,
+    inner = [] if evaluation else docs["config"].get("inner_trees", [9])
+    require(evaluation or inner == docs["request"].get("inner_trees", inner), "Wrong inner tree binding")
+    index = dict(schema=1, fold=fold, cutoff=10, inner_trees=inner, config_sha256=cfg,
                  config=docs["config"], weights_sha256=WEIGHT_SHA256, status="review",
                  training_allowed=False, publication_allowed=False, entries=entries,
                  **{k: docs["config"][k] for k in ("allowlist_sha256", "groups_sha256", "frozen_sha256")})
@@ -197,8 +199,9 @@ def audit(folder, rows, docs, assets):
     print(json.dumps(summary))
 
 
-def check_slot(end, quota, free, remaining):
-    require(end and 15 < end - time.time() <= 1800, "Need current D slot end within 30 minutes")
+def check_slot(end, quota, free, remaining, minutes=30):
+    require(minutes in (15, 30, 45) and end and 15 < end - time.time() <= minutes * 60,
+            "Need current D slot within requested time")
     require(quota and min(free, quota) >= RESERVE + remaining * (FRAME + 2**20),
             "Insufficient verified quota or disk space")
 
@@ -221,10 +224,10 @@ def run(root, args, docs, assets, frozen):
     def remaining():
         return sum(not (folder / "qc" / key(r)).is_dir() for r in assets["frames"])
 
-    check_slot(args.slot_end, args.quota_bytes, shutil.disk_usage(root).free, remaining())
+    minutes = req.get("slot_minutes", 30)
+    check_slot(args.slot_end, args.quota_bytes, shutil.disk_usage(root).free, remaining(), minutes)
     rows, models = preflight(root, args.data, args.deps, assets, frozen)
-    if req.get("role") == "eval":
-        rows = [dict(r, fold=req["fold"]) for r in rows]
+    rows = [dict(r, fold=req["fold"]) for r in rows]
     if not folder.exists():
         folder.mkdir(parents=True, exist_ok=False)
         publish(state, binding)
@@ -247,11 +250,11 @@ def run(root, args, docs, assets, frozen):
         plan = dict(docs["config"], fold=req["fold"], cutoff=req["cutoff"])
         refs, src = references(plan, frozen, row, args.data, root / "local/a1/masks", pool)
         require(src == identity(row, req["actual_config_sha256"])["support"], "Runtime support mismatch")
-        check_slot(args.slot_end, args.quota_bytes, shutil.disk_usage(folder).free, 1)
+        check_slot(args.slot_end, args.quota_bytes, shutil.disk_usage(folder).free, 1, minutes)
         return process(engine, _image(checked_path(args.data, row)), refs)
 
     for i, row in enumerate(rows, 1):
-        check_slot(args.slot_end, args.quota_bytes, shutil.disk_usage(folder).free, 1)
+        check_slot(args.slot_end, args.quota_bytes, shutil.disk_usage(folder).free, 1, minutes)
         checkpoint(folder, row, req["actual_config_sha256"], encode)
         print(i, len(rows), flush=True)
     print("Encoding complete. Exit GPU process and invoke --readback on CPU.")

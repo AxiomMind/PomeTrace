@@ -173,3 +173,18 @@ class InnerExecution(unittest.TestCase):
         idx = json.loads((self.root/"candidates.json").read_bytes())
         self.assertEqual((idx["fold"], idx["entries"][0]["fold"]), (5, 5))
         self.assertFalse(idx["evaluation_allowed"])
+
+    def test_refresh_keeps_actual_fold_and_inner_tree(self):
+        for fold, trees, role in ((3, [10], "inner_val"), (4, [], "train")):
+            folder = self.root / str(fold)
+            (folder / "qc").mkdir(parents=True)
+            row = dict(self.row, fold=fold, fruit_id="10_12" if trees else "2_1", role=role)
+            runner.checkpoint(folder, row, self.cfg, self.simulate)
+            docs = self.docs()
+            docs["request"].update(fold=fold, inner_trees=trees)
+            docs["config"].update(inner_trees=trees)
+            runner.audit(folder, [row], docs, {"fold": fold, "support_assets": {}})
+            index = json.loads((folder / "candidates.json").read_bytes())
+            self.assertEqual((index["fold"], index["inner_trees"]), (fold, trees))
+            self.assertEqual(index["entries"][0]["role"], role)
+            self.assertFalse(index["publication_allowed"])
