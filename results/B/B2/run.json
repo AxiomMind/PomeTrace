@@ -1,0 +1,569 @@
+{
+  "task": "B2",
+  "commit": "3b681ad5062539dcf0cdd4164f39b1e3fbab4d45",
+  "command": "python -m src.defects.selfcheck --out local/synthetic && python -m src.defects.bridge --input local/a2 --pins local/pins-reviewed.json --out local/bridge && python src/defects/check_bridge.py --bundle local/bridge --d2 ../PomeTrace-D2 && python -m unittest discover -s src/defects -p 'test_*.py' && python tools/check.py && python tools/test_seed.py && python -m src.defects.check_refit --d3 ../PomeTrace-D3 && python -m src.defects.check_candidates --input \"$MANIFEST_DIR\" --pins \"$PINS\" && python -m src.defects.check_candidates --input \"$MANIFEST_DIR\" --pins \"$PINS\" --receipt \"$RECEIPT\" --receipt-sha256 \"$RECEIPT_SHA256\" && python -m unittest src.defects.test_d2_residuals -v && python -m unittest src.defects.test_d2_banks -v && python -m src.defects.check_refit --d3 ../PomeTrace-D3 --bank-seed 29 && python -m src.defects.check_fold_index --archive \"$INDEX_ZIP\" --archive-sha256 \"$INDEX_ZIP_SHA256\" --approval \"$EXTRACTION_APPROVAL\" --approval-sha256 \"$EXTRACTION_SHA256\" --pins \"$FOLD_PINS\" --protocol protocol --image-index local/attachment1_index.jsonl && python -m src.defects.check_refit --d3 ../PomeTrace-D3 --bank-seed 29 --with-hold && python -m unittest src.defects.test_candidates.TestInnerIncrement && python -m unittest src.defects.test_f3_versions && python -m src.defects.f3_fixture",
+  "environment": "Python 3.11.18, NumPy 2.4.6, PyTorch 2.16.0 CPU. A2 v2 frozen inputs, no encoder weights loaded. Delegated CPU check reported by A: Python 3.10.8, NumPy 1.26.4. B independent CPU readback on server: Python 3.10.8, NumPy 1.26.1.",
+  "split": "F1 / W10, A2 v2. Excluded two entire reserved fruits. No approved training or scoring labels. Five-fold model checks use only synthetic vectors. Bank preflight counts use metadata only. F1/W10: B checked the index and verified the delegated report for 773 candidate frames. B subsequently read the same 773 candidate arrays on the server. All remain under review. F2 / W10 candidate-v1 checked separately against its own extraction scope.",
+  "seed": 17,
+  "synthetic_seeds": [
+    17,
+    29,
+    43
+  ],
+  "metrics": {
+    "bridge": {
+      "fold": 1,
+      "origin": 10,
+      "seed": 17,
+      "input_frames": 20,
+      "frames": 14,
+      "fruits": 6,
+      "valid": 59867,
+      "masked": 22591,
+      "visible": [
+        4,
+        4,
+        6
+      ],
+      "complete": 4,
+      "shape": [
+        6,
+        3,
+        4581,
+        1
+      ],
+      "synthetic_bank": true,
+      "training_allowed": false,
+      "labels_used": false,
+      "a1_reconstructed": true,
+      "geometry_checked": true,
+      "weight_digest_declaration_checked": true
+    },
+    "algebra": {
+      "synthetic": true,
+      "checks": 15,
+      "max_abs_error": 2.178438904820723e-07,
+      "per_bank": 60,
+      "rank": 8,
+      "training_allowed": false
+    },
+    "d2": {
+      "source": "ca381f1d613aa4dc80b3a5dd74dd1bf076317aac",
+      "version": "b2-interface-only",
+      "frames": 14,
+      "fruits": 6,
+      "blocks": 59867,
+      "checked_both_switches": true,
+      "frame_and_coordinate_mismatches": 0,
+      "batches": {
+        "history": {
+          "shape": [
+            4,
+            3,
+            4581,
+            1025
+          ],
+          "blocks": 51551,
+          "padding": 3421,
+          "residual": false
+        },
+        "defects": {
+          "shape": [
+            4,
+            3,
+            4581,
+            1025
+          ],
+          "blocks": 51551,
+          "padding": 3421,
+          "residual": true
+        },
+        "full": {
+          "shape": [
+            4,
+            3,
+            4581,
+            1025
+          ],
+          "blocks": 51551,
+          "padding": 3421,
+          "residual": true
+        },
+        "last": {
+          "shape": [
+            6,
+            1,
+            4327,
+            1025
+          ],
+          "blocks": 25460,
+          "padding": 502,
+          "residual": false
+        }
+      },
+      "complete_histories": 4,
+      "w10_only": 2,
+      "weather": "synthetic zeros",
+      "used_labels": false,
+      "training": false
+    },
+    "padding": {
+      "shape": [
+        6,
+        3,
+        4581,
+        1
+      ],
+      "visible": [
+        4,
+        4,
+        6
+      ],
+      "valid": 59867,
+      "masked": 22591,
+      "missing": 4,
+      "all_scratch_unknown": true,
+      "masked_residual_zero": true,
+      "frame_mismatches": 0
+    },
+    "formal_samples": 0,
+    "revalidation": {
+      "unit_tests": 26,
+      "synthetic_runs": 15,
+      "unchanged_npz_files": 15,
+      "unchanged_npz_arrays": 201,
+      "full_frozen_a1_verified": false,
+      "transition_policy_count": 2,
+      "checked_scope_windows": 50,
+      "policy_order_invariant": true,
+      "invalid_policy_inputs_rejected": 5
+    },
+    "refit_interface": {
+      "code": "a7f9601e4d02c9669e22de08ed571cd92a66ca26",
+      "d3": "08fa0eade085ac867c14558643bbf68d4c5722f0",
+      "layout": "joint_npz",
+      "held_fold": 0,
+      "synthetic_only": true,
+      "unit_tests": 44,
+      "refit_tests": 18,
+      "development_windows": 4,
+      "development_frames": 12,
+      "inference_windows": 17,
+      "inference_frames": 51,
+      "week_range": [
+        8,
+        9,
+        10
+      ],
+      "cpu_reader": "check_refit_cache + load_frame + Windows.batch",
+      "approvals_on_disk": false,
+      "training_runs": 0,
+      "real_frames_used": 0
+    },
+    "candidate_index": {
+      "mode": "index_only",
+      "declared": {
+        "fold": 1,
+        "cutoff": 10,
+        "frames": 773,
+        "fruits": 90,
+        "reviewed": 259,
+        "reencoded": 233,
+        "reused": 540,
+        "valid_patches": 3300213,
+        "updated_valid": 1001550,
+        "total_patches": 3957760,
+        "min_valid": 3204,
+        "max_valid": 4877,
+        "invalid_files": 0,
+        "support_references": 3863,
+        "review": 773,
+        "ready": 0
+      },
+      "npz_verified": 0,
+      "verified_valid_patches": 0,
+      "training_allowed": false,
+      "normal_bank_allowed": false,
+      "scoring_allowed": false,
+      "tuning_allowed": false
+    },
+    "unit_tests_at_candidate_check": 50,
+    "delegated_readback": {
+      "mode": "delegated_readback",
+      "npz_verified": 0,
+      "verified_valid_patches": 0,
+      "training_allowed": false,
+      "normal_bank_allowed": false,
+      "scoring_allowed": false,
+      "tuning_allowed": false,
+      "server_receipt": {
+        "files": 773,
+        "npz_bytes": 8161348600,
+        "valid_patches": 3300213,
+        "verified": true,
+        "status": "review",
+        "python": "3.10.8",
+        "numpy": "1.26.4"
+      },
+      "operator_reported": "A",
+      "candidate_tests": 10,
+      "ready": 0,
+      "unit_tests": 54
+    },
+    "normal_bank_preflight": {
+      "metadata_only": true,
+      "scope_count": 50,
+      "query_tree_groups": 288,
+      "fits": 0,
+      "ready_for_training": 0,
+      "inner_validation_excluded": false,
+      "quality_checked": false,
+      "week10_by_fold": [
+        {
+          "fold": 1,
+          "dev_frames": 773,
+          "held_frames": 314,
+          "three_frames": 75,
+          "train_joint_history": 0,
+          "bank_through": 8,
+          "healthy_no_scratch_before_query_exclusion": 262,
+          "after_query_min": 199,
+          "after_query_max": 247
+        },
+        {
+          "fold": 2,
+          "dev_frames": 909,
+          "held_frames": 178,
+          "three_frames": 87,
+          "train_joint_history": 0,
+          "bank_through": 8,
+          "healthy_no_scratch_before_query_exclusion": 291,
+          "after_query_min": 184,
+          "after_query_max": 274
+        },
+        {
+          "fold": 3,
+          "dev_frames": 922,
+          "held_frames": 165,
+          "three_frames": 88,
+          "train_joint_history": 0,
+          "bank_through": 8,
+          "healthy_no_scratch_before_query_exclusion": 309,
+          "after_query_min": 202,
+          "after_query_max": 294
+        },
+        {
+          "fold": 4,
+          "dev_frames": 915,
+          "held_frames": 172,
+          "three_frames": 88,
+          "train_joint_history": 0,
+          "bank_through": 8,
+          "healthy_no_scratch_before_query_exclusion": 322,
+          "after_query_min": 215,
+          "after_query_max": 307
+        },
+        {
+          "fold": 5,
+          "dev_frames": 829,
+          "held_frames": 258,
+          "three_frames": 78,
+          "train_joint_history": 0,
+          "bank_through": 8,
+          "healthy_no_scratch_before_query_exclusion": 292,
+          "after_query_min": 185,
+          "after_query_max": 277
+        }
+      ]
+    },
+    "separate_residual_export": {
+      "tests_total": 60,
+      "tests_added": 6,
+      "metadata_scope_checks": 40,
+      "synthetic_only_for_features": true,
+      "real_residuals": 0,
+      "source_frames": 4,
+      "origins": 2,
+      "d2_files": 6,
+      "patch_references": 24,
+      "aligned": true,
+      "a2_frames": 3,
+      "a2_valid_patches": 12,
+      "a2_variants": [
+        "full",
+        "no_residual",
+        "no_scratch"
+      ],
+      "a2_commit": "6913db1",
+      "d2_commit": "7e39a6c",
+      "b3_commit": "57abc9d",
+      "formal_model_fit": false,
+      "formal_scoring": false
+    },
+    "grouped_bank_checks": {
+      "unit_tests": 70,
+      "bank_tests": 10,
+      "metadata_only_groups": 288,
+      "training_query_groups": 252,
+      "synthetic_vectors_only": true,
+      "seed": 29,
+      "windows": 2,
+      "frames": 6,
+      "patches": 24,
+      "joined_width": 1025,
+      "aligned": true,
+      "d2_revision": "1f40c1b",
+      "real_banks": 0,
+      "real_residuals": 0,
+      "formal_training": false,
+      "formal_scoring": false,
+      "b2_revision": "09f9763761ce2a2ca51ce446ab1a89363b5b4045"
+    },
+    "refit_permissions": {
+      "unit_tests": 79,
+      "d3_revision": "ef92b085e4f72cafba82aaa6521f507ef80582cc",
+      "synthetic_only": true,
+      "layout": "joint_npz",
+      "fold": 0,
+      "bank_seed": 29,
+      "model_seeds": [
+        17,
+        29,
+        43
+      ],
+      "development_frames": 12,
+      "inference_frames": 51,
+      "legacy_synthetic_readback": true,
+      "conflicting_normal_permission_rejected": true,
+      "pending_quality_rejected": true,
+      "real_bank_built": false,
+      "real_features_read": 0,
+      "formal_training": false,
+      "formal_scoring": false,
+      "b2_revision": "c1a39f1483bb4ced3e525f739852d1428c9f95a2"
+    },
+    "target_tree_isolation": {
+      "unit_tests": 84,
+      "bank_seed": 29,
+      "model_seeds": [
+        17,
+        29,
+        43
+      ],
+      "layout": "joint_npz",
+      "grouping": "origin_query_tree_v1",
+      "development_frames": 12,
+      "inference_frames": 51,
+      "d3_revision": "ef92b085e4f72cafba82aaa6521f507ef80582cc",
+      "legacy_simulation_readback": true,
+      "synthetic_only": true,
+      "formal_training": false,
+      "formal_scoring": false,
+      "real_bank_built": false
+    },
+    "b_cpu_readback": {
+      "fold": 1,
+      "cutoff": 10,
+      "fruits": 90,
+      "files": 773,
+      "npz_bytes": 8161348600,
+      "valid_patches": 3300213,
+      "total_patches": 3957760,
+      "review": 773,
+      "ready": 0,
+      "unchanged_index": true,
+      "training_allowed": false,
+      "normal_bank_allowed": false
+    },
+    "release_preflight": {
+      "unit_tests": 91,
+      "passed": 91,
+      "synthetic": true,
+      "a2_commit": "3b057ad99129728ff4d50750b88662cc10779ec6",
+      "simulated_readback": [
+        105,
+        104
+      ],
+      "simulated_inner_conflicts": [
+        105,
+        104
+      ],
+      "rejected_future_basis": [
+        true,
+        true
+      ],
+      "bank_seed": 29,
+      "model_seeds": [
+        17,
+        29,
+        43
+      ],
+      "commit": "5f6ace68fff44eda74693172a7038e778343e774"
+    },
+    "normal_patch_reuse": {
+      "unit_tests": 94,
+      "passed": 94,
+      "synthetic": true,
+      "default_mib": 0,
+      "fixture_mib": 1,
+      "unique_fit_reads": 25,
+      "identical_residuals": true,
+      "persistent_cache": false,
+      "commit": "6b7bbbd602e0f0b52e6d086121fe2d1b180af956"
+    },
+    "f2_candidate_v1": {
+      "unit_tests": 98,
+      "passed": 98,
+      "mode": "metadata_only",
+      "fold": 2,
+      "cutoff": 10,
+      "frames": 909,
+      "fruits": 104,
+      "support_references": 3730,
+      "valid_patches": 3866770,
+      "total_patches": 4654080,
+      "declared_npz_bytes": 9597239372,
+      "a_reported_npz_read": 909,
+      "b_npz_read": 0,
+      "b_source_images_rehashed": 909,
+      "b_support_pairs_checked": 8,
+      "review": 909,
+      "ready": 0,
+      "manual_reviewed": 0
+    },
+    "filtered_refit_and_patch_qc": {
+      "mode": "synthetic_only",
+      "unit_tests": 112,
+      "passed": 112,
+      "bank_seed": 29,
+      "model_seeds": [
+        17,
+        29,
+        43
+      ],
+      "full_history": 12,
+      "filtered_history": 6,
+      "target_history_per_run": 51,
+      "patch_qc_tests": 6,
+      "real_bank_built": false,
+      "real_models_trained": false,
+      "scored": false
+    },
+    "whole_fruit_hold": {
+      "mode": "synthetic_tests_and_offline_scope_checks",
+      "unit_tests": 102,
+      "passed": 102,
+      "new_synthetic_cases": 4,
+      "development_folds_checked": 5,
+      "pending_loaders_rejected_files": 11,
+      "real_bank_built": false,
+      "real_models_trained": false,
+      "scored": false
+    },
+    "inner_support_validation": {
+      "mode": "offline_metadata_and_synthetic_only",
+      "unit_tests": 115,
+      "passed": 115,
+      "planned_frames": 2482,
+      "old_support_rejected": 1124,
+      "same_support_only": 1358,
+      "real_bank_built": false,
+      "scored": false
+    },
+    "increment_review": {
+      "local_tests": 121,
+      "new_synthetic_tests": 6,
+      "fold": 2,
+      "cutoff_week": 10,
+      "metadata_rows": 909,
+      "changed_masks": 309,
+      "hand_edited": 24,
+      "reuse_pending": 600,
+      "overlap_with_inner_replacement": 83,
+      "revised_npz_readback": false,
+      "time_verified": false,
+      "ready": 0,
+      "inner_candidate_key_role_mismatches": 0,
+      "planned_bank_groups": 252,
+      "minimum_frames_before_quality_filter": 23,
+      "bank_created": false
+    },
+    "inner_partial_review": {
+      "local_tests": 132,
+      "new_synthetic_tests": 11,
+      "fold": 1,
+      "cutoff_week": 10,
+      "metadata_only": true,
+      "job_frames": 405,
+      "support_references": 1498,
+      "ai_assisted_confirmations": 49,
+      "reported_mask_changes": 39,
+      "confirmed_unchanged": 10,
+      "single_not_in_export": 52,
+      "multiple_not_in_export": 304,
+      "reuse_pending": 366,
+      "source_index_checked": false,
+      "npz_verified": 0,
+      "pixel_pairs_verified": 0,
+      "ready": 0,
+      "time_verified": false,
+      "increment_issued": false,
+      "reuse_allowed": false,
+      "bank_created": false
+    },
+    "refit_supervision_readback": {
+      "d3_revision": "a446894f331511f62765961098fa4ab316bba4e8",
+      "synthetic_only": true,
+      "b2_tests": 142,
+      "refit_tests_included": 39,
+      "skipped": 0,
+      "bank_seed": 29,
+      "reader_seeds": [
+        17,
+        29,
+        43
+      ],
+      "full_development_frames": 12,
+      "filtered_development_frames": 6,
+      "target_frames_per_run": 51,
+      "bad_digest_rejected": true,
+      "legacy_read_only_replay": true,
+      "training": false,
+      "scoring": false
+    },
+    "f3_review": {
+      "status": "review",
+      "verification_only": true,
+      "frames": 922,
+      "valid_by_origin": {
+        "confirmed_mask_encoding": 1128,
+        "original_bytes": 2559
+      },
+      "synthetic": true,
+      "groups": 49,
+      "windows": 394,
+      "dependencies": 540,
+      "inner_pending": 176,
+      "original_bytes": 640,
+      "confirmed_mask_encoding": 282,
+      "tests": 11,
+      "suite": 153
+    },
+    "f3_scope_simulation": {
+      "mode": "synthetic_identity_perturbation",
+      "frames": 540,
+      "groups": 49,
+      "windows": 394,
+      "group_comparisons": 26460,
+      "window_comparisons": 212760,
+      "incorrect_change_sets": 0,
+      "real_npz_opened": false,
+      "normal_bank_allowed": false,
+      "training_allowed": false,
+      "scoring_allowed": false
+    }
+  },
+  "limitations": "Synthetic normal bank, interface checks only. Two single-frame histories cannot enter the D2 three-frame reader. No disease or scratch performance estimates. A1 uses a pinned reconstructed plan for this historical interface check. The subsequent index-only check uses the complete A1 frozen plan. A reported reading candidate files on the server. B validated the report and subsequently performed a separate CPU readback on the server. This does not establish mask quality. All candidate frames remain under review. No permission to train or score. Only weight digest declarations were checked. D3 refit interface verified on synthetic data only. No real refit authorization, inference or training. F2 readback was reported by A. B independently checked source images, support pairs and the metadata package only. No manual segmentation review or release. F3 checks used synthetic arrays and a separate metadata-only dependency simulation. No F3 server readback, release, mask quality clearance or temporal approval.",
+  "refit_check_commit": "a7f9601e4d02c9669e22de08ed571cd92a66ca26",
+  "candidate_index_commit": "fb741d95c674a7979fb5102b6cc22eed3a7caa62"
+}
