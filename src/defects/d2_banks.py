@@ -55,6 +55,36 @@ def bank_groups(scope, windows, candidates, *, inner_trees, evaluation_keys=froz
     return groups
 
 
+def development_schedule(scope, windows, candidates, *, inner_trees, excluded_frames):
+    """Apply confirmed visual holds to development histories and normal banks only.
+
+    The caller passes an already fruit-filtered scope. No label, authorization or
+    feature is created here. Only groups that have a surviving query are planned.
+    """
+    windows = [tuple(row) for row in windows]
+    inner = tuple(inner_trees)
+    normal = [tuple(row) for row in candidates]
+    held = [tuple(row) for row in excluded_frames]
+    require(len(set(normal)) == len(normal) and len(set(held)) == len(held)
+            and len(set(inner)) == len(inner), "Duplicate normal, hold or validation tree")
+    # Check the full input before applying holds so exclusions cannot hide bad keys.
+    bank_groups(scope, windows, normal, inner_trees=inner)
+    history = {(f, t): [(f, f"week_{i:02d}") for i in range(t-2, t+1)] for f, t in windows}
+    blocked = set(held)
+    require(blocked <= set(normal).union(*history.values()), "Visual hold outside development")
+    kept = sorted(k for k, frames in history.items() if blocked.isdisjoint(frames))
+    groups = bank_groups(scope, kept, set(normal) - blocked, inner_trees=inner)
+    members = {k for _, keys in groups.values() for k in keys}
+    used = {k for window in kept for k in history[window]}
+    paths = [f"week_{t:02d}/{w}__{f}.npz" for f, t in kept for _, w in history[f, t]]
+    require(len(set(paths)) == 3 * len(kept), "Residual path collision")
+    return dict(windows=kept, removed=sorted(set(windows) - set(kept)),
+                history=sorted(used), normal=sorted(members), required=sorted(used | members),
+                residual_paths=paths, groups=[
+                    dict(origin=t, exclude=q, queries=sorted(queries), members=keys)
+                    for (t, q), (queries, keys) in sorted(groups.items())])
+
+
 def _prepare(*, source, scope, plan_file, plan_sha256, labels_file):
     """Shared permission, scope and version checks. Stop before opening any NPZ."""
     plan = parse_json(_checked(Path(plan_file), plan_sha256))

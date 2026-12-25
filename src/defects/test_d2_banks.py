@@ -46,6 +46,27 @@ class BankPlanTests(unittest.TestCase):
                               plan_file=self.plan, plan_sha256=_write(self.plan, dict(self.cfg, **changes)),
                               labels_file=self.labels)
 
+    def test_visual_hold_filters_histories_and_bank_members_without_changing_scope(self):
+        before = self.scope.permitted
+        windows = [("1_1", 3), ("1_1", 4), ("2_1", 4), ("5_1", 4)]
+        held = ("1_1", "week_02")
+        def schedule(exclusions):
+            return db.development_schedule(self.scope, windows, before, inner_trees=[5],
+                                           excluded_frames=exclusions)
+        result = schedule([held])
+        self.assertEqual(result["removed"], windows[:2])
+        self.assertEqual(result["windows"], windows[2:])
+        self.assertEqual(len(result["residual_paths"]), 6)
+        self.assertIn("week_04/week_02__5_1.npz", result["residual_paths"])
+        self.assertEqual([g["exclude"] for g in result["groups"]], [2, 5])
+        self.assertNotIn(held, result["required"])
+        self.assertIn(held, self.scope.permitted)
+        self.assertIn(("1_1", "week_01"), result["normal"])
+        self.assertFalse(any(f == "5_1" for f, w in result["normal"]))
+        for exclusions in ([held, held], [("7_1", "week_09")], list(before)):
+            with self.assertRaises(ValueError):
+                schedule(exclusions)
+
     def test_leave_tree_out_and_mask_before_fit(self):
         rng = np.random.default_rng(17)
         def frame(source, row, ctx):
