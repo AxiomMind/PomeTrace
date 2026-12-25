@@ -6,4 +6,5 @@ numpy>=2.0
 Pillow>=10.1
 einops>=0.8
 scikit-learn>=1.5
+scipy>=1.13
 pycocotools>=2.0
