@@ -1,0 +1,210 @@
+{
+  "task": "C3",
+  "commit": "26ea51f96d9bbaba939f2bd559bccf3f8cf0f774",
+  "command": "python -m src.weather.verify_gain local/sim9 sim9 --mode smoke --simulated-subset --table5",
+  "public_tests": "python -m unittest src.weather.test_role_scope src.weather.test_window_plan src.weather.test_gain src.weather.test_ablation src.weather.test_supplement src.weather.test_task2 src.weather.test_history",
+  "simulation": [
+    "python tools/simulate_d_gain.py ../D2 local/sim9 --omit 1",
+    "python tools/check_d_folds.py local/sim9 --synthetic",
+    "python tools/check_d_scope.py local/sim9 --self-test --omit 1",
+    "python -m src.weather.verify_gain local/sim9 sim9 --mode smoke --simulated-subset --table5",
+    "python tools/check_d3_contract.py local/sim9 --nine",
+    "python -m src.weather.paper_methods"
+  ],
+  "environment": "Windows CPU, Python 3.13.11. D2 synthetic run with torch 2.16.0+cpu, numpy 2.5.5. C3 audit with numpy 2.3.5 and matplotlib 3.10.9.",
+  "split": "Frozen D2 groups. Native 10-tree smoke plus two synthetic 9-tree cohorts. No new real observations.",
+  "seed": 17,
+  "metrics": {
+    "report_figures_verified": 6,
+    "archive_files_verified": 8,
+    "public_tests_passed": 73,
+    "baseline_rejected_nine_tree_cases": 50,
+    "corrected_ten_tree_cases": 5,
+    "corrected_nine_tree_cases": 50,
+    "synthetic_subset_folds": 5,
+    "training_scale_perturbation_checks": 60,
+    "synthetic_omit_1_held_rows": [
+      39,
+      30,
+      29,
+      17,
+      36
+    ],
+    "synthetic_trees": 9,
+    "synthetic_frozen_files": 150,
+    "synthetic_verified_d_contrasts": 20,
+    "synthetic_additional_contrasts": 4,
+    "permutation_seeds": [
+      17,
+      29,
+      43
+    ],
+    "paired_draws": 5000,
+    "real_prediction_gain": null,
+    "d2_tests_passed": 30,
+    "native_smoke_holdouts": 183,
+    "synthetic_role_seed_permutation_checks": 30,
+    "paired_sensitivity_rows": 12,
+    "synthetic_tampering_rejected": 20,
+    "formal_scoring_performed": false,
+    "d2_d3_integrated_tests": 35,
+    "ablation_rows_per_suite": 48,
+    "ablation_comparisons_per_week": 12,
+    "table5_aggregate_rows": 4,
+    "formal_results_in_paper": false,
+    "method_figures": 2
+  },
+  "limitations": "Public metrics are synthetic only. Retrospective approval is separate from training and scoring. Final A reconciliation and formal prediction gains remain pending.",
+  "role_scope_review": {
+    "commit": "c0bc0e4c06b0cc90435b84682d440afce8a141fd",
+    "d_commit": "3976d1dc8b91e62c1d1852190fe08c02d54b8c45",
+    "synthetic_only": true,
+    "d_tests": 37,
+    "c_tests": 73,
+    "ten_and_nine_tree_scale_checks": 60,
+    "role_seed_checks": 30,
+    "whole_fruit_hold_scenarios": 10,
+    "whole_fruit_fold_checks": 50,
+    "unchanged_held_windows": 102,
+    "verified_prediction_files": 150,
+    "d_paired_rows": 20,
+    "refit_probabilities_reproduced": 204,
+    "real_scoring": false
+  },
+  "scope_validation": {
+    "commit": "9a3723172a171b8895dcb65b89bc0e0e435b5b8c",
+    "command": "python tools/check_d_scope.py local/sim9 --self-test --omit 1",
+    "synthetic_scenarios": 2,
+    "rejected": [
+      "counts mismatch",
+      "wrong absent tree",
+      "missing policy pins"
+    ],
+    "real_lists_opened": false,
+    "api": "d2_scope.preview_counts"
+  },
+  "report_build_commit": "951e114f4bf3e72728bf967564035880a87d4efe",
+  "report_command": "python -m src.weather.task2 ../C2/local/c2_formal_verified --stability ../C2/local/c2_stability",
+  "d2_commit": "1f40c1bddeb07b7388d13dbf887b83f1e3fda3ba",
+  "simulation_plot": {
+    "commit": "e69d4a4ab39cecf4dfd2eab24bdd0489e7982f86",
+    "command": "python -m src.weather.plot_gain_check local/gain/smoke/sim9/<digest-prefix>/gain.json",
+    "invalid_inputs_rejected": 4
+  },
+  "d3_review": {
+    "d3_commit": "ef92b085e4f72cafba82aaa6521f507ef80582cc",
+    "d2_is_ancestor": true,
+    "check_program_commit": "da91fa4c9e8ce8b180e237d6aa7541f24d80f693",
+    "d3_native_smoke_command": "python tools/check_d3_contract.py <isolated-native-smoke-checkout> --smoke-run native10",
+    "native_workbook_cells_checked": 68,
+    "synthetic_target_history_frames": 51,
+    "role_negative_checks": 97,
+    "joint_negative_checks_per_scenario": 25,
+    "accepted_invalid_index_metadata": [
+      "boolean true as fold 1",
+      "floating-point fold equal to integer"
+    ],
+    "needs_independent_release_check": [
+      "A1 support membership against the separately frozen per-fold list",
+      "immutable fold_0 joint frame contents"
+    ],
+    "real_policy_confirmation": false,
+    "a1_support_contract": {
+      "commit": "694cbdf55965500504259fbe5a4428c9496abf4f",
+      "a2_baseline": "dd0dee1c897e5406f4d2bbad091d09bf92849be8",
+      "independent_frozen_support_positive_folds": 5,
+      "simulated_substitutions_rejected_by_C": 5,
+      "query_scope_used_as_support_list": false,
+      "formal_eligibility_confirmed": false
+    },
+    "nine_tree_mock_refit": {
+      "commit": "64d8850f7cdbaed8103e8e7121bbffb50eeed4fe",
+      "command": "python tools/replay_d3_refit.py <isolated-sim9-checkout> --out local/refit-replay.json",
+      "scope": "Synthetic membership and joint input adapter, temporary CPU simulation only",
+      "development_windows": 716,
+      "unique_development_weather_keys": 936,
+      "origin_specific_joint_files": 2199,
+      "target_history_frames": 51,
+      "epochs": 3,
+      "interruption_after_epoch": 1,
+      "probabilities_equal": 204,
+      "workbook_rows_checked": 68,
+      "resumed_weights_verified": 3,
+      "real_run": false
+    }
+  },
+  "equal_tree_validation": {
+    "commit": "dd4001649cba40eef691b8bce62bdd378c709c40",
+    "baseline": "bd061038e93f8203ed40926ed9779ed28bfb8286",
+    "test_command": "python -m unittest src.weather.test_gain",
+    "simulated_only": true,
+    "perfect_vs_cycle_delta": 1.0,
+    "single_active_tree_ci": false,
+    "min_pooled_and_active_fraction": 0.9,
+    "replayed_holdouts": [183, 151, 102],
+    "prediction_files_checked": 450,
+    "d_contrasts_checked": 60,
+    "weighted_deltas_checked": 36,
+    "absolute_tolerance": 1e-12,
+    "existing_weighted_deltas_changed": 0,
+    "existing_paired_rows_changed": 0
+  },
+  "ablation_validation": {
+    "per_suite_frozen_predictions": 150,
+    "per_suite_D_pairs": 20,
+    "synthetic_suites": [
+      {
+        "trees": 10,
+        "held": 183,
+        "epochs": 1,
+        "batch": 128
+      },
+      {
+        "trees": 9,
+        "held": 151,
+        "epochs": 1,
+        "batch": 128
+      },
+      {
+        "trees": 9,
+        "held": 102,
+        "epochs": 3,
+        "batch": 32
+      }
+    ],
+    "independent_weighted_recomputations": {
+      "held_counts": [
+        183,
+        102
+      ],
+      "effects_per_suite": 48,
+      "interval_sets_per_effect": 2,
+      "draws": 5000,
+      "comparison_atol": 1e-12
+    },
+    "real_results": null
+  },
+  "core_outer": {
+    "commit": "4094d47d47b3c267b89d857f28437d4289d6d7d8",
+    "d_commit": "76e5a69143c425d5e7d8fcfc13a8e0ecf43f6638",
+    "mode": "smoke",
+    "seed": 17,
+    "commands": [
+      "python -m src.weather.verify_gain <D-checkout> first --mode smoke --table5",
+      "python -m src.weather.verify_gain <D-checkout> pooled --mode smoke --table5"
+    ],
+    "first_outer": {
+      "prediction_files": 4,
+      "intervals": false
+    },
+    "five_outer": {
+      "prediction_files": 20,
+      "d_paired_rows": 12
+    },
+    "primary_pair": [
+      "full",
+      "defects"
+    ],
+    "real_results": null
+  }
+}
