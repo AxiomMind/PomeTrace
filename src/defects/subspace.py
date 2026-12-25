@@ -91,7 +91,7 @@ def _a1_keys(plan, groups, valid, blocked, fold, reconstructed):
     # 全量重训没有留出树。显式选冻结计划的支持项，绝不访问 folds[-1]。
     keys = ([k for k, r in items.items() if r["role"] == "support"]
             if fold == 0 else plan["folds"][fold-1]["support"])
-    supports = frozenset(tuple(k.split("__")[::-1]) for k in keys)
+    supports = tuple(tuple(k.split("__")[::-1]) for k in keys)
     return all_fruits, supports
 
 
@@ -111,6 +111,7 @@ class Scope:
     reconstructed: bool = False
     policy_pins: tuple = ()
     held_candidates: frozenset = frozenset()  # 双版交集中留出的键。仅用于否决越界，不能作为许可。
+    support_order: tuple = ()  # Preserve the order in the pinned A1 plan for refreshed A2 features.
 
     @classmethod
     def from_files(cls, protocol, policies, fold, origin, config, *, a1_plan=None,
@@ -190,8 +191,9 @@ class Scope:
         allowed = frozenset((f, w) for f, w in visible if tree(f) not in held)
         require(allowed, "本折无可用训练键")
         context = [fold, origin, groups_sha, frozen_sha256, list(pins)]
-        return cls(fold, origin, config, held, targets, allowed, support, groups_sha,
-                   frozen_sha256, fingerprint(context), reconstructed_for_smoke, pins, visible - allowed)
+        return cls(fold, origin, config, held, targets, allowed, frozenset(support), groups_sha,
+                   frozen_sha256, fingerprint(context), reconstructed_for_smoke, pins, visible - allowed,
+                   support_order=support)
 
     def check(self, fid, week):
         require((fid, week) in self.permitted and tree(fid) not in self.held

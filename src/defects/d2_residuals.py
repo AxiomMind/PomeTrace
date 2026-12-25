@@ -6,6 +6,7 @@ index is verified as W10 even when the query uses a much earlier origin.
 from dataclasses import replace
 from hashlib import sha256
 import json
+import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -18,6 +19,9 @@ from .refit import BANK_SEED, _checked
 from .f1_inner import SUPPORT_POLICY, inner_configs
 from src.forecast.d2_mixed import mixed_configs
 from .subspace import fingerprint, parse_json, require, tree, valid_sha, week_number
+
+
+REFRESH_POLICY = "ordered_other_fruit_no_held_inner_or_future"
 
 
 def at_origin(scope, t):
@@ -122,17 +126,31 @@ def _source(source, pin, scope, synthetic, evaluation, *, inner_trees=(), mixed=
     # The encoder's pinned config describes the original review run. A separate
     # release carries its permissions. Never edit the config to fit a legacy reader.
     fixed_inner = single_inner and cfg.get("version") == "inner405-single-v1"
-    if fixed_inner:
+    refreshed = cfg.get("purpose") == "support_refresh_review_only"
+    if refreshed:
+        require(single_inner and scope.origin == 10 and not scope.reconstructed
+                and "version" not in cfg and "mask_source" not in cfg
+                and type(cfg.get("seed")) is int and cfg["seed"] == 17
+                and isinstance(cfg.get("commit"), str) and re.fullmatch("[a-f0-9]{40}", cfg["commit"])
+                and cfg.get("weights_sha256") == index["weights_sha256"]
+                and all(valid_sha(cfg.get(k)) for k in ("job_sha256", "dependencies_sha256"))
+                and len(scope.support_order) == len(scope.support)
+                and frozenset(scope.support_order) == scope.support,
+                "Invalid F1 refresh configuration or missing frozen support order")
+    elif fixed_inner:
         require(cfg.get("purpose") == "inner_fixed_mask_review"
-                and cfg.get("mask_source") == "frozen_final_png"
-                and type(cfg.get("fold")) is int and cfg["fold"] == 1
+                and cfg.get("mask_source") == "frozen_final_png", "Invalid F1 fixed-mask source")
+    if fixed_inner or refreshed:
+        require(type(cfg.get("fold")) is int and cfg["fold"] == 1
                 and type(cfg.get("cutoff")) is int and cfg["cutoff"] == 10
                 and cfg.get("held") == [7, 3] and all(type(t) is int for t in cfg["held"])
                 and cfg.get("inner_trees") == [9] and index.get("status") == "ready"
                 and all(index.get(k) is True for k in
                         ("quality_accepted", "time_verified", "publication_allowed")),
-                "F1 fixed-mask features require the matching approved single-config release")
+                "F1 features require the matching approved single-config release")
     expected_policy = SUPPORT_POLICY if (inner_release or fixed_inner) else "training_tree_other_fruit_through_query_week"
+    if refreshed:
+        expected_policy = REFRESH_POLICY
     require(cfg.get("support_policy") == expected_policy
             and cfg.get("allowlist_sha256") == scope.allowlist_sha256
             and cfg.get("synthetic", False) is synthetic
@@ -154,6 +172,11 @@ def _source(source, pin, scope, synthetic, evaluation, *, inner_trees=(), mixed=
             if inner_release:
                 role = "inner_val" if tree(f) == 9 else "inner_train"
         _check_source(row, support_scope, role)
+        if refreshed:
+            expected = [(fid, week) for fid, week in scope.support_order
+                        if (fid, week) in support_scope.support and fid != f and week <= w]
+            require([(r["fruit_id"], r["week"]) for r in row["support"]] == expected,
+                    "F1 refresh support order differs from the frozen plan")
         if mixed is not None:
             require(configs[row["key"]] == row["config_sha256"], "Conflicting frame registry")
             _checked(source / "masks" / (row["key"] + ".png"), row["mask_sha256"])
@@ -164,12 +187,12 @@ def _source(source, pin, scope, synthetic, evaluation, *, inner_trees=(), mixed=
         if not synthetic:
             validation = role == "inner_val" or (single_inner and tree(f) == 9)
             fit_role = role in ("train", "inner_train") and not validation
-            # Match D2's fixed-mask reader before fitting any bank. A top-level
-            # approval cannot supply a missing decision for an individual frame.
-            if fixed_inner:
+            # A top-level approval cannot supply a missing frame decision.
+            if fixed_inner or refreshed:
                 require(row.get("quality_accepted") is True and row.get("time_verified") is True
                         and row.get("config_sha256") == scope.config
                         and row.get("validation_allowed") is validation,
+                        "F1 refresh frame lacks approval" if refreshed else
                         "F1 fixed-mask frame lacks explicit quality, time, config or validation approval")
             require(row.get("training_allowed") is fit_role
                     and row.get("validation_allowed", False) is validation
@@ -179,7 +202,7 @@ def _source(source, pin, scope, synthetic, evaluation, *, inner_trees=(), mixed=
                     and (fit_role or row["normal_bank_allowed"] is False),
                     "行级用途未核准或与角色不符")
             check_evidence(row)
-            if inner_release or (fixed_inner and "revision" in row):
+            if inner_release or ((fixed_inner or refreshed) and "revision" in row):
                 require(row["evidence"]["revised"] is row["revision"],
                         "F1 revision evidence differs from the mask source")
         result[k] = row

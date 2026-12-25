@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from src.defects.bridge import WEIGHT_SHA256
-from src.defects.d2_residuals import inspect_release
+from src.defects.d2_residuals import REFRESH_POLICY, inspect_release
 from src.defects.f1_inner import SUPPORT_POLICY
 from src.defects.refit_fixture import _frames, _write
 from src.defects.subspace import Scope, fingerprint
@@ -72,6 +72,51 @@ def example(root):
 
 
 class InnerSourceTests(unittest.TestCase):
+    def test_refresh_needs_a_separate_release_and_the_original_support_order(self):
+        from src.defects.test_d2_residuals import release_fixture
+        with TemporaryDirectory() as d:
+            root = Path(d).resolve()
+            _, args = example(root)
+            scope = args["scope"]
+            cfg = dict(views=["full", "TL", "TR", "BL", "BR"], feature_dim=1024,
+                       allowlist_sha256=scope.allowlist_sha256, groups_sha256=scope.groups_sha256,
+                       frozen_sha256=scope.frozen_sha256, weights_sha256=WEIGHT_SHA256,
+                       valid_min_fraction=.5, patch_size=16, image_size=512, local_fraction=.6,
+                       purpose="support_refresh_review_only", support_policy=REFRESH_POLICY,
+                       fold=1, cutoff=10, held=[7, 3], inner_trees=[9], seed=17,
+                       job_sha256="a"*64, dependencies_sha256="b"*64, commit="c"*40)
+            order = tuple((f, "week_01") for f in ("5_100", "9_100", "2_100"))
+            scope = replace(scope, config=fingerprint(cfg), support=frozenset(order), support_order=order)
+            refs = [dict(fruit_id=f, week=w) for f, w in order if f != "9_100"]
+            rows = list(_frames(root, scope.config, refs,
+                                [(f, w, "train") for f, w in sorted(scope.permitted)], fold=1))
+            data = release_fixture(dict(schema=1, fold=1, cutoff=10, config=cfg, inner_trees=[9],
+                                        config_sha256=scope.config, groups_sha256=scope.groups_sha256,
+                                        weights_sha256=WEIGHT_SHA256, entries=rows, training_allowed=True,
+                                        status="ready", quality_accepted=True, time_verified=True,
+                                        publication_allowed=True), scope)
+            for i, row in enumerate(rows):
+                row.update(config_sha256=scope.config, quality_accepted=True, time_verified=True,
+                           training_allowed=i == 0, validation_allowed=i == 1, normal_bank_allowed=i == 0)
+
+            def read():
+                return inspect_release(source=root, index_sha256=_write(root/"index.json", data),
+                                       scope=scope, inner_trees=[9], read_arrays=True)
+
+            self.assertEqual(read()["npz_verified"], 2)
+            for obj, key, value in ((data, "status", "review"), (data, "publication_allowed", False),
+                                    (rows[0], "time_verified", False), (rows[1], "normal_bank_allowed", True)):
+                saved, obj[key] = obj[key], value
+                with self.assertRaises(ValueError):
+                    read()
+                obj[key] = saved
+            refs.reverse()
+            for row in rows:
+                row["evidence"]["support_sha256"] = fingerprint(dict(refs=refs))
+                row["evidence_sha256"] = fingerprint(row["evidence"])
+            with self.assertRaisesRegex(ValueError, "support order"):
+                read()
+
     def test_d2_single_config_validation_is_not_fit_data(self):
         from src.defects.test_d2_residuals import release_fixture
         with TemporaryDirectory() as d:
