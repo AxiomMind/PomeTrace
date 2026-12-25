@@ -127,7 +127,7 @@ def window_digests(parts):
             for f,pair in parts.items()}
 
 
-def reconstruct(groups,train,test,keys,*,supervision=None):
+def reconstruct(groups,train,test,keys,*,supervision=None,first_only=False):
     """Recreate train and held membership independently, before any real scoring."""
     require(len(groups)==5 and all(len(g)==2 for g in groups)
             and all(type(t) is int for g in groups for t in g)
@@ -151,7 +151,8 @@ def reconstruct(groups,train,test,keys,*,supervision=None):
         roles.append(chosen)
     tr,te = roles
     summary,coverage,parts = [],{},{}
-    for f,group in enumerate(groups,1):
+    # F1 has its own frozen outer run. A role in another fold can be empty.
+    for f,group in enumerate(groups[:1] if first_only else groups,1):
         a = [r for r in tr if r["tree"] not in group]
         b = [r for r in te if r["tree"] in group]
         require(a and b,"entire training or evaluation role missing")
@@ -168,7 +169,10 @@ def reconstruct(groups,train,test,keys,*,supervision=None):
                             held_trees=len({r["tree"] for r in b}),weather_scale_keys=len(ref),
                             eval_history_keys=len(held)))
     total = sum(f["training"] for f in summary)
-    require(total==4*len(tr) and sum(f["held"] for f in summary)==len(te),"fold totals disagree")
+    if first_only:
+        tr,te = parts[1]
+    else:
+        require(total==4*len(tr) and sum(f["held"] for f in summary)==len(te),"fold totals disagree")
     overview = dict(training_fold_memberships=total,training_windows=len(tr),held_windows=len(te),
                     eval_history_keys=3*len(te),trees=len({r["tree"] for r in te}),folds=summary)
     return parts,coverage,overview

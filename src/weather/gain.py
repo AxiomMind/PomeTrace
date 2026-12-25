@@ -4,6 +4,8 @@ import numpy as np
 SEEDS = (17,29,43)
 VARIANTS = ("persistence","week_only","last","history","order_shuffle","calendar",
             "weather","weather_shuffle","defects","full")
+CORE = ("persistence","history","defects","full")
+CORE_PAIRS = (("full","defects"),("defects","history"),("history","persistence"))
 CONTRASTS = (("weather","calendar"),("weather","weather_shuffle"),
              ("weather_shuffle","calendar"),("full","defects"),
              ("history","last"),("full","weather"))
@@ -54,7 +56,7 @@ def _macro(c):
 def _bootstrap(y, probs, trees, unique, draws):
     # Draw once for all models and horizons, resampling complete tree clusters.
     k = len(unique)
-    if k<2:
+    if k<2 or not draws:
         return {name:np.full((draws,4),np.nan) for name in probs}
     weights = np.random.default_rng(17).multinomial(k,np.full(k,1/k),draws)
     output = {}
@@ -73,20 +75,24 @@ def _ci(diff, delta):
     return dict(valid=len(values),lo95=float(lo),hi95=float(hi))
 
 
-def paired(y, by_seed, trees, *, draws=5000, contrasts=CONTRASTS, audit_pooled=None):
+def paired(y, by_seed, trees, *, draws=5000, contrasts=CONTRASTS, audit_pooled=None, core=False):
     """Average probabilities first. Optionally retain D's raw pooled statistics for reconciliation."""
     require(y.shape[0]==len(trees) and trees.ndim==1 and trees.dtype.kind in "iu"
             and np.isin(trees,range(1,11)).all(),"bad tree assignment")
-    require(type(draws) is int and draws>0,"bad draw count")
+    require(type(draws) is int and (draws>0 or (core and draws==0)),"bad draw count")
     unique = np.unique(trees)
-    require(len(unique)>=2 and set(by_seed)==set(SEEDS),"expected three seeds and multiple trees")
-    names = set(by_seed[SEEDS[0]])
+    seeds = (17,) if core and set(by_seed)=={17} else SEEDS
+    require(len(unique)>=(1 if core else 2) and set(by_seed)==set(seeds)
+            and all(type(s) is int for s in by_seed),"unexpected seeds or tree count")
+    names = set(by_seed[seeds[0]])
+    if core:
+        require(names==set(CORE) and contrasts==CORE_PAIRS,"expected the four D core arms")
     require(all(set(d)==names for d in by_seed.values()) and
             all({a,b}<=names for a,b in contrasts),"unpaired model sets")
     for d in by_seed.values():
         for p in d.values():
             validate(y,p)
-    means = {name:np.mean([by_seed[s][name].astype(float) for s in SEEDS],axis=0)
+    means = {name:np.mean([by_seed[s][name].astype(float) for s in seeds],axis=0)
              for name in sorted(names)}
     point = {name:scores(y,p) for name,p in means.items()}
     per_seed = {s:{name:scores(y,p) for name,p in d.items()} for s,d in by_seed.items()}
@@ -110,14 +116,14 @@ def paired(y, by_seed, trees, *, draws=5000, contrasts=CONTRASTS, audit_pooled=N
                                          delta_macro_f1=delta,draws=draws,**ref))
             if len(contributing)<2:
                 ref = dict(valid=0,lo95=None,hi95=None)
-            stable = len(contributing)>=2 and min(ref["valid"],sens["valid"])>=.9*draws
+            stable = draws>0 and len(contributing)>=2 and min(ref["valid"],sens["valid"])>=.9*draws
             check = point[a][h]
             table.append(dict(model=a,reference=b,horizon=h+1,week=h+11,draws=draws,
                 n=check["n"],missing=check["missing"],support=check["support"],
                 all_trees=len(unique),trees=len(contributing),macro_f1=check["macro_f1"],
                 reference_f1=point[b][h]["macro_f1"],delta_macro_f1=delta,**ref,
                 active=sens,stable_interval=bool(stable),
-                seed_delta=[difference(per_seed[s]) for s in SEEDS]))
+                seed_delta=[difference(per_seed[s]) for s in seeds]))
     return point,table
 
 

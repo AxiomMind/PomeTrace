@@ -12,7 +12,7 @@ from tools.c_weather_plan import (digest as plan_digest, reconstruct, supervisio
                                   validate_coverage, window_digests)
 
 from .ablation import ablations
-from .gain import CONTRASTS, SEEDS, VARIANTS, paired, require, scores, sensitivity
+from .gain import CORE, CORE_PAIRS, CONTRASTS, SEEDS, VARIANTS, paired, require, scores, sensitivity
 
 FOLDS = list(range(1,6))
 D_PAIRS = set(CONTRASTS)-{("weather_shuffle","calendar")}
@@ -55,6 +55,8 @@ def same(a,b):
 
 def permitted(data,groups,labels):
     meta = read(data/"manifest.json")
+    require(not meta.get("feature_release_pending") and not meta.get("label_grant_sha256"),
+            "label-only and inner-fold grants cannot authorize outer runs")
     require(meta["version"]==data.name and meta.get("synthetic_bank") is False
             and all(meta.get(k) is True for k in
                     ("training_allowed","policies_confirmed","reviewed","fold_isolation_checked")),
@@ -94,20 +96,37 @@ def permitted(data,groups,labels):
     return history,supervision
 
 
+def experiment(lock):
+    """An explicit core lock is the only way to select a smaller suite."""
+    suite = lock.get("suite","standard")
+    require(suite in ("core","standard"),"unknown D suite")
+    core = suite=="core"
+    variants = CORE if core else VARIANTS
+    require(lock["folds"] in ([1],FOLDS) if core else lock["folds"]==FOLDS,
+            "expected a separate outer F1 or the complete five folds")
+    require(lock["seeds"] in ([17],list(SEEDS)) if core else lock["seeds"]==list(SEEDS),
+            "unexpected seed plan")
+    require(all(type(x) is int for x in lock["folds"]+lock["seeds"])
+            and len(lock["variants"])==len(variants) and set(lock["variants"])==set(variants),
+            "unexpected folds or models")
+    return core
+
+
 def check_run(root,folder,mode,pred_pin):
+    require(not (folder/"inner_predictions.json").exists() and not (folder/"inner_config.json").exists(),
+            "inner validation is not an outer backtest")
     lock = read(folder/"config.json")
     cfg_hash = digest(folder/"config.json")
     if mode=="real":
         require(not (folder/"simulation.json").exists(),"mock record cannot be scored as real")
         require(isinstance(pred_pin,str) and re.fullmatch("[a-fA-F0-9]{64}",pred_pin)
                 and pred_pin.lower()==digest(folder/"predictions.json"),"independent frozen run digest required")
+    experiment(lock)
     pred = read(folder/"predictions.json")
     require(pred["config"]==cfg_hash and mode==lock["mode"] and lock["limit"]==0
-            and lock["folds"]==FOLDS and lock["seeds"]==list(SEEDS)
-            and all(type(v) is int for v in [*lock["folds"],*lock["seeds"],lock["limit"],
+            and all(type(v) is int for v in [lock["limit"],
                                               lock["epochs"],lock["batch"]])
             and type(lock["lr"]) in (int,float) and np.isfinite(lock["lr"])
-            and len(lock["variants"])==len(VARIANTS) and set(lock["variants"])==set(VARIANTS)
             and lock["epochs"]>0 and lock["batch"]>0 and lock["lr"]>0,"unexpected experiment")
     version = lock["version"]
     require(re.fullmatch("[a-zA-Z0-9_-]+",version) and (mode=="smoke")==(version=="synthetic")
@@ -125,9 +144,9 @@ def check_run(root,folder,mode,pred_pin):
     for name in required:
         require(digest(root/name)==lock["hashes"][name],"D inputs or code changed")
     expected = {}
-    for f in FOLDS:
+    for f in lock["folds"]:
         done = read(folder/f"fold{f}/complete.json")
-        names = {f"fold{f}/seed{s}/{v}.npz" for s in SEEDS for v in VARIANTS}
+        names = {f"fold{f}/seed{s}/{v}.npz" for s in lock["seeds"] for v in lock["variants"]}
         require(done["config"]==cfg_hash and set(done["files"])==names,"incomplete fold")
         expected.update(done["files"])
     require(expected==pred["files"],"fold records disagree with frozen files")
@@ -184,7 +203,10 @@ def cohort(root, mode, data, simulated_subset, cfg, folder):
                   for i in range(t+1,t+5)]
         require(r["target_weeks"]==future and all((fid,w) in known for w in r["history"]),
                 "incorrect training mask or missing history")
-    splits,coverage,overview = reconstruct(groups,train,test,keys,supervision=supervision)
+    folds = cfg["folds"]
+    require(not simulated_subset or folds==FOLDS,"mock subset requires the full five-fold protocol")
+    splits,coverage,overview = reconstruct(groups,train,test,keys,supervision=supervision,
+                                           first_only=folds==[1])
     if mode=="real":
         # Fail before opening the score labels if the real lock has missing or
         # inconsistent role counts (including trees with zero eligible windows).
@@ -198,9 +220,9 @@ def cohort(root, mode, data, simulated_subset, cfg, folder):
         same([f[k] for k in ("training","held") for f in overview["folds"]],mock["sizes"])
         require(set(range(1,11))-{r["tree"] for r in selected}=={mock["omitted"]},
                 "wrong omitted tree")
-    rows = [r for f in FOLDS for r in selected if r["fold"]==f]
-    require(rows==[r for f in FOLDS for r in splits[f][1]],"changed evaluation order")
-    require({r["fold"] for r in rows}==set(FOLDS),"empty fold")
+    rows = [r for f in folds for r in selected if r["fold"]==f]
+    require(rows==[r for f in folds for r in splits[f][1]],"changed evaluation order")
+    require({r["fold"] for r in rows}==set(folds),"empty fold")
     return rows,overview,({f for f,_ in supervision} if supervision is not None else None)
 
 
@@ -249,9 +271,9 @@ def truth_matrix(rows,mode,data,truth_pin,*,pred_pin=None,approved_fruits=None,s
     return y,truth_id
 
 
-def compare_paired(path,mode,table):
+def compare_paired(path,mode,table,*,pairs=D_PAIRS):
     expected = {(r["model"],r["reference"],r["horizon"]):r for r in table
-                if (r["model"],r["reference"]) in D_PAIRS}
+                if (r["model"],r["reference"]) in pairs}
     with path.open(encoding="utf-8-sig",newline="") as f:
         report = csv.DictReader(f)
         require(report.fieldnames==["mode","model","reference","horizon","delta_macro_f1",
@@ -271,23 +293,26 @@ def verify(root,run,mode,*,simulated_subset=False,pred_pin=None,truth_pin=None,s
     require(mode in ("real","smoke") and re.fullmatch("[A-Za-z0-9_-]+",run),"bad mode or run")
     folder = root/"local/d2/runs"/run
     cfg,data = check_run(root,folder,mode,pred_pin)
+    core = cfg.get("suite")=="core"
+    seeds,models = cfg["seeds"],cfg["variants"]
     rows,overview,approved = cohort(root,mode,data,simulated_subset,cfg,folder)
     y,truth = truth_matrix(rows,mode,data,truth_pin,pred_pin=pred_pin,
                            approved_fruits=approved,scoring_pin=scoring_pin)
     trees = np.array([r["tree"] for r in rows])
     original = read(folder/"scores.json")
-    require(original["mode"]==mode and original["truth"]==truth and len(original["results"])==150,
+    count = len(cfg["folds"])*len(seeds)*len(models)
+    require(original["mode"]==mode and original["truth"]==truth and len(original["results"])==count,
             "different score inputs")
-    probabilities = {s:{v:[] for v in VARIANTS} for s in SEEDS}
+    probabilities = {s:{v:[] for v in models} for s in seeds}
     folds = []
-    for f in FOLDS:
+    for f in cfg["folds"]:
         test = [r for r in rows if r["fold"]==f]
         yy = y[[r["fold"]==f for r in rows]]
         require((yy>=0).any(),"fold has no approved score labels")
         folds.append(dict(fold=f,trees=len({r["tree"] for r in test}),rows=len(test),
                           valid=(yy>=0).sum(0).tolist()))
-        for seed in SEEDS:
-            for v in VARIANTS:
+        for seed in seeds:
+            for v in models:
                 name = f"fold{f}/seed{seed}/{v}"
                 with np.load(folder/(name+".npz"),allow_pickle=False) as z:
                     require(set(z.files)=={"fruit_id","origin","prob"} and
@@ -299,34 +324,48 @@ def verify(root,run,mode,*,simulated_subset=False,pred_pin=None,truth_pin=None,s
     by_seed = {s:{v:np.concatenate(parts) for v,parts in models.items()}
                for s,models in probabilities.items()}
     audit_pooled = []
-    point,table = paired(y,by_seed,trees,audit_pooled=audit_pooled)
-    compare_paired(folder/"paired.csv",mode,audit_pooled)
-    extra = sensitivity(y,by_seed,trees)
-    arms = ablations(y,by_seed,trees)
-    for row in table:
-        match = next(r for r in arms if (r["horizon"],r["a"],r["b"],r["c"]) ==
-                     (row["horizon"],row["model"],row["reference"],None))
-        for k in ("n","trees","all_trees","missing","delta_macro_f1","draws"):
-            same(row[k],match[k])
-        for k in ("lo95","hi95","valid"):
-            same(row[k],match[k])
-            same(row["active"][k],match["active_"+k])
-        same(row["stable_interval"],match["state"]=="report_interval")
-    for r in extra:
-        ref = next(z for z in table if all(r[k]==z[k] for k in ("horizon","model","reference")))
-        same(r["delta_macro_f1"],ref["delta_macro_f1"])
-        same(r["n"],ref["n"])
-        same(r["trees"],ref["trees"])
-    ensemble = read(folder/"ensemble.json")
-    require(ensemble["mode"]==mode and ensemble["n_trees"]==len(set(trees)),"tree count mismatch")
-    same(point,ensemble["scores"])
+    point,table = paired(y,by_seed,trees,audit_pooled=audit_pooled,core=core,
+                         draws=0 if cfg["folds"]==[1] else 5000,
+                         contrasts=CORE_PAIRS if core else CONTRASTS)
+    verified_pairs = 0
+    if cfg["folds"]==FOLDS:
+        expected_pairs = set(CORE_PAIRS) if core else D_PAIRS
+        compare_paired(folder/"paired.csv",mode,audit_pooled,pairs=expected_pairs)
+        verified_pairs = 4*len(expected_pairs)
+        ensemble = read(folder/"ensemble.json")
+        require(ensemble["mode"]==mode and ensemble["n_trees"]==len(set(trees)),"tree count mismatch")
+        if core:
+            same(seeds,ensemble["seeds"])
+        same(point,ensemble["scores"])
+    if core:
+        # D's F1 outer run has scores.json but no five-fold analysis artifacts.
+        # Do not imply a shuffle comparison or a cross-fold interval.
+        arms,extra = [],[]
+    else:
+        extra = sensitivity(y,by_seed,trees)
+        arms = ablations(y,by_seed,trees)
+        for row in table:
+            match = next(r for r in arms if (r["horizon"],r["a"],r["b"],r["c"]) ==
+                         (row["horizon"],row["model"],row["reference"],None))
+            for k in ("n","trees","all_trees","missing","delta_macro_f1","draws"):
+                same(row[k],match[k])
+            for k in ("lo95","hi95","valid"):
+                same(row[k],match[k])
+                same(row["active"][k],match["active_"+k])
+            same(row["stable_interval"],match["state"]=="report_interval")
+        for r in extra:
+            ref = next(z for z in table if all(r[k]==z[k] for k in ("horizon","model","reference")))
+            same(r["delta_macro_f1"],ref["delta_macro_f1"])
+            same(r["n"],ref["n"])
+            same(r["trees"],ref["trees"])
     audit = {}
     if mode=="real":
         audit.update(scoring_sha256=digest(data/"scoring.json"),
                      scored_fruits=int(np.any(y>=0,axis=1).sum()),
                      scored_keys=int((y>=0).sum()),scoring_pin_checked=scoring_pin is not None)
-    return dict(mode=mode,simulation=mode=="smoke",seeds=SEEDS,epochs=cfg["epochs"],batch=cfg["batch"],
-                trees=len(set(trees)),folds=folds,n=len(y),files=150,d_paired_verified=20,
+    return dict(mode=mode,simulation=mode=="smoke",seeds=seeds,epochs=cfg["epochs"],batch=cfg["batch"],
+                suite=cfg.get("suite","standard"),scope="first_outer" if cfg["folds"]==[1] else "five_outer",
+                trees=len(set(trees)),folds=folds,n=len(y),files=count,d_paired_verified=verified_pairs,
                 scores=point,contrasts=table,sensitivity=extra,ablations=arms,window_counts=overview,
                 config_sha256=digest(folder/"config.json"),truth_sha256=truth if mode=="real" else None,
                 predictions_sha256=digest(folder/"predictions.json"),**audit)
@@ -337,6 +376,8 @@ def export(result,out):
     (out/"gain.json").write_text(json.dumps(result,ensure_ascii=False,indent=2,allow_nan=False),
                                 encoding="utf8")
     for key in ("sensitivity","ablations"):
+        if not result[key]:
+            continue
         with (out/(key+".csv")).open("w",encoding="utf-8-sig",newline="") as fp:
             rows = result[key]
             writer = csv.DictWriter(fp,fieldnames=["mode",*rows[0].keys()])
@@ -347,7 +388,7 @@ def export(result,out):
         writer.writerow(["mode","model","reference","horizon","week","n","missing","trees","all_trees",
                          "n0","n1","n2","macro_f1","reference_f1","delta_macro_f1","lo95","hi95",
                          "valid","draws","active_lo95","active_hi95","active_valid","stable_interval",
-                         "delta_seed17","delta_seed29","delta_seed43"])
+                         *(f"delta_seed{s}" for s in result["seeds"])])
         for r in result["contrasts"]:
             writer.writerow([result["mode"],*[r[k] for k in
                 ("model","reference","horizon","week","n","missing","trees","all_trees")],
@@ -372,6 +413,9 @@ if __name__=="__main__":
     out = Path("local")/"gain"/a.mode/a.run/result["predictions_sha256"][:16]
     export(result,out)
     if a.table5:
-        from .gain_figure import render
+        if result["suite"]=="core":
+            from .core_report import render
+        else:
+            from .gain_figure import render
         render(result,out)
     print({k:result[k] for k in ("mode","trees","n","files","epochs","d_paired_verified")})
