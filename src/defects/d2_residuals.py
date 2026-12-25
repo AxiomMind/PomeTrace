@@ -164,6 +164,13 @@ def _source(source, pin, scope, synthetic, evaluation, *, inner_trees=(), mixed=
         if not synthetic:
             validation = role == "inner_val" or (single_inner and tree(f) == 9)
             fit_role = role in ("train", "inner_train") and not validation
+            # Match D2's fixed-mask reader before fitting any bank. A top-level
+            # approval cannot supply a missing decision for an individual frame.
+            if fixed_inner:
+                require(row.get("quality_accepted") is True and row.get("time_verified") is True
+                        and row.get("config_sha256") == scope.config
+                        and row.get("validation_allowed") is validation,
+                        "F1 fixed-mask frame lacks explicit quality, time, config or validation approval")
             require(row.get("training_allowed") is fit_role
                     and row.get("validation_allowed", False) is validation
                     and row.get("evaluation_allowed") is (role == "eval")

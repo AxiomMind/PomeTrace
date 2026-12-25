@@ -114,7 +114,21 @@ class InnerSourceTests(unittest.TestCase):
             data["entries"] = rows
             release_fixture(data, scope)
             rows[1].update(training_allowed=False, validation_allowed=True, normal_bank_allowed=False)
+            for i, row in enumerate(rows):
+                row.update(config_sha256=scope.config, quality_accepted=True, time_verified=True,
+                           validation_allowed=(i == 1))
             self.assertEqual(read()["npz_verified"], 2)
+            for row in rows:
+                for field in ("quality_accepted", "time_verified", "config_sha256", "validation_allowed"):
+                    with self.subTest(fruit=row["fruit_id"], missing=field):
+                        saved = row.pop(field)
+                        with self.assertRaisesRegex(ValueError, "fixed-mask frame"):
+                            read()
+                        row[field] = saved
+            rows[0]["quality_accepted"] = 1
+            with self.assertRaisesRegex(ValueError, "fixed-mask frame"):
+                read()
+            rows[0]["quality_accepted"] = True
             for field in ("quality_accepted", "publication_allowed", "time_verified"):
                 data[field] = False
                 with self.assertRaises(ValueError):
