@@ -2,6 +2,7 @@
 import hashlib
 from io import BytesIO
 import json
+import os
 import re
 
 import numpy as np
@@ -23,21 +24,71 @@ def tree(fid):
     return int(fid.split("_")[0])
 
 
-def checked_policy(idx, fold, held, inner_tree):
-    """The frozen-mask policy belongs only to a separately approved F1 inner release."""
+REFRESH = "support_refresh_review_only"
+
+
+def refresh_rows(path, idx, additional_holds=()):
+    """Pin extraction lineage independently. The separate release still governs training."""
+    pin = os.environ.get("POMETRACE_F1_REFRESH_GRANT_SHA256", "")
+    if not re.fullmatch("[0-9a-f]{64}", pin):
+        raise ValueError("Missing independent F1 refresh grant digest")
+    grant = read_index(verified(path / "F1-dev.grant.json", pin))
     cfg = idx["config"]
-    if cfg.get("support_policy") == "training_tree_other_fruit_through_query_week":
-        return cfg.get("version") != "inner405-single-v1"
-    return (cfg.get("support_policy") == "frozen_order_exclude_held_inner_same_fruit_and_future"
-            and fold == 1 and type(inner_tree) is int and inner_tree == 9 and held == [7, 3]
+    if not (grant.get("schema") == "B-W10-support-refresh-grant-v1"
+            and grant.get("issued") is True and grant.get("approved") is True
+            and grant.get("support_version_accepted") is True and grant.get("output_status") == "review"
+            and grant.get("role") == "inner" and grant.get("extraction_allowed") is True
+            and grant.get("publication_allowed") is False and grant.get("training_allowed") is False
+            and grant.get("purpose") == REFRESH and grant.get("fold") == 1 and grant.get("cutoff") == 10
+            and grant.get("inner_trees") == [9] and grant.get("held") == [7, 3]
+            and grant.get("actual_config_sha256") == idx["config_sha256"]
+            and grant.get("actual_execution_revision") == cfg.get("commit")
+            and grant["scope_sha256"] == cfg.get("allowlist_sha256") == idx.get("allowlist_sha256")
+            and grant["frozen_sha256"] == cfg.get("frozen_sha256") == idx.get("frozen_sha256")
+            and grant["job_sha256"] == cfg.get("job_sha256")
+            and grant["dependencies_sha256"] == cfg.get("dependencies_sha256")
+            and cfg.get("groups_sha256") == idx["groups_sha256"]
+            and cfg.get("weights_sha256") == idx["weights_sha256"]):
+        raise ValueError("F1 refresh scope, configuration or provenance mismatch")
+    job = read_index(verified(path / "job.json", grant["job_sha256"]))
+    wanted = {r["week"]+"__"+r["fruit_id"]: r for r in job["frames"]}
+    if not (job.get("fold") == 1 and job.get("cutoff") == 10
+            and type(grant["frames"]) is int and len(wanted) == len(job["frames"]) == grant["frames"] == 392):
+        raise ValueError("Incomplete or duplicate F1 refresh job")
+    selected = {r["week"]+"__"+r["fruit_id"] for r in idx["entries"]}
+    # The independently pinned release binds the exact visual plan. No private IDs in code.
+    missing = {w+"__"+f for f, w in additional_holds}
+    dropped = wanted.keys() - selected
+    if (len(selected) != len(idx["entries"]) or not selected <= wanted.keys()
+            or len(missing) != len(additional_holds) or len(missing) not in (0, 2)
+            or dropped != missing or any(wanted[k]["role"] != "inner_train" for k in dropped)):
+        raise ValueError("Only the exact pair of additional F1 holds may be omitted")
+    return {k: wanted[k] for k in selected}
+
+
+def checked_policy(idx, fold, held, inner_tree):
+    """These inner policies require a separately approved F1 release."""
+    cfg = idx["config"]
+    if cfg.get("purpose") == REFRESH:
+        policy = (cfg.get("support_policy") == "ordered_other_fruit_no_held_inner_or_future"
+                  and "version" not in cfg and "mask_source" not in cfg
+                  and type(cfg.get("seed")) is int and cfg["seed"] == 17
+                  and idx.get("synthetic") is False)
+    elif cfg.get("support_policy") == "training_tree_other_fruit_through_query_week":
+        return (cfg.get("version") != "inner405-single-v1"
+                and (inner_tree is None or (cfg.get("inner_trees") == [inner_tree]
+                                             and idx.get("role") != "eval")))
+    else:
+        policy = (cfg.get("support_policy") == "frozen_order_exclude_held_inner_same_fruit_and_future"
+                  and cfg.get("version") == "inner405-single-v1"
+                  and cfg.get("purpose") == "inner_fixed_mask_review"
+                  and cfg.get("mask_source") == "frozen_final_png")
+    return (policy and fold == 1 and type(inner_tree) is int and inner_tree == 9 and held == [7, 3]
             and type(cfg.get("fold")) is int and cfg["fold"] == fold
             and type(cfg.get("cutoff")) is int and cfg["cutoff"] == 10
             and cfg.get("held") == held and all(type(t) is int for t in cfg["held"])
             and cfg.get("inner_trees") == idx.get("inner_trees") == [9]
             and type(cfg["inner_trees"][0]) is type(idx["inner_trees"][0]) is int
-            and cfg.get("version") == "inner405-single-v1"
-            and cfg.get("purpose") == "inner_fixed_mask_review"
-            and cfg.get("mask_source") == "frozen_final_png"
             and idx.get("purpose") == "d2_visual_source" and idx.get("status") == "ready"
             and idx.get("scoring_allowed") is False and idx.get("evaluation_allowed", False) is False
             and all(idx.get(k) is True for k in ("quality_accepted", "time_verified",
@@ -46,7 +97,7 @@ def checked_policy(idx, fold, held, inner_tree):
 
 class A2Fold:
     def __init__(self, path, fold, index_sha, *, b2_sha=None, pilot=False, for_training=False,
-                 mixed=None, inner_tree=None):
+                 mixed=None, inner_tree=None, additional_holds=()):
         self.inner_tree = inner_tree
         if type(fold) is not int or not 1 <= fold <= 5:
             raise ValueError("A2Fold requires a held fold in 1..5; use joint NPZ for refit")
@@ -84,6 +135,12 @@ class A2Fold:
         elif (idx.get("purpose") == "mixed_release_v1" or "source_config_sha256" in idx
               or idx.get("status") == "review" or idx.get("time_verified") is False):
             raise ValueError("Unapproved review or missing mixed configuration registry")
+        if additional_holds and idx["config"].get("purpose") != REFRESH:
+            raise ValueError("Extra holds require the separately released F1 refresh")
+        planned = refresh_rows(path, idx, additional_holds) if idx["config"].get("purpose") == REFRESH else None
+        self.refresh = planned is not None
+        self.bank_keys = set()
+        self.source_pin = idx.get("provenance", {}).get("train", {}).get("source_sha256") if self.refresh else None
         self.files = {}
         weeks = {week(i) for i in range(1,11)}
         for row in idx["entries"]:
@@ -92,7 +149,7 @@ class A2Fold:
             if inner_tree is not None and role == "eval":
                 raise ValueError("Outer tree in inner release")
             validation = tree(fid) == inner_tree
-            if idx["config"].get("version") == "inner405-single-v1" and (
+            if (planned is not None or idx["config"].get("version") == "inner405-single-v1") and (
                     row.get("quality_accepted") is not True or row.get("time_verified") is not True
                     or row.get("config_sha256") != idx["config_sha256"]
                     or row.get("validation_allowed") is not validation
@@ -104,6 +161,16 @@ class A2Fold:
                     or row["status"] != "ready" or row["path"] != key+".npz"
                     or not row["support"]):
                 raise ValueError("Invalid or unreviewed A2 entry")
+            if planned is not None:
+                if row.get("normal_bank_allowed") is True:
+                    self.bank_keys.add((fid, w))
+                requested = planned.get(key)
+                refs = [r["week"]+"__"+r["fruit_id"] for r in row["support"]]
+                if (requested is None or requested["role"] != ("inner_val" if validation else "inner_train")
+                        or requested["image_sha256"] != row.get("image_sha256")
+                        or refs != requested["support"] or type(row.get("normal_bank_allowed")) is not bool
+                        or row.get("synthetic", False) is not False):
+                    raise ValueError("F1 refresh role, image or ordered support mismatch")
             if for_training:
                 if (row.get("is_pilot") is not False
                         or row.get("training_allowed") is not (role == "train" and not validation)

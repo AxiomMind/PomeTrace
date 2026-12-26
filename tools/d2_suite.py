@@ -14,7 +14,11 @@ cli.add_argument("--epochs",required=True,type=int)
 cli.add_argument("--resume",action="store_true")
 cli.add_argument("--next-fold",action="store_true")
 cli.add_argument("--finish",action="store_true",help="Score frozen predictions, then refit")
+cli.add_argument("--core", action="store_true", help="Four comparisons, seed 17")
+cli.add_argument("--demo", action="store_true", help="Small synthetic five-fold run through verified export")
 a = cli.parse_args()
+if a.demo and (a.version != "synthetic" or a.next_fold or a.resume or a.finish):
+    cli.error("Demo requires a new synthetic run")
 
 
 def run(*args):
@@ -24,9 +28,16 @@ def run(*args):
 if not a.finish:
     mode = "smoke" if a.version=="synthetic" else "real"
     extra = (["--resume"] if a.resume else []) + (["--next-fold"] if a.next_fold else [])
-    run("-m","src.forecast.d2","fit","--mode",mode,"--version",a.version,"--device",a.device,
+    if a.demo:
+        extra += ["--limit", "6"]
+    models = ["--core"] if a.core or a.demo else ["--seeds","17","29","43"]
+    run("-m","src.forecast.d2","fit","--mode",mode,"--version",a.version,"--device","cpu" if a.demo else a.device,
         "--batch",str(a.batch),"--epochs",str(a.epochs),"--folds","1","2","3","4","5",
-        "--seeds","17","29","43",*extra)
-else:
+        *models,*extra)
+if a.finish or a.demo:
     run("-m","src.forecast.d3","refit")
     run("tools/d2_summary.py")
+    run("tools/d2_analysis.py")
+    if a.demo:
+        run("-m","src.forecast.d3","export")
+        run("-m","src.forecast.d3","verify")

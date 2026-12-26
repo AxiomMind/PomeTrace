@@ -107,7 +107,7 @@ def refit(run):
               torch=str(torch.__version__),cuda=torch.version.cuda,variant="full",windows=len(rows)))
 
 
-def export(run):
+def export(run, *, verify_only=False):
     from openpyxl import Workbook, load_workbook
     from openpyxl.styles import Font, PatternFill
     folder = BASE/"runs"/run
@@ -135,9 +135,20 @@ def export(run):
     for k in keys:
         i,j = ids.index(k["fruit_id"]),int(k["week"][-2:])-11
         rows.append((k["week"],k["fruit_id"],stages[p[i,j].argmax()]))
+    dest = ROOT/"final/result3.xlsx" if real else out/"SIMULATED-result3.xlsx"
+    title = "四周预测" if real else "模拟测试禁止提交"
+    if verify_only:
+        book = load_workbook(dest, read_only=True)
+        try:
+            if book.sheetnames != [title] or list(book.active.values) != rows or len(rows) != 69:
+                raise ValueError("Delivered workbook differs from frozen predictions")
+        finally:
+            book.close()
+        print("Verified", dest, 68, digest(dest))
+        return
     book = Workbook()
     sheet = book.active
-    sheet.title = "四周预测" if real else "模拟测试禁止提交"
+    sheet.title = title
     for row in rows:
         sheet.append(row)
     for cell in sheet[1]:
@@ -146,7 +157,6 @@ def export(run):
     for col in "ABC":
         sheet.column_dimensions[col].width = 18
     sheet.freeze_panes = "A2"
-    dest = ROOT/"final/result3.xlsx" if real else out/"SIMULATED-result3.xlsx"
     dest.parent.mkdir(exist_ok=True)
     from io import BytesIO
     buf = BytesIO()
@@ -161,9 +171,12 @@ def export(run):
 
 if __name__ == "__main__":
     cli = argparse.ArgumentParser()
-    cli.add_argument("action",choices=["refit","export"])
+    cli.add_argument("action",choices=["refit","export","verify"])
     cli.add_argument("--run",required=True)
     a = cli.parse_args()
     if not re.fullmatch("[A-Za-z0-9_-]+",a.run):
         cli.error("Invalid run")
-    (refit if a.action=="refit" else export)(a.run)
+    if a.action == "refit":
+        refit(a.run)
+    else:
+        export(a.run, verify_only=a.action == "verify")

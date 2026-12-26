@@ -10,7 +10,7 @@ import torch
 
 from src.forecast.d2_a2 import A2Fold, ROOT, join_b2, checked_policy
 from src.forecast.d2_data import fixtures
-from src.forecast.d2_inner import run_models, split_inner
+from src.forecast.d2_inner import run_models, split_inner, qc_report, residual_paths
 
 
 def row(t):
@@ -20,6 +20,34 @@ def row(t):
 
 
 class Inner(unittest.TestCase):
+    def test_refresh_needs_a_separate_development_release(self):
+        cfg = dict(support_policy="ordered_other_fruit_no_held_inner_or_future", seed=17,
+                   purpose="support_refresh_review_only", fold=1, cutoff=10, held=[7, 3], inner_trees=[9])
+        idx = dict(config=cfg, purpose="d2_visual_source", status="ready", inner_trees=[9],
+                   scoring_allowed=False, evaluation_allowed=False, quality_accepted=True,
+                   time_verified=True, publication_allowed=True, training_allowed=True, synthetic=False)
+        self.assertTrue(checked_policy(idx, 1, [7, 3], 9))
+        for change in (dict(status="review"), dict(time_verified=False),
+                       dict(evaluation_allowed=True), dict(synthetic=True),
+                       dict(config=dict(cfg, inner_trees=[]))):
+            self.assertFalse(checked_policy(dict(idx, **change), 1, [7, 3], 9))
+
+    def test_residual_scope_excludes_query_validation_and_future(self):
+        rows = [row(9), row(1)]
+        keys = residual_paths(rows)
+        self.assertEqual(len(keys), 6)
+        plan = dict(residual_paths_sha256=hashlib.sha256(
+            json.dumps(keys, separators=(",", ":")).encode()).hexdigest())
+        bank = {("1_2", "week_01"), ("9_2", "week_01"), ("2_1", "week_02")}
+        with self.assertRaisesRegex(ValueError, "Empty"):
+            qc_report(rows, bank, plan)
+        report = qc_report(rows, bank | {("2_1", "week_01")}, plan)
+        self.assertEqual((report["groups"], report["memberships"]), (2, 3))
+        with self.assertRaisesRegex(ValueError, "digest"):
+            qc_report(rows, bank, dict(residual_paths_sha256="wrong"))
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            residual_paths(rows + rows)
+
     def test_frozen_policy_requires_approved_single_release(self):
         cfg = dict(support_policy="frozen_order_exclude_held_inner_same_fruit_and_future",
                    fold=1, cutoff=10, held=[7, 3], inner_trees=[9], version="inner405-single-v1",
@@ -50,7 +78,7 @@ class Inner(unittest.TestCase):
     def test_inner_support_and_permissions(self):
         def sha(b):
             return hashlib.sha256(b).hexdigest()
-        cfg = dict(support_policy="training_tree_other_fruit_through_query_week")
+        cfg = dict(support_policy="training_tree_other_fruit_through_query_week", inner_trees=[9])
         ref = dict(fruit_id="1_1", week="week_01")
         entry = dict(fruit_id="9_1", week="week_03", role="train", support=[ref],
                      status="ready", path="week_03__9_1.npz", sha256="dummy", is_pilot=False,
@@ -58,7 +86,7 @@ class Inner(unittest.TestCase):
         idx = dict(schema=1, fold=1, cutoff=10, inner_trees=[9], training_allowed=True,
                    groups_sha256=sha((ROOT/"protocol/folds.json").read_bytes().replace(b"\r\n", b"\n")),
                    entries=[entry], config=cfg, weights_sha256="abc",
-                   config_sha256=sha(json.dumps(cfg,separators=(",", ":")).encode()))
+                   config_sha256=sha(json.dumps(cfg,sort_keys=True,separators=(",", ":")).encode()))
         with tempfile.TemporaryDirectory() as tmp:
             def load(inner=9):
                 raw = json.dumps(idx).encode()
