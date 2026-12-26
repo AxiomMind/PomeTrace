@@ -3,8 +3,10 @@
 The caller supplies the authorized window list and pre-fitted B2 banks. A W10 source
 index is verified as W10 even when the query uses a much earlier origin.
 """
+from collections import defaultdict
 from dataclasses import replace
 from hashlib import sha256
+from io import BytesIO
 import json
 import re
 from pathlib import Path
@@ -310,6 +312,31 @@ def _plan(scope, entries, banks, windows, synthetic, index_sha256):
     return sorted(requests), seeds.pop()
 
 
+def _aligned(raw, xy, meta, through, expected_week=None):
+    """The exact keys, valid view/cell sequence and pixel centres must match A2."""
+    archive = np.load(BytesIO(raw), allow_pickle=False)
+    require(isinstance(archive, np.lib.npyio.NpzFile), "残差必须为 NPZ")
+    with archive as z:
+        names = meta.keys() | {"normal_max_week", "view_id", "cell", "xy", "residual"}
+        require(len(z.files) == len(names) and set(z.files) == names, "残差字段缺失、重复或多余")
+        for name, expected in meta.items():
+            val = z[name]
+            require(val.shape == () and type(val.item()) is type(expected) and val.item() == expected,
+                    "残差折、起点、果周或 A2 帧摘要不符")
+        limit = z["normal_max_week"]
+        require(limit.shape == () and type(limit.item()) is int and 1 <= limit.item() <= through
+                and (expected_week is None or limit.item() == expected_week),
+                "正常库超出窗口起始周")
+        for field, target, dtype in (("view_id", xy[:, 0], np.int64), ("cell", xy[:, 1], np.int64),
+                                     ("xy", xy[:, 2:], np.float32)):
+            a = z[field]
+            require(a.dtype == dtype and np.array_equal(a, target), "有效格、顺序或坐标不匹配")
+        values = z["residual"]
+        require(values.dtype == np.float32 and values.shape == (len(xy), 1)
+                and np.isfinite(values).all() and (values >= 0).all(), "残差形状或取值错误")
+        return values[:, 0]
+
+
 def export_residuals(*, source, index_sha256, scope, windows, banks, version, out,
                      evaluation_keys=frozenset(), mixed=None):
     """Assemble one fold's b2/ in a new directory. Does not issue a training manifest."""
@@ -337,27 +364,36 @@ def export_residuals(*, source, index_sha256, scope, windows, banks, version, ou
     with TemporaryDirectory(dir=out.parent) as tmp:
         stage = Path(tmp) / "b2"
         stage.mkdir(mode=0o700)
+        # Only share the immutable input. Each origin keeps its own causal bank and result.
+        origins = defaultdict(list)
         for f, t in requests:
-            origin = f"week_{t:02d}"
-            bank = banks[f, t]
-            query = at_origin(scope, t)
-            audits[f"{origin}/{f}"] = fingerprint(bank.audit)
+            audits[f"week_{t:02d}/{f}"] = fingerprint(banks[f, t].audit)
             for i in range(t-2, t+1):
-                w = f"week_{i:02d}"
-                row = entries[f, w]
-                x, xy = _read_verified(source, row, _frame_scope(scope, row, mixed))
-                result = d2_frame(x, xy, fruit_id=f, week=w, scope=query, space=bank, version=version,
-                                  support_max_week=max(week_number(r["week"]) for r in row["support"]),
+                origins[f, f"week_{i:02d}"].append(t)
+        scopes = {t: at_origin(scope, t) for t in {t for _, t in requests}}
+        for (f, w), times in origins.items():
+            row = entries[f, w]
+            x, xy = _read_verified(source, row, _frame_scope(scope, row, mixed))
+            support_week = max(week_number(r["week"]) for r in row["support"])
+            for t in times:
+                origin = f"week_{t:02d}"
+                bank = banks[f, t]
+                result = d2_frame(x, xy, fruit_id=f, week=w, scope=scopes[t], space=bank,
+                                  version=version, support_max_week=support_week,
                                   evaluation_keys=evaluation_keys if row["role"] == "eval" else None)
                 name = origin + "/" + row["path"]
                 path = stage / name
                 path.parent.mkdir(exist_ok=True)
+                meta = dict(fold=scope.fold, origin=origin, key=f"{w}__{f}", a2_sha256=row["sha256"])
                 with path.open("xb") as stream:
-                    np.savez(stream, fold=scope.fold, origin=origin, key=f"{w}__{f}",
-                             a2_sha256=row["sha256"], normal_max_week=result["normal_max_week"],
+                    np.savez(stream, **meta, normal_max_week=result["normal_max_week"],
                              view_id=xy[:, 0].astype(np.int64), cell=xy[:, 1].astype(np.int64),
                              xy=xy[:, 2:], residual=result["residual"])
-                files[name] = sha256(path.read_bytes()).hexdigest()
+                payload = path.read_bytes()
+                values = _aligned(payload, xy, meta, t-2, bank.audit["normal_max_week"])
+                require(np.array_equal(values, result["residual"][:, 0]), "写入的残差与计算值不符")
+                files[name] = sha256(payload).hexdigest()
+            del result, x, xy
         require(len(files) == 3 * len(requests), "缺少历史残差")
         raw = (json.dumps(files, sort_keys=True, indent=2) + "\n").encode()
         (stage / "index.json").write_bytes(raw)
@@ -373,6 +409,7 @@ def export_residuals(*, source, index_sha256, scope, windows, banks, version, ou
         if inner:
             note["inner_trees"] = inner
         (stage / "audit.json").write_text(json.dumps(note, sort_keys=True, indent=2)+"\n", encoding="utf8")
+        _checked(source / "index.json", index_sha256)
         require(not out.exists() and not out.is_symlink(), "输出已存在")
         stage.rename(out)
     return note

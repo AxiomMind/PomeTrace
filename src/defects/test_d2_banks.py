@@ -1,5 +1,6 @@
 """Only fabricated rows and in-memory patch vectors. No private sources needed."""
 from dataclasses import replace
+from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -99,6 +100,26 @@ class BankPlanTests(unittest.TestCase):
             np.testing.assert_array_equal(saved["mean"], a.mean)
         with self.assertRaises(ValueError):
             db.save_banks(banks, out)
+
+        args = dict(source=self.plan.parent, scope=self.scope, plan_file=self.plan,
+                    plan_sha256=a.audit["plan_sha256"], labels_file=self.labels, bank_dir=out,
+                    bank_index_sha256=sha256((out/"index.json").read_bytes()).hexdigest())
+        with patch.object(db, "_source", return_value=self.entries), \
+                patch.object(db, "_read_verified", side_effect=AssertionError), \
+                patch.object(db, "fit_normal", side_effect=AssertionError):
+            loaded = db.load_banks(**args)
+            self.assertEqual(loaded.keys(), banks.keys())
+            self.assertIs(loaded["1_1", 3], loaded["1_2", 3])
+            for key, bank in banks.items():
+                saved = loaded[key]
+                self.assertEqual((saved.scope, saved.audit, saved.members), (bank.scope, bank.audit, bank.members))
+                np.testing.assert_array_equal(saved.axes, bank.axes)
+                np.testing.assert_array_equal(saved.mean, bank.mean)
+            with patch.dict(self.entries["2_1", "week_01"], revision=2), self.assertRaises(ValueError):
+                db.load_banks(**args)
+            (out / index["groups"][v]["file"]).write_bytes(b"damaged")
+            with self.assertRaisesRegex(ValueError, "Digest mismatch"):
+                db.load_banks(**args)
 
     def test_missing_or_invalid_grant_before_source_read(self):
         with patch.object(db, "_source") as read:

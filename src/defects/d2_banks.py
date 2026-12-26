@@ -2,6 +2,7 @@
 from collections import Counter, defaultdict
 from dataclasses import replace
 from hashlib import sha256
+from io import BytesIO
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -13,7 +14,7 @@ from .bridge import _read_verified
 from .d2_release import check_inner_support, check_withheld_source, retained_keys
 from .d2_residuals import _frame_scope, _mixed_pin, _source, at_origin
 from .refit import BANK_SEED, _checked, _normal_masks, _quality_patches
-from .subspace import NormalFrame, fingerprint, fit_normal, parse_json, require, tree, valid_sha, week_number
+from .subspace import NormalFrame, NormalSpace, fingerprint, fit_normal, parse_json, require, tree, valid_sha, week_number
 
 
 def bank_groups(scope, windows, candidates, *, inner_trees, evaluation_keys=frozenset()):
@@ -154,15 +155,27 @@ def inspect_bank_versions(*, source, scope, plan_file, plan_sha256, labels_file)
                     labels_file=labels_file)[-1]
 
 
+def _bindings(plan, plan_sha256, versions):
+    pins = dict(plan_sha256=plan_sha256, labels_sha256=plan["labels_sha256"],
+                index_sha256=plan["index_sha256"], inner_trees=sorted(plan["inner_trees"]),
+                bank_versions_sha256=versions["bank_versions_sha256"],
+                windows_sha256=fingerprint(sorted(plan["windows"])),
+                residual_export_allowed=plan["residual_export_allowed"])
+    if plan.get("mixed") is not None:
+        pins["mixed_sha256"] = _mixed_pin(plan["mixed"])
+    if "development_filter" in plan:
+        pins["development_filter"] = plan["development_filter"]
+    return pins
+
+
 def build_banks(*, source, scope, plan_file, plan_sha256, labels_file, cache_mib=0):
     """Fit only a separately approved plan. Return banks keyed as export_residuals expects."""
     require(type(cache_mib) is int and cache_mib >= 0, "Invalid in-memory cache budget")
     source = Path(source)
     plan, groups, masks, entries, versions = _prepare(
         source=source, scope=scope, plan_file=plan_file, plan_sha256=plan_sha256, labels_file=labels_file)
-    pin, seed, inner = plan["index_sha256"], plan["seed"], plan["inner_trees"]
+    bindings = _bindings(plan, plan_sha256, versions)
     group_pins = {(g["origin"], g["exclude"]): g["bank_sha256"] for g in versions["groups"]}
-    windows_pin = fingerprint(sorted(plan["windows"]))
     # One approved fold, one immutable index and one set of exclusion masks per call.
     # Only retain selected patches with another use. No disk cache or cross-plan reuse.
     remaining = Counter(k for _, members in groups.values() for k in members)
@@ -189,17 +202,9 @@ def build_banks(*, source, scope, plan_file, plan_sha256, labels_file, cache_mib
                     cached[k] = x
                     available -= x.nbytes
             frames.append(NormalFrame(f, w, scope.fold, t, scope.config, x, 0, 0, True, True))
-        bank = fit_normal(frames, at_origin(scope, t), query_fruits=queries, through=t - 2, seed=seed)
+        bank = fit_normal(frames, at_origin(scope, t), query_fruits=queries, through=t - 2, seed=plan["seed"])
         del frames
-        bank.audit.update(plan_sha256=plan_sha256, labels_sha256=plan["labels_sha256"],
-                          index_sha256=pin, excluded_tree=q, inner_trees=sorted(inner),
-                          bank_versions_sha256=versions["bank_versions_sha256"],
-                          group_version_sha256=group_pins[t, q],
-                          windows_sha256=windows_pin, residual_export_allowed=plan["residual_export_allowed"])
-        if plan.get("mixed") is not None:
-            bank.audit["mixed_sha256"] = _mixed_pin(plan["mixed"])
-        if "development_filter" in plan:
-            bank.audit["development_filter"] = plan["development_filter"]
+        bank.audit.update(bindings, excluded_tree=q, group_version_sha256=group_pins[t, q])
         for fid in queries:
             banks[fid, t] = bank
     return banks
@@ -239,3 +244,51 @@ def save_banks(banks, out):
         require(not out.exists() and not out.is_symlink(), "Bank output already exists")
         stage.rename(out)
     return index
+
+
+def load_banks(*, source, scope, plan_file, plan_sha256, labels_file, bank_dir, bank_index_sha256):
+    """Resume from a complete, independently pinned save. Never fit or read A2 tensors."""
+    plan, groups, _, _, versions = _prepare(
+        source=source, scope=scope, plan_file=plan_file, plan_sha256=plan_sha256, labels_file=labels_file)
+    root = Path(bank_dir)
+    index = parse_json(_checked(root / "index.json", bank_index_sha256))
+    windows = {f"week_{w['origin']:02d}/{w['fruit_id']}": w["bank_sha256"] for w in versions["windows"]}
+    require(index.get("plan_sha256") == plan_sha256 and index.get("windows") == windows
+            and isinstance(index.get("groups"), dict) and index["groups"].keys() == set(windows.values()),
+            "Saved banks do not cover the approved plan and source")
+    bindings = _bindings(plan, plan_sha256, versions)
+    banks = {}
+    for g in versions["groups"]:
+        t, q, version = g["origin"], g["exclude"], g["bank_sha256"]
+        queries, members = groups[t, q]
+        fruits = frozenset(f for f, _ in members)
+        ctx = at_origin(scope, t)
+        row = index["groups"][version]
+        audit = row["audit"]
+        expected = dict(bindings, group_version_sha256=version, excluded_tree=q, seed=BANK_SEED,
+                        fold=ctx.fold, origin=t, through=t-2, config=ctx.config, training_allowed=True,
+                        normal_max_week=max(week_number(w) for _, w in members),
+                        keys_sha256=g["members_sha256"], fruits=len(fruits), frames=len(members),
+                        query_fruits_sha256=fingerprint(sorted(queries)), policy_pins=list(ctx.policy_pins),
+                        policy_sha256=fingerprint(sorted(ctx.permitted)), allowlist_sha256=ctx.allowlist_sha256,
+                        groups_sha256=ctx.groups_sha256, frozen_sha256=ctx.frozen_sha256, rank=16)
+        require(row["file"] == version + ".npz" and fingerprint(audit) == row["audit_sha256"]
+                and audit.get("synthetic", False) is False
+                and all((k in audit) == (k in expected) for k in ("mixed_sha256", "development_filter"))
+                and fingerprint({k:audit[k] for k in expected if k in audit}) == fingerprint(expected),
+                "Saved bank audit does not match current dependencies")
+        archive = np.load(BytesIO(_checked(root / row["file"], row["sha256"])), allow_pickle=False)
+        require(isinstance(archive, np.lib.npyio.NpzFile), "Expected a bank NPZ")
+        with archive as z:
+            require(sorted(z.files) == ["axes", "mean", "members"]
+                    and z["members"].tolist() == sorted(fruits), "Unexpected bank members or arrays")
+            mean, axes = z["mean"], z["axes"]
+            require(mean.dtype == axes.dtype == np.float32 and mean.ndim == 1 and mean.size > audit["rank"]
+                    and axes.shape == (audit["rank"], mean.size)
+                    and np.isfinite(mean).all() and np.isfinite(axes).all()
+                    and np.allclose(axes @ axes.T, np.eye(audit["rank"]), atol=1e-5),
+                    "Invalid saved bank subspace")
+        bank = NormalSpace(mean, axes, fruits, ctx, audit)
+        for fid in queries:
+            banks[fid, t] = bank
+    return banks

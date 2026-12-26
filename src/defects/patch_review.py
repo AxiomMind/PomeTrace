@@ -1,14 +1,13 @@
 """Private, read-only QC of one authorized D2 development frame. No inference or grading."""
 import csv
 from hashlib import sha256
-from io import BytesIO
 from pathlib import Path
 
 import numpy as np
 
 from .bridge import _read_verified
 from .d2_release import check_withheld_source, retained_keys
-from .d2_residuals import _frame_scope, _mixed_pin, _source, at_origin
+from .d2_residuals import _aligned, _frame_scope, _mixed_pin, _source, at_origin
 from .refit import BANK_SEED
 from .subspace import parse_json, require, valid_sha, week_number
 
@@ -21,30 +20,6 @@ def _checked(path, pin):
     raw = path.read_bytes()
     require(sha256(raw).hexdigest() == pin, "文件摘要不符")
     return raw
-
-
-def _aligned(raw, xy, meta, through):
-    """The exact keys, valid view/cell sequence and pixel centres must match A2."""
-    archive = np.load(BytesIO(raw), allow_pickle=False)
-    require(isinstance(archive, np.lib.npyio.NpzFile), "残差必须为 NPZ")
-    with archive as z:
-        names = meta.keys() | {"normal_max_week", "view_id", "cell", "xy", "residual"}
-        require(len(z.files) == len(names) and set(z.files) == names, "残差字段缺失、重复或多余")
-        for name, expected in meta.items():
-            val = z[name]
-            require(val.shape == () and type(val.item()) is type(expected) and val.item() == expected,
-                    "残差折、起点、果周或 A2 帧摘要不符")
-        limit = z["normal_max_week"]
-        require(limit.shape == () and type(limit.item()) is int and 1 <= limit.item() <= through,
-                "正常库超出窗口起始周")
-        for field, target, dtype in (("view_id", xy[:, 0], np.int64), ("cell", xy[:, 1], np.int64),
-                                     ("xy", xy[:, 2:], np.float32)):
-            a = z[field]
-            require(a.dtype == dtype and np.array_equal(a, target), "有效格、顺序或坐标不匹配")
-        values = z["residual"]
-        require(values.dtype == np.float32 and values.shape == (len(xy), 1)
-                and np.isfinite(values).all() and (values >= 0).all(), "残差形状或取值错误")
-        return values[:, 0]
 
 
 def _map_svg(xy, values, selected, caption, notice):

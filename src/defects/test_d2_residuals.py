@@ -4,10 +4,11 @@ from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
-from src.defects.bridge import WEIGHT_SHA256, synthetic_space
+from src.defects.bridge import WEIGHT_SHA256, _read_verified, synthetic_space
 from src.defects.d2_residuals import at_origin, export_residuals, _source
 from src.defects.refit_fixture import _frames, _frozen, _weeks, _write
 from src.defects.subspace import Scope, fingerprint, parse_json
@@ -82,7 +83,10 @@ class ResidualTests(unittest.TestCase):
         self.assertFalse(self.out.exists())
 
     def test_overlapping_origins(self):
-        note = export_residuals(**self.kw)
+        with patch("src.defects.d2_residuals._read_verified", wraps=_read_verified) as read:
+            note = export_residuals(**self.kw)
+        self.assertEqual(read.call_count, 4)
+        self.assertEqual({c.args[1]["week"] for c in read.call_args_list}, set(_weeks(1, 4)))
         raw = (self.out / "index.json").read_bytes()
         self.assertEqual(sha256(raw).hexdigest(), note["b2_sha256"])
         self.assertTrue(note["synthetic"])
@@ -107,6 +111,15 @@ class ResidualTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             export_residuals(**self.kw)
         self.assertEqual(raw, (self.out / "index.json").read_bytes())
+
+    def test_corrupt_residual_never_published(self):
+        save = np.savez
+
+        def shifted(stream, **arrays):
+            save(stream, **dict(arrays, xy=arrays["xy"] + 1))
+
+        with patch("src.defects.d2_residuals.np.savez", side_effect=shifted):
+            self.reject()
 
     def test_bad_source_rejected_before_export(self):
         self.reject(index_sha256="0"*64)
