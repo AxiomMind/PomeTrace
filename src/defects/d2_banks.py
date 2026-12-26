@@ -122,13 +122,17 @@ def _prepare(*, source, scope, plan_file, plan_sha256, labels_file):
     groups = bank_groups(development, windows, masks, inner_trees=inner, evaluation_keys=evaluation)
     source = Path(source)
     mixed = plan.get("mixed")
-    entries = _source(source, pin, scope, False, evaluation, inner_trees=inner, mixed=mixed)
+    entries = _source(source, pin, scope, False, evaluation, inner_trees=inner, mixed=mixed,
+                      for_bank=True, for_export=plan["residual_export_allowed"])
     if "development_filter" in plan:
         check_withheld_source(entries, set(plan["development_filter"]["withheld_fruits"]))
     required = {(f, f"week_{w:02d}") for f, t in windows for w in range(t - 2, t + 1)}
     fitting = {k for _, members in groups.values() for k in members}
+    require(required | fitting <= entries.keys(), "Missing approved normal or query frames")
+    if plan["residual_export_allowed"]:
+        require(all(entries[k].get("residual_export_allowed", True) is True for k in required),
+                "History frame forbids residual export")
     required.update(fitting)
-    require(required <= entries.keys(), "Missing approved normal or query frames")
     check_inner_support(entries, required, inner)
     require(all(entries[k].get("normal_bank_allowed") is True for k in fitting),
             "A2 frame not authorized for normal bank")

@@ -259,6 +259,16 @@ class BankPlanTests(unittest.TestCase):
                 np.testing.assert_array_equal(z["xy"], a["coords"][a["valid"]])
                 self.assertLessEqual(int(z["normal_max_week"]), t - 2)
 
+    def test_frame_restriction_applies_to_export_history_only(self):
+        with patch.object(db, "_source", return_value=self.entries), patch.object(db, "_read_verified") as read:
+            self.entries["4_1", "week_01"]["residual_export_allowed"] = False
+            self.version_report()
+            self.entries["1_1", "week_02"]["residual_export_allowed"] = False
+            with self.assertRaisesRegex(ValueError, "History frame forbids"):
+                self.run_plan()
+            self.version_report(residual_export_allowed=False)
+            read.assert_not_called()
+
     def test_bank_denied_on_feature_even_if_label_is_approved(self):
         self.entries["2_1", "week_01"]["normal_bank_allowed"] = False
         with patch.object(db, "_source", return_value=self.entries), patch.object(db, "_read_verified") as read:
@@ -272,6 +282,8 @@ class BankPlanTests(unittest.TestCase):
         raw = path.read_bytes()
         with patch.object(db, "_read_verified") as read:
             for change in [lambda d: d.pop("purpose"), lambda d: d.pop("provenance"),
+                           lambda d: d.update(normal_bank_allowed=False),
+                           lambda d: d.update(residual_export_allowed=False),
                            lambda d: d["entries"].pop(0),
                            lambda d: d["provenance"]["train"].pop("quality_sha256"),
                            lambda d: d.update(scoring_allowed=True),

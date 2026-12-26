@@ -74,13 +74,19 @@ def _frame_scope(scope, row, mixed):
     return replace(scope, config=config)
 
 
-def _source(source, pin, scope, synthetic, evaluation, *, inner_trees=(), mixed=None):
+def _source(source, pin, scope, synthetic, evaluation, *, inner_trees=(), mixed=None,
+            for_bank=False, for_export=False):
     path = source / "index.json"
     require(path.resolve() == path.absolute() and path.is_file(), "源索引缺失或重定向")
     raw = path.read_bytes()
     require(sha256(raw).hexdigest() == pin, "A2 索引摘要错误")
     index = parse_json(raw)
     _check_versions(index, scope)
+    # Older releases delegate to the plan. Never override an explicit restriction.
+    if for_bank:
+        require(index.get("normal_bank_allowed", True) is True, "Release forbids normal-bank use")
+    if for_export:
+        require(index.get("residual_export_allowed", True) is True, "Release forbids residual export")
     cfg = index["config"]
     inner_release = mixed is not None and scope.fold == 1
     # D2 inner_tree=9 uses role=train on both sides, with separate row permissions.
@@ -270,6 +276,8 @@ def _plan(scope, entries, banks, windows, synthetic, index_sha256):
         held = tree(f) in scope.held
         require((t == 10) == held and not (held and synthetic), "开发起点限 3–9 周，留出仅限第 10 周")
         require(all((f, f"week_{i:02d}") in entries for i in range(t-2, t+1)), "历史帧不完整")
+        require(all(entries[f, f"week_{i:02d}"].get("residual_export_allowed", True) is True
+                    for i in range(t-2, t+1)), "History frame forbids residual export")
         a = bank.audit
         require(("development_filter" in a) == ("development_filter" in first)
                 and a.get("development_filter") == selection
@@ -351,7 +359,8 @@ def export_residuals(*, source, index_sha256, scope, windows, banks, version, ou
     require(banks, "没有对应正常库")
     first = next(iter(banks.values())).audit
     inner = first.get("inner_trees", ())
-    entries = _source(source, index_sha256, scope, synthetic, evaluation_keys, inner_trees=inner, mixed=mixed)
+    entries = _source(source, index_sha256, scope, synthetic, evaluation_keys, inner_trees=inner,
+                      mixed=mixed, for_export=True)
     requests, seed = _plan(scope, entries, banks, windows, synthetic, index_sha256)
     if mixed is not None and not synthetic:
         require(valid_sha(first.get("bank_versions_sha256"))

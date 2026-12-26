@@ -126,7 +126,9 @@ class ResidualTests(unittest.TestCase):
         self.reject(version="released")
         idx = self.kw["source"] / "index.json"
         data = parse_json(idx.read_bytes())
-        for change in [dict(status="review"), dict(fruit_id="7_101", week="week_08", role="eval"),
+        self.reject(index_sha256=_write(idx, dict(data, residual_export_allowed=False)))
+        for change in [dict(status="review"), dict(residual_export_allowed=False),
+                       dict(fruit_id="7_101", week="week_08", role="eval"),
                        dict(fruit_id="5_301"), dict(support=[]), dict(week="week_05")]:
             item = dict(data["entries"][0], **change)
             self.reject(index_sha256=_write(idx, dict(data, entries=[item]+data["entries"][1:])))
