@@ -1,11 +1,12 @@
 """D2: join fold-local A/B patches and historical C weather without score labels."""
 from collections import defaultdict
+from io import BytesIO
 import hashlib
 
 import numpy as np
 import torch
 
-from .d2_a2 import A2Fold
+from .d2_a2 import A2Fold, verified
 from .protocol import history_keys, read_rows, target_matrix, week
 
 
@@ -14,10 +15,12 @@ def stable_seed(*parts):
     return int.from_bytes(hashlib.sha256(data).digest()[:8], "little")
 
 
-def read_labels(path, *, scoring=False):
+def read_labels(path, *, scoring=False, purpose=None):
     stages, scratches = {}, {}
     weeks = {week(i) for i in (range(11, 15) if scoring else range(1, 11))}
     for row in read_rows(path):
+        if purpose and row.get(purpose) is not True:
+            raise ValueError("Missing row-level label permission")
         key = row["fruit_id"], row["week"]
         if row.get("reviewed") is not True or key in stages or key[1] not in weeks:
             raise ValueError("Expected unique reviewed labels in the correct time partition")
@@ -51,7 +54,14 @@ def permute_weather(rows, met, seed):
     return np.stack([[out[key] for key in history_keys(r)] for r in rows])
 
 
-def load_frame(root, fold, origin, fid, w, residual, version):
+def _integer_scalar(archive, key):
+    value = archive.get(key)
+    if value is None or value.ndim != 0 or value.dtype.kind not in "iu":
+        raise ValueError(f"Expected integer scalar for {key}")
+    return value.item()
+
+
+def load_frame(root, fold, origin, fid, w, residual, version, *, frame_pins=None):
     """One NPZ per image and origin. The A/B producer joins by patch coordinates."""
     if isinstance(root, A2Fold):
         if fold != root.fold:
@@ -63,20 +73,32 @@ def load_frame(root, fold, origin, fid, w, residual, version):
         r = rng.random((4, 1), dtype=np.float32) if residual else np.zeros((4, 1), np.float32)
         return np.concatenate((x, r), axis=1)
     file = root / f"fold_{fold}" / origin / f"{fid}__{w}.npz"
-    with np.load(file, allow_pickle=False) as z:
-        expected = dict(held_fold=fold, origin=origin, fruit_id=fid, week=w, version=version)
-        if any(z[k].item() != v for k, v in expected.items()):
+    source = file
+    if frame_pins is not None:
+        if file.resolve() != file.absolute():
+            raise ValueError("Redirected joint frame")
+        source = BytesIO(verified(file, frame_pins.get(file.relative_to(root).as_posix())))
+    with np.load(source, allow_pickle=False) as z:
+        held = _integer_scalar(z, "held_fold")
+        support_week = _integer_scalar(z, "support_max_week")
+        if residual:
+            normal_week = _integer_scalar(z, "normal_max_week")
+        expected = dict(origin=origin, fruit_id=fid, week=w, version=version)
+        if held != fold or any(z[k].item() != v for k, v in expected.items()):
             raise ValueError(f"Cache identity mismatch: {file.name}")
         limit = int(w[-2:])
-        if not 1 <= z["support_max_week"].item() <= limit or w > origin:
+        if not 1 <= support_week <= limit or w > origin:
             raise ValueError("Future support or image")
         x, keep, xy = z["patch"], z["keep"], z["xy"]
         if (x.ndim != 2 or x.shape[1] != 1024 or keep.shape != (len(x),)
                 or keep.dtype != np.bool_ or xy.shape[0] != len(x) or not keep.any()):
             raise ValueError("Bad A2 patch shape or empty mask")
+        if fold == 0 and (not residual or xy.shape != (len(x), 4)
+                          or not np.isfinite(xy).all()):
+            raise ValueError("Expected joint refit frame with view, cell and XY")
         if residual:
             if (not np.array_equal(z["residual_xy"], xy)
-                    or not 1 <= z["normal_max_week"].item() <= limit
+                    or not 1 <= normal_week <= limit
                     or z["residual"].shape != (len(x), 1)):
                 raise ValueError("B2 coordinate, normal bank cutoff or residual shape mismatch")
             r = z["residual"]
@@ -89,7 +111,8 @@ def load_frame(root, fold, origin, fid, w, residual, version):
 
 
 class Windows:
-    def __init__(self, rows, met, fold, seed, variant, root=None, version="synthetic", labels=None):
+    def __init__(self, rows, met, fold, seed, variant, root=None, version="synthetic", labels=None, *, frame_pins=None):
+        self.frame_pins = frame_pins
         self.rows, self.fold, self.seed = rows, fold, seed
         self.variant, self.root, self.version = variant, root, version
         if met.shape != (len(rows), 3, 4):
@@ -113,7 +136,8 @@ class Windows:
             keys = [keys[j] for j in order]
             weather.append(self.met[i, order])
             frames.append([load_frame(self.root, self.fold, row["origin"], *key,
-                                      self.variant in ("defects", "full"), self.version)
+                                        self.variant in ("defects", "full"), self.version,
+                                        frame_pins=self.frame_pins)
                            for key in keys])
             if self.labels is not None:
                 stages.append([self.labels[0].get(k, -1) for k in keys])
