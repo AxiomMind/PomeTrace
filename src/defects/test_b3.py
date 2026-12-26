@@ -70,9 +70,14 @@ class B3(unittest.TestCase):
         self.assertEqual(r["by_fold"]["5"]["scratch"]["f1"], empty)
 
     def test_explicit_scoring_denial_beats_evaluation_flag(self):
-        self.truth[0]["scoring_allowed"] = False
-        with self.assertRaisesRegex(ValueError, "审定授权"):
-            self.compare()
+        for field, value in (("scoring_allowed", False), ("example_only", True),
+                             ("status", "review"), ("status", "pending"), ("time_verified", False)):
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, "审定授权"):
+                self.truth[0][field] = value
+                try:
+                    self.compare()
+                finally:
+                    del self.truth[0][field]
 
     def test_bad_truth(self):
         for field, v in (("stage", True), ("scratch", -1), ("reviewed", False),

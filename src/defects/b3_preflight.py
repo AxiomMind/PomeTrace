@@ -213,19 +213,43 @@ def sheet(raw, header, *, formal=False):
     return b3.read_sheet(BytesIO(raw), header, formal=formal)
 
 
-def a3_scratch(manifest, pin, source, scope):
+def b2_scratch(source, pin, scope):
+    """Read A3's independently pinned B2 input, before any stage decision or workbook."""
+    records = checked(source.read_bytes(), pin)
+    check(isinstance(records, list) and all(isinstance(r, dict) for r in records),
+          "B2 上游文件须为逐果周数组")
+    table = b3.scratch_table(records, scope[0])
+    for row in table.values():
+        b3.check_delivery_flags(row)
+        check(row.get("status") == "ready" and row.get("delivery_allowed") is True
+              and row.get("time_verified") is True and row.get("synthetic") is False
+              and "input_max_week" in row, "B2 缺少正式状态、交付许可或时序依据")
+    return table
+
+
+def a3_scratch(manifest, pin, source, scope, *, b2=None):
     """Run on A's side after approval. Never return row data or replace A3's release checks."""
     allowed, _, _, pins = scope
     grant = checked(manifest.read_bytes(), pin)
     approved(grant, "a3-delivery-v1", "task1_delivery")
+    b3.check_delivery_flags(grant)
     check(all(grant[name] == pins[name] for name in (FILES[0], FILES[2])), "A3 协议版本不符")
     for k in ("a2_sha256", "b2_sha256"):
         check(isinstance(grant.get(k), str) and re.fullmatch("[0-9a-f]{64}", grant[k]),
               "A3 缺少上游版本")
     table = b3.scratch_table(checked(source.read_bytes(), grant["decisions_sha256"]), allowed)
+    for row in table.values():
+        b3.check_delivery_flags(row)
     check(all(r.get("approved") is True and r.get("synthetic") is False
               and "input_max_week" in r for r in table.values()), "A3 决策未核准或缺少最晚依据周")
-    return dict(coverage=len(table), a3_scratch_sha256=b3.scratch_sha256(table))
+    result = dict(coverage=len(table), a3_scratch_sha256=b3.scratch_sha256(table))
+    if b2 is not None:
+        upstream = b2_scratch(b2, grant["b2_sha256"], scope)
+        check(all(row["scratch"] == upstream[k]["scratch"]
+                  and row["input_max_week"] >= upstream[k]["input_max_week"]
+                  for k, row in table.items()), "A3 与 B2 的划痕或最晚依据周不一致")
+        result["b2_sha256"] = grant["b2_sha256"]
+    return result
 
 
 def crosscheck(data, scope, a_raw, b_raw):
@@ -260,11 +284,15 @@ def crosscheck(data, scope, a_raw, b_raw):
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     modes = cli.add_subparsers(dest="mode", required=True)
+    upstream = modes.add_parser("b2-scratch", help="核对交给 A3 的 B2 全范围划痕文件")
+    upstream.add_argument("source", type=Path)
+    upstream.add_argument("sha256")
     modes.add_parser("status")
     a3 = modes.add_parser("a3-scratch", help="A 端从核准的任务一决策计算完整划痕清单摘要")
     a3.add_argument("approval", type=Path)
     a3.add_argument("sha256")
     a3.add_argument("decisions", type=Path)
+    a3.add_argument("--b2", type=Path, help="与 A3 许可所绑定的 B2 文件逐键对照")
     for purpose in ("evaluation", "delivery"):
         sub = modes.add_parser(purpose)
         sub.add_argument("input", type=Path)
@@ -281,8 +309,11 @@ def main():
         return dict(mode="protocol-only", keys=len(keys), fruits=len({f for f, _ in keys}),
                     folds=[sum(int(f.split("_")[0]) in g for f, _ in keys) for g in groups],
                     decode_failures=len(damaged), sha256=pins)
+    if args.mode == "b2-scratch":
+        table = b2_scratch(args.source, args.sha256, scope)
+        return dict(coverage=len(table), b2_sha256=args.sha256, scratch_sha256=b3.scratch_sha256(table))
     if args.mode == "a3-scratch":
-        return a3_scratch(args.approval, args.sha256, args.decisions, scope)
+        return a3_scratch(args.approval, args.sha256, args.decisions, scope, b2=args.b2)
     if args.mode == "evaluation":
         scores = evaluate(args.input, args.sha256, scope)
         return dict(by_seed=scores, summary=paired_summary(scores)) if args.summary else scores

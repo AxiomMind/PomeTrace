@@ -360,7 +360,7 @@ class Synthetic(unittest.TestCase):
             path = Path(folder) / "approval.json"
             source = path.with_name("decisions.json")
 
-            def extract(data, **changes):
+            def extract(data, *, b2=None, **changes):
                 payload = json.dumps(data).encode()
                 source.write_bytes(payload)
                 grant = dict(schema="a3-delivery-v1", purpose="task1_delivery", approved=True,
@@ -368,22 +368,42 @@ class Synthetic(unittest.TestCase):
                              decisions_sha256=p.digest(payload), **PINS)
                 raw = json.dumps(dict(grant, **changes)).encode()
                 path.write_bytes(raw)
-                return p.a3_scratch(path, p.digest(raw), source, self.scope)
+                return p.a3_scratch(path, p.digest(raw), source, self.scope, b2=b2)
 
             proof = extract(rows[::-1])
             self.assertEqual(proof, dict(coverage=5, a3_scratch_sha256=self.compare(
                 self.a, self.b)["scratch_sha256"]))
             for change in (dict(approved=False), dict(synthetic=True), dict(input_max_week=4),
-                           dict(input_max_week=True), dict(scratch=True), dict(scratch=None)):
+                           dict(input_max_week=True), dict(scratch=True), dict(scratch=None),
+                           dict(status="review"), dict(delivery_allowed=False), dict(time_verified=False)):
                 with self.subTest(change=change), self.assertRaises(ValueError):
                     extract([dict(rows[0], **change), *rows[1:]])
             for invalid in (rows[:-1], rows + rows[:1], [dict(rows[0], **EXTRA), *rows[1:]]):
                 with self.assertRaises(ValueError):
                     extract(invalid)
             for grant in (dict(approved=False), dict(synthetic=True), dict(purpose="other"),
+                          dict(delivery_allowed=False), dict(example_only=True),
                           dict(decisions_sha256="0"*64), {"issues.jsonl": "0"*64}):
                 with self.subTest(grant=grant), self.assertRaises(ValueError):
                     extract(rows, **grant)
+
+            upstream = path.with_name("b2.json")
+            entries = [dict(week=r["week"], fruit_id=r["fruit_id"], scratch=r["scratch"],
+                            input_max_week=3, status="ready", synthetic=False, time_verified=True,
+                            delivery_allowed=True) for r in self.t]
+            upstream.write_bytes(json.dumps(entries).encode())
+            pin = p.digest(upstream.read_bytes())
+            self.assertEqual(extract(rows[::-1], b2=upstream, b2_sha256=pin), dict(proof, b2_sha256=pin))
+            for change in (dict(input_max_week=2), dict(scratch=0)):
+                with self.assertRaisesRegex(ValueError, "A3 与 B2"):
+                    extract([dict(rows[0], **change), *rows[1:]], b2=upstream, b2_sha256=pin)
+            for change in (dict(status="review"), dict(example_only=True), dict(time_verified=1),
+                           dict(delivery_allowed=False), dict(input_max_week=4)):
+                upstream.write_bytes(json.dumps([dict(entries[0], **change), *entries[1:]]).encode())
+                with self.assertRaises(ValueError):
+                    p.b2_scratch(upstream, p.digest(upstream.read_bytes()), self.scope)
+            with self.assertRaisesRegex(ValueError, "摘要"):
+                extract(rows, b2=upstream, b2_sha256=pin)
 
     def test_mixed_missing_or_extra_or_dupe(self):
         for bad in (self.b[:1], self.b+[self.a[2][:2]], self.b*2, self.b+[("week_07","1_99",1)]):
@@ -400,7 +420,7 @@ class Synthetic(unittest.TestCase):
 
     def test_formal_handoff_honors_explicit_delivery_limits(self):
         self.compare(self.a, self.b, approved=True)
-        for name in ("delivery_allowed", "reviewed"):
+        for name in ("delivery_allowed", "reviewed", "time_verified"):
             for value in (False, 0, 1, None, "yes"):
                 bad = {name: value}
                 with self.subTest(name=name, value=value, source="manifest"), self.assertRaises(ValueError):

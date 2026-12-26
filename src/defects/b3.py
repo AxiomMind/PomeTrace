@@ -79,8 +79,10 @@ def validate_folds(groups):
 def check_evaluation_flags(record):
     """Never let an enclosing approval override an explicit restriction."""
     require(record.get("synthetic", False) is False
+            and record.get("example_only", False) is False
+            and record.get("status") not in ("review", "pending", "review_only", "planning_only")
             and all(record.get(field, True) is True
-                    for field in ("approved", "scoring_allowed", "evaluation_allowed")),
+                    for field in ("approved", "scoring_allowed", "evaluation_allowed", "time_verified")),
             "模拟或缺少审定授权的输入禁止评分")
 
 
@@ -167,15 +169,21 @@ def scratch_sha256(table):
     return hashlib.sha256(json.dumps(rows, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
 
 
+def check_delivery_flags(record):
+    """Legacy decisions can omit flags. Explicit restrictions always take precedence."""
+    require(record.get("synthetic", False) is False
+            and record.get("example_only", False) is False
+            and record.get("status") not in ("review", "pending", "review_only", "planning_only")
+            and all(record.get(k, True) is True
+                    for k in ("approved", "reviewed", "delivery_allowed", "time_verified")),
+            "交付件包含未核准、未复核、模拟或禁止交付的记录")
+
+
 def scratch_receipt(data, table):
     """Task 1's three columns alone do not encode the A3 scratch decisions."""
     if data.get("approved") is True:
-        # Legacy receipts may omit flags, but explicit restrictions apply at each level.
         for record in (data, *table.values(), *data.get("recovered", [])):
-            require(record.get("synthetic", False) is False
-                    and all(record.get(k, True) is True
-                            for k in ("approved", "reviewed", "delivery_allowed")),
-                    "交付件包含未核准、未复核、模拟或禁止交付的记录")
+            check_delivery_flags(record)
     pin = scratch_sha256(table)
     supplied = "a3_scratch_sha256" in data
     if supplied:
