@@ -1,5 +1,20 @@
 {
   "task": "A3",
+  "task1_4_coverage": {
+    "mode": "metadata_only",
+    "readable": 2656,
+    "through_week10": 1939,
+    "without_dev": 852,
+    "other_dev_only": 781,
+    "missing_same_fold": 1633,
+    "same_fold_history_only": 306,
+    "isolated_weeks11_14": 717,
+    "fold_week_comparisons": 50,
+    "differences": 0,
+    "inference_performed": false,
+    "scoring_performed": false,
+    "official_output": false
+  },
   "sheet_check": {
     "command": "python -m src.vision.a3_sheet_check",
     "keys": "local protocol only",
