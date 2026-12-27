@@ -202,6 +202,40 @@ class Synthetic(unittest.TestCase):
             with self.assertRaises(ValueError):
                 p.evaluate(path, p.digest(raw), self.scope)
 
+    def test_single_seed_requires_declared_complete_panel(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "paired.json"
+            raw = json.dumps(dict(self.docs[29], schema="b3-v1", purpose="evaluation",
+                                  approved=True, synthetic=False)).encode()
+            path.with_name("evaluation-29.json").write_bytes(raw)
+            cards = [card for card in self.cards if card["seed"] == 29]
+            manifest = dict(schema="b3-paired-v1", purpose="evaluation", approved=True,
+                            synthetic=False, inputs_sha256={"29": p.digest(raw)},
+                            truth_sha256=p.rows_sha(self.t), runs=cards)
+
+            def run(**changes):
+                payload = json.dumps(dict(manifest, **changes)).encode()
+                path.write_bytes(payload)
+                args = ["b3_preflight", "evaluation", str(path), p.digest(payload), "--summary"]
+                with patch("sys.argv", args), patch.object(p, "protocol", return_value=self.scope):
+                    return p.main()
+
+            result = run(seeds=[29])
+            self.assertEqual(result["by_seed"], {29: self.run_bundle()[29]})
+            summary = result["summary"]
+            self.assertEqual((summary["mode"], summary["seed"], summary["n"]), ("single_seed", 29, 5))
+            self.assertEqual(summary["full_minus"]["no_residual"]["disease_fp_on_pure"], -1)
+            self.assertEqual(summary["metrics"]["full"]["scratch_f1"], 1)
+            for bad in ({}, {"seeds": [17]}, {"seeds": [29], "runs": cards[:-1]},
+                        {"seeds": [29], "runs": cards[:-1]+cards[:1]},
+                        {"seeds": [29], "runs": cards[:-1]+[dict(cards[-1], seed=17)]},
+                        {"seeds": [29], "inputs_sha256": {"29": p.digest(raw), "43": "f"*64}}):
+                with self.subTest(changes=bad), self.assertRaises(ValueError):
+                    run(**bad)
+            for seeds in (None, 29, [], [29.0], [True], [31], [17, 29], [29, 29, 43]):
+                with self.subTest(seeds=seeds), self.assertRaises(ValueError):
+                    p.seed_plan(seeds)
+
     def test_stage_duplicate_outside_declared_sheet_size(self):
         header = (*p.b3.COLUMNS, "果实阶段")
         raw = book(header, self.a + self.a[:1])

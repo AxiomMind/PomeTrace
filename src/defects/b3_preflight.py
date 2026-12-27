@@ -66,10 +66,18 @@ def approved(d, schema, purpose):
         b3.check_evaluation_flags(d)
 
 
-def validate_cards(cards, docs, groups):
-    """Check 45 declared runs against the actual per-fold prediction arrays."""
-    todo = set(product(SEEDS, range(1, 6), FLAGS))
-    check(isinstance(cards, list) and len(cards) == len(todo), "需要 45 条运行记录")
+def seed_plan(seeds):
+    """Only the pinned manifest may select one seed. Missing files never select it."""
+    check(isinstance(seeds, (tuple, list)) and len(seeds) in (1, len(SEEDS))
+          and all(type(s) is int and s in SEEDS for s in seeds)
+          and len(set(seeds)) == len(seeds), "须明确指定一个有效模型种子或完整三种子")
+    return tuple(seeds)
+
+
+def validate_cards(cards, docs, groups, *, seeds=SEEDS):
+    """Require every declared seed to cover all five folds and three variants."""
+    todo = set(product(seed_plan(seeds), range(1, 6), FLAGS))
+    check(isinstance(cards, list) and len(cards) == len(todo), f"需要 {len(todo)} 条运行记录")
     bases, residuals = {}, {}
     for row in cards:
         b3.check_evaluation_flags(row)
@@ -157,17 +165,18 @@ def score_seed(doc, allowed, groups):
     return out
 
 
-def bundle(rows, docs, truth_pin, scope):
+def bundle(rows, docs, truth_pin, scope, *, seeds=SEEDS):
     allowed, groups, _, pins = scope
-    check(set(docs) == set(SEEDS), "种子不全")
+    seeds = seed_plan(seeds)
+    check(set(docs) == set(seeds), "种子文件与声明不符")
     for seed, d in docs.items():
         b3.check_evaluation_flags(d)
         check(type(d["seed"]) is int and d["seed"] == seed, "种子文件错配")
         check(d["protocol_sha256"] == pins[FILES[0]] and d["folds_sha256"] == pins[FILES[1]],
               "协议或划分版本不匹配")
         check(rows_sha(d["truth"]) == truth_pin, "审定真值或评分子集不匹配")
-    validate_cards(rows, docs, groups)
-    return {s: score_seed(docs[s], allowed, groups) for s in SEEDS}
+    validate_cards(rows, docs, groups, seeds=seeds)
+    return {s: score_seed(docs[s], allowed, groups) for s in seeds}
 
 
 def paired_summary(by_seed):
@@ -199,14 +208,15 @@ def paired_summary(by_seed):
 def evaluate(path, pin, scope):
     manifest = checked(path.read_bytes(), pin)
     approved(manifest, "b3-paired-v1", "evaluation")
+    seeds = seed_plan(manifest.get("seeds", SEEDS))
     files = manifest["inputs_sha256"]
-    check(isinstance(files, dict) and set(files) == {str(s) for s in SEEDS}, "需要三个独立种子文件")
+    check(isinstance(files, dict) and set(files) == {str(s) for s in seeds}, "种子文件与声明不符")
     docs = {}
-    for s in SEEDS:
+    for s in seeds:
         raw = path.with_name(f"evaluation-{s}.json").read_bytes()
         docs[s] = checked(raw, files[str(s)])
         approved(docs[s], "b3-v1", "evaluation")
-    return bundle(manifest["runs"], docs, manifest["truth_sha256"], scope)
+    return bundle(manifest["runs"], docs, manifest["truth_sha256"], scope, seeds=seeds)
 
 
 def sheet(raw, header, *, formal=False):
@@ -301,7 +311,7 @@ def main():
             sub.add_argument("result1", type=Path)
             sub.add_argument("result4", type=Path)
         else:
-            sub.add_argument("--summary", action="store_true", help="保留逐种子结果，另报三种子配对汇总")
+            sub.add_argument("--summary", action="store_true", help="保留明细，另报单种子总体或三种子配对汇总")
     args = cli.parse_args()
     scope = protocol()
     if args.mode == "status":
@@ -316,7 +326,17 @@ def main():
         return a3_scratch(args.approval, args.sha256, args.decisions, scope, b2=args.b2)
     if args.mode == "evaluation":
         scores = evaluate(args.input, args.sha256, scope)
-        return dict(by_seed=scores, summary=paired_summary(scores)) if args.summary else scores
+        if not args.summary:
+            return scores
+        if len(scores) == 1:
+            seed, panels = next(iter(scores.items()))
+            pooled = panels["pooled"]
+            summary = dict(mode="single_seed", seed=seed, n=pooled["metrics"]["full"]["n"],
+                           metrics={v: metric_values(m) for v, m in pooled["metrics"].items()},
+                           full_minus=pooled["full_minus"])
+        else:
+            summary = paired_summary(scores)
+        return dict(by_seed=scores, summary=summary)
     d = checked(args.input.read_bytes(), args.sha256)
     approved(d, "b3-v1", "delivery")
     return crosscheck(d, scope, args.result1.read_bytes(), args.result4.read_bytes())
