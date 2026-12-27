@@ -23,6 +23,16 @@ from .refresh import INNER, bind_refresh_jobs
 from .subspace import Scope, parse_json, require, tree, valid_sha
 
 
+def bank_keys(items):
+    """Normalize bank-specific holds without silently deduplicating a signed list."""
+    require(isinstance(items, (list, tuple, set, frozenset)) and all(
+        isinstance(k, (list, tuple)) and len(k) == 2 and all(isinstance(x, str) for x in k)
+        for k in items), "禁入库键格式错误")
+    keys = set(map(tuple, items))
+    require(len(keys) == len(items), "重复禁入库键")
+    return keys
+
+
 def bundle(folder, digest, fold):
     """Resolve pinned private metadata without touching features or label values."""
     require(type(fold) is int and 2 <= fold <= 5, "Expected fold 2–5")
@@ -79,12 +89,22 @@ def bundle(folder, digest, fold):
     )
     dev = replace(base, permitted=retained_keys(base, record["development_filter"]))
 
-    def schedule(holds):
+    draft = development_schedule(
+        dev, record["windows"], record["normal_candidates"], inner_trees=inner, excluded_frames=[]
+    )
+
+    def schedule(holds, bank_only_excluded=()):
+        # A full hold drops every window using the frame. A bank restriction
+        # removes only its eligibility as a normal sample, never its history.
+        blocked = bank_keys(bank_only_excluded)
+        held = list(map(tuple, holds))
+        require(blocked <= set(draft["normal"]) and blocked.isdisjoint(held),
+                "禁入库键须为初始正常候选且不得与整帧暂扣重叠")
+        candidates = [k for k in record["normal_candidates"] if tuple(k) not in blocked]
         return development_schedule(
-            dev, record["windows"], record["normal_candidates"], inner_trees=inner, excluded_frames=holds
+            dev, record["windows"], candidates, inner_trees=inner, excluded_frames=held
         )
 
-    draft = schedule([])
     cond = (read("conditional.json"), pins["conditional.json"]) if fold in (4, 5) else None
     scope = bind_refresh_jobs(base, sources, draft["required"], conditional=cond)
     return record, dev, scope, draft, schedule, cond[1] if cond else None
@@ -181,7 +201,7 @@ def check_plan(plan, fold, record, bound):
 
 
 def _export_job(opt, dev, bound, initial, schedule, conditional_pin, plan):
-    narrowed = schedule(plan.get("excluded_frames", []))
+    narrowed = schedule(plan.get("excluded_frames", []), plan.get("bank_only_excluded", []))
     windows = narrowed["windows"]
     require(
         sorted(map(tuple, plan["windows"])) == windows
@@ -205,9 +225,11 @@ def _export_job(opt, dev, bound, initial, schedule, conditional_pin, plan):
         )
     scope = replace(bound, config=index["config_sha256"])
     rows = {(r["fruit_id"], r["week"]): r for r in index["entries"]}
+    normal_keys = set(narrowed["normal"])
     require(
         len(rows) == len(index["entries"])
-        and set(narrowed["required"]) <= set(rows) <= set(initial["required"])
+        and set(narrowed["required"]) == set(rows)
+        and all(row.get("normal_bank_allowed") is (k in normal_keys) for k, row in rows.items())
         and set(rows).isdisjoint(map(tuple, plan.get("excluded_frames", []))),
         "发布覆盖不符或包含暂扣帧",
     )

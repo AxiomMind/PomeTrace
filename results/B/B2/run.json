@@ -619,6 +619,50 @@
       "development_elsewhere_only": 781,
       "matching_holdout_history_request": 306
     },
-    "limitations": "Job lineage only. No approval for reuse, prediction or scoring. A later QC hold can reduce counts."
+    "limitations": "Job lineage only. No approval for reuse, prediction or scoring. A later QC hold can reduce counts.",
+    "qc_update": {
+      "source": "current-frame AI screening with programmatic role and time checks",
+      "metadata_only": true,
+      "input_occurrences": 2077,
+      "suggested_frame_holds": 182,
+      "additional_bank_checks": 147,
+      "f2_f3_development_grants": [
+        {
+          "fold": 2,
+          "raw": 514,
+          "hold": 41,
+          "waiting_before_bank": 28,
+          "normal_blocked_by_wait": 8,
+          "excluded_only_from_bank_in_history": 6,
+          "extra_not_needed": 19,
+          "frames": 454,
+          "history": 434,
+          "normal": 128,
+          "groups": 49,
+          "train": 250,
+          "validation": 58,
+          "paths": 924
+        },
+        {
+          "fold": 3,
+          "raw": 540,
+          "hold": 43,
+          "waiting_before_bank": 36,
+          "normal_blocked_by_wait": 8,
+          "excluded_only_from_bank_in_history": 7,
+          "extra_not_needed": 18,
+          "frames": 479,
+          "history": 452,
+          "normal": 155,
+          "groups": 43,
+          "train": 278,
+          "validation": 46,
+          "paths": 972
+        }
+      ],
+      "f4_f5_conditional_outer_after_qc": 648,
+      "f4_f5_reuse_approved": false,
+      "limitations": "Plans only. Role-specific development grants require formal release. No new banks, scores or model outputs implied."
+    }
   }
 }
