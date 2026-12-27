@@ -1,6 +1,8 @@
 # B3 · 划痕干扰评估与任务四交付预检
 
-**45 项合成测试通过。** 已核对指标计算、五折三种子的配对条件和交付格式。工作簿在内存和隔离临时目录中回读，测试结束自动清理。真实消融实验尚未运行，未生成正式答题表。
+**首折已完成完整组、去残差组和去划痕监督组三次拟合。** 三组使用相同的 278 个获准训练果周，均在 CPU 上以种子 29 运行 1 轮，使用 AdamW，每步更新 1 张图，学习率为 0.001。90 张内层验证图和 22 张正常库专用图均未用于监督拟合。各组的损失项不同，训练损失不能说明哪组识别效果更好。尚未开展独立评分。
+
+**49 项离线测试通过。** 已验证指标计算、配对条件及任务四交付流程。导出前须核对完整的阳性与阴性决定、任务一工作簿及双方回执。真实全量预测尚未齐备，未生成正式答题表。
 
 ## 对照与指标
 
@@ -22,7 +24,7 @@ python tools/test_seed.py
 
 计数用例含五个虚构果周，每折一个。单纯划痕样本被误判为有病的次数为 1/1。两份混合样本分别漏检一项，病害、划痕各漏检 1/2，联合漏检为 2/2。精确率与召回均为 2/3。上述值只用于断言计算逻辑。另测试缺预测头、无阳性预测、重复键、无效真值、错折、漏行、混合病例保留、用途和摘要校验及禁止覆盖。真实五折、三种子和消融差异均待正式输入。
 
-其中 30 项预检测试覆盖三种子配对、训练树越界、阈值来源、配置变更、预测与运行记录错配、协议读取、文件摘要变更及两张工作簿交叉核对。新增用例验证三种子配对差、部分种子指标缺失、局部评分许可冲突和预测引用未来周。测试用例自行生成数据，无需组内文件。
+预检测试覆盖三种子配对、训练树越界、阈值来源、配置变更、预测与运行记录错配、协议读取、文件摘要变更及两张工作簿交叉核对。新增用例验证三种子配对差、部分种子指标缺失、局部评分许可冲突和预测引用未来周。测试用例自行生成数据，无需组内文件。
 
 此前与 A3 `6a75374` 在内存联调。将可读键按周次、果号字符串升序排列，使用 A3 的 `mock_bytes` 生成循环阶段，从索引 0 起每 5 行模拟一个划痕阳性。B3 将输入行逆序交给 `build_workbook`，再调用 `crosscheck` 逐键复查。2,656 个键对齐，模拟阳性 532 项，其中单纯划痕 178 项、混合 354 项。3 个损坏项未恢复。上述数量只用于核对接口。
 
@@ -32,27 +34,28 @@ python tools/test_seed.py
 
 ## 仅供私有工作区的接口
 
-入口为 `python -m src.defects.b3 --input "$FILE" --sha256 "$PIN"`。正式使用前先在同一工作树生成协议。输入为单个已审定 JSON，配独立固定的原始字节 SHA-256。公共字段为 `schema="b3-v1"`、`approved=true`、`synthetic=false`、`protocol_sha256`（当前 labels_template.jsonl 字节摘要）及下列用途。程序只核对这些声明和字节，人员身份、来源、实际训练隔离和使用授权由小组另核。
+入口为 `python -m src.defects.b3 --input "$FILE" --sha256 "$PIN"`。正式使用前先在同一工作树生成协议。输入为单个已审定 JSON，配独立固定的原始字节 SHA-256。评估及旧版交付使用 `schema="b3-v1"`，新版交付使用 `schema="b3-delivery-v2"`。获批输入还须提供 `approved=true`、`synthetic=false`、`protocol_sha256`（当前 labels_template.jsonl 字节摘要）及下列用途。程序只核对这些声明和字节，人员身份、来源、实际训练隔离和使用授权由小组另核。
 
 |用途|字段与范围|
 |---|---|
 |evaluation|truth 与 predictions。后者含 no_residual、no_scratch、full 三个数组。folds_sha256 绑定本轮 folds.json。共同字段为 fruit_id、week、fold、stage、scratch。阶段取整数 0 至 2，划痕取整数 0 或 1，no_scratch 组显式传 null。真值另需 reviewed、evaluation_allowed 均为 true。只接受授权评估子集。|
-|delivery|rows 覆盖全部当前可读协议键，含 fruit_id、week、scratch。result1_sha256 绑定 A 的正式任务一表。可选 a3_scratch_sha256 用于核对逐键划痕。另传 `--deliver --result1 "$RESULT1"` 才能首次写入本地 final/result4.xlsx。|
+|delivery|新版从 sources 中的 B2 原件读取全部可读果周，强制复核 A3 回执、逐键划痕及任务一成表。旧版保留 rows 和可选 a3_scratch_sha256。另传 `--deliver --result1 "$RESULT1"` 才能首次写入本地 final/result4.xlsx。|
 
-任务四只写周数、果实编号两列，保留全部划痕阳性。与 A 的阶段表交叉核对时，有病斑的阳性也保留。按 2,656 个可读果周核对冻结范围。若双方已核实修复的损坏图，须显式提供 recovered 果周数组并用 issues_sha256 绑定 issues.jsonl。恢复项限于解码失败清单，并要求两份结果覆盖完全相同的扩展范围。未授权、模拟、摘要错误、非完整覆盖或已存在的输出均不能交付。
+任务四只写周数、果实编号两列，保留全部划痕阳性。与 A 的阶段表交叉核对时，有病斑的阳性也保留。按 2,656 个可读果周核对冻结范围。新版交付沿用 A3 的可读范围，若有损坏图修复，双方须先同步更新协议。旧版须显式提供 recovered 果周数组并用 issues_sha256 绑定 issues.jsonl。恢复项限于解码失败清单，并要求两份结果覆盖完全相同的扩展范围。未授权、模拟、摘要错误、非完整覆盖或已存在的输出均不能交付。
 
 生成结果时先在本地临时目录写入并回读核对字节，再独占创建正式文件。写入不全、目标已存在或输出目录为符号链接时停止。
 
 ### A、B 逐键核对划痕
 
-先由 B 核对完整划痕 JSON，私交 A 原件和独立摘要。A 取得 `a3-delivery-v1` 批准及决策文件后，再用同一份 B2 原件逐键核对划痕及最晚依据周。任务一表只含阶段，不能单靠两表判断划痕值是否一致。
+B 先核对并私交含明确阴性的 B2 全量原件及摘要。A 完成任务一导出后，保留 A3 导出的 JSON 回执，再核对正式表中每个阶段和人工修订依据。B 收到成表、两份回执和独立摘要后，生成组内待审清单。
 
 ```bash
-python -m src.defects.b3_preflight b2-scratch "$B2" "$B2_SHA256"
-python -m src.defects.b3_preflight a3-scratch "$A3_APPROVAL" "$A3_APPROVAL_SHA256" "$A3_DECISIONS" --b2 "$B2"
+python -m src.defects.b3_preflight b2-scratch "$B2" "$B2_SHA"
+python -m src.defects.b3_preflight a3-scratch "$A3_APPROVAL" "$A3_SHA" "$DECISIONS" --b2 "$B2" --result1 "$RESULT1" > "$CHECK"
+python -m src.defects.b3_preflight prepare-delivery --b2 "$B2" "$B2_SHA" --receipt "$A3_RECEIPT" "$RECEIPT_SHA" --check "$CHECK" "$CHECK_SHA" --result1 "$RESULT1" --out "$DIR/pending.json"
 ```
 
-此命令检查现行协议的全部可读键、决策文件摘要、逐行批准状态及最晚依据周。A 仍须通过 A3 本身的阶段与修订检查。双方按周次、果实编号的字符串顺序排列全部 `[week, fruit_id, scratch]`，含明确阴性 0，序列化为无多余空格、无尾换行的 UTF-8 JSON 数组，再计算 SHA-256。A 仅需私下传递覆盖量和 `a3_scratch_sha256`。B 在交付清单获批前写入该摘要，生成和复核任务四时均会与 B 端重算值比对，不一致则停止。旧清单未附此项时返回 `a3_scratch_checked=false`，表示未做跨端逐键划痕核对。摘要来源与任务一成表的对应关系由双方另核。
+待审件内含 B2 和两份回执的原始内容，`approved=false`，不能生成工作簿。按组内流程单独批准后使用获批副本及其独立摘要。生成和复核均核对源文件、阶段表摘要及完整划痕集合。旧版未附交叉摘要时仍返回 `a3_scratch_checked=false`。
 
 ## 五折配对及交付复核
 
