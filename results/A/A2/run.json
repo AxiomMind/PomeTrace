@@ -1,5 +1,15 @@
 {
   "task": "A2",
+  "w10_eval_revision_v2": {
+    "cutoff": 10, "role": "eval", "synthetic": false,
+    "folds": [1, 2, 3, 4], "reencoded": [5, 3, 6, 1],
+    "unchanged": [79, 45, 42, 47], "cpu_readback_new": 15,
+    "valid_patches_by_fold": [362934, 207669, 208601, 207876],
+    "current_frame_only": true, "human_signed_off": false,
+    "submitted_for_publication": 228, "f4_previous_config": 31,
+    "f5_downstream_frozen_outputs": 30, "independent_scoring": false,
+    "refit_publication_held": true, "refit_critical_gaps": 8
+  },
   "w10_eval_publication_v1": {
     "role": "eval", "synthetic": false, "cutoff": 10,
     "ready_frames_by_fold": [0, 0, 0, 0, 78],
