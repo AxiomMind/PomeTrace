@@ -139,6 +139,8 @@ def _prepare(*, source, scope, plan_file, plan_sha256, labels_file):
     for row in entries.values():
         _frame_scope(scope, row, mixed)
     frame_pins = {k: fingerprint(entries[k]) for k in required}
+    if scope.refresh is not None:
+        frame_pins = {k: fingerprint([pin, scope.refresh[k].grant]) for k, pin in frame_pins.items()}
     context = fingerprint(dict(config=scope.config, scope=scope.allowlist_sha256,
                                inner=sorted(inner), held=sorted(scope.held), seed=seed,
                                selection=plan.get("development_filter"), labels=plan["labels_sha256"]))

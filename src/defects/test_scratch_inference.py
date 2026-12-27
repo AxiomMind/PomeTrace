@@ -68,6 +68,31 @@ class ScratchInferenceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "消融"):
             export._collect(batches, 0.6, self.keys, [[7], [3]])
 
+    def test_thresholds_by_fold(self):
+        cuts = {1: 0, 2: 0.2, 3: 0.5, 4: 0.9, 5: 1}
+        groups = [[7, 3], [9, 4], [8, 2], [10, 1], [5, 6]]
+        rows = [dict(self.rows[1], fruit_id=f"{g[0]}_1", threshold_fit_week=1) for g in groups]
+        expected = {(r["fruit_id"], r["week"]) for r in rows}
+        seen = []
+
+        def fields(out, *, threshold):
+            seen.append(threshold)
+            return [dict(scratch=0)]
+
+        self.head.fields = fields
+        batches = [(i, [1 if 1 not in g else 2], self.head, [r], {"scratch_logits": [0]})
+                   for i, (g, r) in enumerate(zip(groups, rows), 1)]
+        export._collect(reversed(batches), cuts, expected, groups)
+        self.assertEqual(seen, list(reversed(cuts.values())))
+        for invalid in ({**cuts, 6: 0.1}, {**cuts, 1: True}, {**cuts, 2: -0.1}, {**cuts, 4: 1.1},
+                        {**cuts, 3: "0.2"}, {**cuts, 5: float("nan")},
+                        {True: 0, 2: 0, 3: 0, 4: 0, 5: 0}, {1: 0}, True):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "阈值"):
+                export._collect(batches, invalid, expected, groups)
+        rows[0]["threshold_fit_week"] = 2
+        with self.assertRaisesRegex(ValueError, "阈值"):
+            export._collect(batches, cuts, expected, groups)
+
     @unittest.skipUnless(find_spec("torch"), "PyTorch is optional")
     def test_pinned_cpu_batch(self):
         import torch
@@ -86,11 +111,11 @@ class ScratchInferenceTests(unittest.TestCase):
             def fields(self, out, *, threshold):
                 return [dict(scratch=int(x >= threshold)) for x in out["scratch_logits"].sigmoid()]
 
-        def load(weight, *, tamper=False):
+        def load(weight, *, week=1, tamper=False):
             buf = BytesIO()
             torch.save({"scratch.weight": torch.tensor([[weight]])}, buf)
             common = dict(method="A2-4", model_sources={})
-            doc = dict(fold=1, training_trees=[1], last_fit_week=9, variant="no_residual",
+            doc = dict(fold=1, training_trees=[1], last_fit_week=week, variant="no_residual",
                        scratch_supervision=True, residual=False, b2_sha256=None,
                        common_config=common, common_config_sha256=export.fingerprint(common),
                        weights_sha256=sha256(buf.getvalue()).hexdigest())
@@ -102,14 +127,22 @@ class ScratchInferenceTests(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "Digest mismatch"):
             load(1., tamper=True)
-        batch = load(1.)
+        batch, late = load(1.), load(-1., week=9)
         x = torch.tensor([[1.], [-1.]])
         with patch.object(export, "_delivery_scope", return_value=(self.keys, [[7, 3]])):
             raw, _ = export.scratch_payload([batch(self.rows, patches=x)], threshold=0.6, protocol="unused")
             self.assertEqual([r["scratch"] for r in json.loads(raw)], [0, 1])
-            mixed = [batch(self.rows[:1], patches=x[:1]), load(-1.)(self.rows[1:], patches=x[1:])]
-            with self.assertRaisesRegex(ValueError, "同折模型"):
-                export.scratch_payload(mixed, threshold=0.6, protocol="unused")
+            mixed = [late(self.rows[:1], patches=x[:1]), batch(self.rows[1:], patches=x[1:])]
+            raw, _ = export.scratch_payload(mixed, threshold={1: 0.6}, protocol="unused")
+            self.assertEqual([r["scratch"] for r in json.loads(raw)], [0, 0])
+            with patch.object(Head, "forward", side_effect=AssertionError):
+                for rows in (self.rows, [dict(self.rows[0], input_max_week=8)]):
+                    with self.assertRaisesRegex(ValueError, "拟合周"):
+                        export.scratch_payload([late(rows, patches=x[:len(rows)])], threshold=0.6, protocol="unused")
+            same_week = dict(self.rows[1], week="week_14", input_max_week=14)
+            mixed[1] = batch([same_week], patches=x[1:])
+            with self.assertRaisesRegex(ValueError, "同折同周"):
+                export._collect(mixed, 0.6, {("3_1", "week_14"), ("7_1", "week_14")}, [[7, 3]])
             self.rows[0]["status"] = "review"
             with patch.object(Head, "forward", side_effect=AssertionError), self.assertRaises(ValueError):
                 export.scratch_payload([batch(self.rows, patches=x)], threshold=0.6, protocol="unused")

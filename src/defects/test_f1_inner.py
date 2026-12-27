@@ -205,3 +205,93 @@ class InnerSourceTests(unittest.TestCase):
             row["config_sha256"] = data["config_sha256"]
             with self.assertRaises(ValueError):
                 inspect()
+
+
+class FollowupJobTests(unittest.TestCase):
+    """The second job can have a different encoder revision and validation partition."""
+
+    def test_two_inner_sources_and_conditional_outer_bytes(self):
+        import json
+        from src.defects.refresh import bind_refresh_jobs, INNER
+        from src.defects.test_d2_residuals import release_fixture
+
+        def raw(obj):
+            return json.dumps(obj, separators=(",", ":"), sort_keys=True).encode()
+
+        for fold, held in ((3, [8, 2]), (5, [5, 6])):
+            with self.subTest(fold=fold), TemporaryDirectory() as folder:
+                root = Path(folder).resolve()
+                inner = INNER[fold-1]
+                w = "week_01"
+                support = (("3_100", w), (f"{inner}_100", "week_05"))
+                keys = [("1_101", w), (f"{inner}_101", w)]
+                policies = ("a"*64, "b"*64)
+                scope = Scope(fold, 10, "", frozenset(held), frozenset(), frozenset(keys),
+                              support=frozenset(support), support_order=support, policy_pins=policies,
+                              groups_sha256="1"*64, frozen_sha256="2"*64,
+                              allowlist_sha256=fingerprint([fold, 10, "1"*64, "2"*64, list(policies)]))
+                rows, sources = [], []
+                for pos, (fid, week) in enumerate(keys):
+                    outer = fold == 5 and pos == 1
+                    row = dict(fruit_id=fid, week=week, image_sha256="4"*64,
+                               role="train" if outer else ("inner_val" if pos else "inner_train"),
+                               support=["week_01__3_100"])
+                    job = dict(fold=fold, cutoff=10, frames=[row])
+                    cfg = dict(views=["full", "TL", "TR", "BL", "BR"], feature_dim=1024,
+                               allowlist_sha256=scope.allowlist_sha256, groups_sha256=scope.groups_sha256,
+                               frozen_sha256=scope.frozen_sha256, weights_sha256=WEIGHT_SHA256,
+                               valid_min_fraction=.5, patch_size=16, image_size=512, local_fraction=.6,
+                               purpose="support_refresh_review_only", support_policy=REFRESH_POLICY,
+                               fold=fold, cutoff=10, held=held, inner_trees=[] if outer else [inner],
+                               seed=17, job_sha256=fingerprint(job), dependencies_sha256="d"*64,
+                               commit=str(pos)*40)
+                    pin = fingerprint(cfg)
+                    grant = dict(schema="B-W10-support-refresh-grant-v1", support_version_accepted=True,
+                                 approved=True, issued=True, extraction_allowed=True, training_allowed=False,
+                                 reuse_allowed=False, publication_allowed=False, inference_allowed=False,
+                                 normal_bank_allowed=False, residual_export_allowed=False, scoring_allowed=False,
+                                 cutoff=10, fold=fold, held=held, inner_trees=cfg["inner_trees"], frames=1,
+                                 role="outer" if outer else "inner", actual_config_sha256=pin,
+                                 actual_execution_revision=cfg["commit"], purpose=cfg["purpose"],
+                                 output_status="review", job_sha256=fingerprint(job), dependencies_sha256="d"*64,
+                                 frozen_sha256=scope.frozen_sha256, scope_sha256=scope.allowlist_sha256)
+                    sources.append((raw(grant), fingerprint(grant), raw(cfg), raw(job)))
+                    refs = [dict(fruit_id="3_100", week=w)]
+                    rows.extend(_frames(root, pin, refs, [(fid, week, "train")], fold=fold))
+                    rows[-1].update(config_sha256=pin, quality_accepted=True, time_verified=True)
+                primary = json.loads(sources[0][2])
+                scope = replace(scope, config=fingerprint(primary))
+                with self.assertRaisesRegex(ValueError, "Missing refresh frames"):
+                    bind_refresh_jobs(scope, sources[:1], keys)
+                data = release_fixture(dict(schema=1, fold=fold, cutoff=10, config=primary,
+                    inner_trees=[inner], config_sha256=scope.config, groups_sha256=scope.groups_sha256,
+                    weights_sha256=WEIGHT_SHA256, entries=rows, training_allowed=True, status="ready",
+                    quality_accepted=True, time_verified=True, publication_allowed=True), scope)
+                for i, row in enumerate(rows):
+                    row.update(training_allowed=not i, normal_bank_allowed=not i,
+                               validation_allowed=bool(i), valid_patches=3)
+                conditional = None
+                if fold == 5:
+                    doc = {"5":dict(fold=5, config_sha256=pin, index_sha256="e"*64,
+                           publication_allowed=False, reuse_allowed=False,
+                           conditional=[dict(key=w+"__"+keys[1][0], role="inner_val",
+                                             mask_sha256=rows[1]["mask_sha256"], sha256=rows[1]["sha256"])])}
+                    conditional = raw(doc), fingerprint(doc)
+                bound = bind_refresh_jobs(scope, sources, keys, conditional=conditional)
+
+                def read():
+                    return inspect_release(source=root, index_sha256=_write(root/"index.json", data),
+                                           scope=bound, inner_trees=[inner], read_arrays=True)
+
+                if conditional:
+                    with self.assertRaisesRegex(ValueError, "reuse approval"):
+                        read()
+                    rows[1]["reuse_allowed"] = True
+                    with self.assertRaisesRegex(ValueError, "forbids outer reuse"):
+                        read()
+                    data["reuse_allowed"] = True
+                check = read()
+                self.assertEqual((check["train"], check["validation"], check["npz_verified"]), (1, 1, 2))
+                rows[1]["config_sha256"] = scope.config
+                with self.assertRaisesRegex(ValueError, "bound refresh job"):
+                    read()

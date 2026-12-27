@@ -1,6 +1,7 @@
 """B2 果皮异常基线。复核通过的训练块按果均衡抽样，残差不代表病害概率。"""
 from collections import Counter, defaultdict
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -112,6 +113,9 @@ class Scope:
     policy_pins: tuple = ()
     held_candidates: frozenset = frozenset()  # 双版交集中留出的键。仅用于否决越界，不能作为许可。
     support_order: tuple = ()  # Preserve the order in the pinned A1 plan for refreshed A2 features.
+
+    # Pinned A2 job lineage for later folds. No training or reuse authority.
+    refresh: Mapping | None = field(default=None, hash=False, repr=False)
 
     @classmethod
     def from_files(cls, protocol, policies, fold, origin, config, *, a1_plan=None,

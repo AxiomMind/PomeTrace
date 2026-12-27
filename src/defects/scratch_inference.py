@@ -25,6 +25,7 @@ class _Batch:
     trees: tuple
     head: object
     receipt: str
+    last_fit_week: int
     frames: tuple
     inputs: dict
 
@@ -53,7 +54,7 @@ def load_scratch_head(directory, *, completed_sha256):
 
     def batch(frames, **inputs):
         # Defer the forward pass until the protocol, tree and frame permissions are checked.
-        return _Batch(fold, trees, head, completed_sha256, tuple(frames), inputs)
+        return _Batch(fold, trees, head, completed_sha256, doc["last_fit_week"], tuple(frames), inputs)
 
     return batch
 
@@ -68,10 +69,15 @@ def _delivery_scope(directory):
 
 
 def _collect(batches, threshold, expected, groups):
-    require(type(threshold) in (float, int) and 0 <= threshold <= 1, "需要预先确定的划痕阈值")
+    folds = range(1, len(groups) + 1)
+    thresholds = threshold.copy() if isinstance(threshold, dict) else dict.fromkeys(folds, threshold)
+    require(len(thresholds) == len(groups) and all(type(f) is int and f in folds for f in thresholds),
+            "逐折阈值须完整覆盖协议中的整数折号")
+    require(all(type(t) in (float, int) and 0 <= t <= 1 for t in thresholds.values()),
+            "需要预先确定的划痕阈值")
     remaining = set(expected)
     predictions = []
-    models, variants = {}, set()
+    models, variants, threshold_weeks = {}, set(), {}
     for batch in batches:
         bound = isinstance(batch, _Batch)
         if bound:
@@ -85,9 +91,8 @@ def _collect(batches, threshold, expected, groups):
                 "训练树不明确或混入该折留出树")
         variants.add((bound, getattr(head, "variant", None)))
         require(len(variants) == 1, "不可混用不同消融分支或混用回执批次与外部预测")
-        identity = batch.receipt if bound else head
-        prior = models.setdefault(fold, identity)
-        require(prior == identity if bound else prior is identity, "同折模型不同")
+        if not bound:
+            require(models.setdefault(fold, head) is head, "同折模型不同")
         require(head.training is False and head.scratch is not None, "需要推理模式的划痕分支")
         frames = list(frames)
         for r in frames:
@@ -105,13 +110,20 @@ def _collect(batches, threshold, expected, groups):
                     "仅接受已核准推理及交付的正式记录")
             last = r.get("input_max_week")
             require(type(last) is int and 1 <= last <= int(key[1][-2:]), "输入周次超限或缺失")
+            cutoff = r.get("threshold_fit_week")
+            require(("threshold_fit_week" not in r or type(cutoff) is int and 1 <= cutoff <= min(10, last))
+                    and threshold_weeks.setdefault(fold, cutoff) == cutoff, "阈值依据超期或同折不一致")
+            if bound:
+                require(batch.last_fit_week <= last, "拟合周晚于声明的输入周")
+                require(models.setdefault((fold, key[1]), batch.receipt) == batch.receipt,
+                        "同折同周的模型回执不同")
         if bound:
             import torch
             require(frames and len(batch.inputs["patches"]) == len(frames), "输入与获准帧数量不符")
             with torch.inference_mode():
                 out = head(**batch.inputs)
         require(out.get("scratch_logits") is not None, "缺少划痕输出")
-        fields = head.fields(out, threshold=threshold)
+        fields = head.fields(out, threshold=thresholds[fold])
         for r, item in zip(frames, fields, strict=True):
             value = item.get("scratch")
             require(type(value) is int and value in (0, 1), "缺少明确的划痕判断")
@@ -130,7 +142,8 @@ def scratch_payload(batches, *, threshold, protocol):
     eval_head, ordered_frame_records, forward_output) tuples. The caller verifies
     externally loaded checkpoints and feature provenance and
     supplies the effective inference/explicit delivery permissions for each frame.
-    A2's AblationHead.fields applies the one fixed threshold. No workbook is needed.
+    Supply a fixed threshold or a complete {fold: threshold} dict from training.
+    If calibrated, include threshold_fit_week consistently on each fold's rows.
     """
     rows = _collect(batches, threshold, *_delivery_scope(Path(protocol)))
     raw = json.dumps(rows, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
