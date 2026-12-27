@@ -136,6 +136,13 @@ def _prepare(*, source, scope, plan_file, plan_sha256, labels_file):
     check_inner_support(entries, required, inner)
     require(all(entries[k].get("normal_bank_allowed") is True for k in fitting),
             "A2 frame not authorized for normal bank")
+    # Offsets refer to the original valid-patch sequence, before sampling.
+    for k in fitting:
+        if "excluded_patches" in entries[k]:
+            published = entries[k]["excluded_patches"]
+            require(isinstance(published, list) and all(type(i) is int for i in published)
+                    and sorted(published) == sorted(masks[k]),
+                    "Published patch exclusions disagree with bank labels")
     for row in entries.values():
         _frame_scope(scope, row, mixed)
     frame_pins = {k: fingerprint(entries[k]) for k in required}

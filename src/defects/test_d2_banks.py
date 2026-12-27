@@ -10,6 +10,7 @@ from unittest.mock import patch
 import numpy as np
 
 from src.defects import d2_banks as db
+from src.defects import fold_cpu
 from src.defects.bridge import WEIGHT_SHA256, _read_verified
 from src.defects.test_d2_residuals import release_fixture
 from src.defects.d2_residuals import _plan, at_origin, export_residuals
@@ -46,6 +47,19 @@ class BankPlanTests(unittest.TestCase):
         return db.build_banks(source=self.plan.parent, scope=self.scope, cache_mib=cache_mib,
                               plan_file=self.plan, plan_sha256=_write(self.plan, dict(self.cfg, **changes)),
                               labels_file=self.labels)
+
+    def test_cpu_plan_requires_fold_specific_use_and_excludes_outer_evaluation(self):
+        bound = replace(self.scope, fold=2)
+        order = dict(inner_trees=[6], development_filter={"withheld_fruits": ["4_1"]})
+        plan = dict(self.cfg, **order, fold=2, schema="b2-d2-banks-v2",
+                    evaluation_keys=[], evaluation_allowed=False, windows=self.windows[:-1])
+        fold_cpu.check_plan(plan, 2, order, bound)
+        for change in (dict(fold=1), dict(approved=False), dict(normal_bank_allowed=1),
+                       dict(status="pending"), dict(status="review"), dict(synthetic=True),
+                       dict(residual_export_allowed=False), dict(evaluation_keys=sorted(self.held)),
+                       dict(scoring_allowed=True), dict(inner_trees=[9]), dict(development_filter={})):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                fold_cpu.check_plan(dict(plan, **change), 2, order, bound)
 
     def test_visual_hold_filters_histories_and_bank_members_without_changing_scope(self):
         before = self.scope.permitted
@@ -120,6 +134,14 @@ class BankPlanTests(unittest.TestCase):
             (out / index["groups"][v]["file"]).write_bytes(b"damaged")
             with self.assertRaisesRegex(ValueError, "Digest mismatch"):
                 db.load_banks(**args)
+
+    def test_published_exclusions_cannot_be_dropped_by_bank_labels(self):
+        with patch.object(db, "_source", return_value=self.entries), patch.object(db, "_read_verified") as read:
+            for exclusions in ([0, 1], [False], [0, 0], None):
+                self.entries[("2_1", "week_01")]["excluded_patches"] = exclusions
+                with self.subTest(exclusions=exclusions), self.assertRaisesRegex(ValueError, "Published patch"):
+                    self.run_plan()
+            read.assert_not_called()
 
     def test_missing_or_invalid_grant_before_source_read(self):
         with patch.object(db, "_source") as read:
