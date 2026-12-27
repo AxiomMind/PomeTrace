@@ -594,5 +594,31 @@
       }
     },
     "limitations": "Counts are for one development fold. High-response positions were selected for inspection. No holdout evaluation or accuracy estimate. The driver and approved inputs remain private."
+  },
+  "followup_plan": {
+    "commit": "b036b378ff9e9afadf8adae2cc3036820544e76e",
+    "metadata_only": true,
+    "folds": [
+      2,
+      3,
+      4,
+      5
+    ],
+    "planned": {
+      "frames": 2077,
+      "conditional": 761,
+      "groups": 196,
+      "windows": 1532,
+      "residuals": 4596,
+      "conditional_groups": 98,
+      "conditional_windows": 758
+    },
+    "delivery_roster": {
+      "total": 2656,
+      "not_requested": 1569,
+      "development_elsewhere_only": 781,
+      "matching_holdout_history_request": 306
+    },
+    "limitations": "Job lineage only. No approval for reuse, prediction or scoring. A later QC hold can reduce counts."
   }
 }
