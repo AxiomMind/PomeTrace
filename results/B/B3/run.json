@@ -54,18 +54,42 @@
   },
   "limitations": "协议覆盖量不能用作真实评分分母。配对验证只核对声明、输入与摘要。真实精确率、召回、F1、单纯划痕误报率、混合样本漏检率及消融差异均待授权数据。全协议合成联调单独在本地执行，本轮复验加入了模拟阶段修订。跨端摘要一致仅说明两组划痕记录逐键一致。",
   "f1_fit": {
-    "source": "Private CPU run preceding the offline preflight update",
+    "source": "F1 QC11 real supervised training on the same 278 permitted fruit-weeks, CPU",
     "arms": [
       "full",
       "no_residual",
       "no_scratch"
     ],
     "training_fruit_weeks": 278,
-    "seed": 29,
     "epochs": 1,
     "optimizer": "AdamW",
     "learning_rate": 0.001,
     "batch_size": 1,
-    "holdout_scored": false
+    "holdout_scored": false,
+    "seeds": [
+      17,
+      29,
+      43
+    ],
+    "normal_bank_seed": 29,
+    "runs": 9,
+    "train_loss_by_variant": {
+      "full": [
+        1.6878762470303679,
+        1.7354386903399186,
+        1.6664266920775819
+      ],
+      "no_residual": [
+        1.3869166987405406,
+        1.5234869186826747,
+        1.479086941952328
+      ],
+      "no_scratch": [
+        0.9807229992940272,
+        0.8943827048265677,
+        0.9980536974269709
+      ]
+    },
+    "evaluation_performed": false
   }
 }
