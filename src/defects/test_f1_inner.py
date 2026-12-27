@@ -290,6 +290,10 @@ class FollowupJobTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "forbids outer reuse"):
                         read()
                     data["reuse_allowed"] = True
+                data["validation_allowed"] = False
+                with self.assertRaisesRegex(ValueError, "forbids validation"):
+                    read()
+                data["validation_allowed"] = True
                 check = read()
                 self.assertEqual((check["train"], check["validation"], check["npz_verified"]), (1, 1, 2))
                 rows[1]["config_sha256"] = scope.config

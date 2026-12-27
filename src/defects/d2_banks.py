@@ -130,7 +130,7 @@ def _prepare(*, source, scope, plan_file, plan_sha256, labels_file):
     fitting = {k for _, members in groups.values() for k in members}
     require(required | fitting <= entries.keys(), "Missing approved normal or query frames")
     if plan["residual_export_allowed"]:
-        require(all(entries[k].get("residual_export_allowed", True) is True for k in required),
+        require(all(entries[k].get("residual_export_allowed", scope.refresh is None) is True for k in required),
                 "History frame forbids residual export")
     required.update(fitting)
     check_inner_support(entries, required, inner)

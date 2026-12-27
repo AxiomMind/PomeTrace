@@ -85,17 +85,15 @@ def _source(source, pin, scope, synthetic, evaluation, *, inner_trees=(), mixed=
     _check_versions(index, scope)
     # Older releases delegate to the plan. Never override an explicit restriction.
     if for_bank:
-        require(index.get("normal_bank_allowed", True) is True, "Release forbids normal-bank use")
+        require(index.get("normal_bank_allowed", scope.refresh is None) is True, "Release forbids normal-bank use")
     if for_export:
-        require(index.get("residual_export_allowed", True) is True, "Release forbids residual export")
+        require(index.get("residual_export_allowed", scope.refresh is None) is True, "Release forbids residual export")
     cfg = index["config"]
     registered = scope.refresh is not None
     refreshed = cfg.get("purpose") == REFRESH_PURPOSE
     if registered:
         require(refreshed and mixed is None and not synthetic and not evaluation
                 and type(scope.fold) is int and 2 <= scope.fold <= 5 and index.get("inner_trees")
-                and (not for_bank or index.get("normal_bank_allowed") is True)
-                and (not for_export or index.get("residual_export_allowed") is True)
                 and scope.config in {item.config for item in scope.refresh.values()}
                 and tuple(inner_trees) == (INNER[scope.fold-1],),
                 "Bound refresh jobs are for this development split only")
@@ -214,6 +212,8 @@ def _source(source, pin, scope, synthetic, evaluation, *, inner_trees=(), mixed=
                     "Missing configuration registry or unverified frame time")
         if not synthetic:
             validation = role == "inner_val" or (single_inner and tree(f) == validation_tree)
+            if registered and validation:
+                require(index.get("validation_allowed") is True, "Release forbids validation frames")
             fit_role = role in ("train", "inner_train") and not validation
             # A top-level approval cannot supply a missing frame decision.
             if fixed_inner or refreshed:
@@ -296,7 +296,7 @@ def _plan(scope, entries, banks, windows, synthetic, index_sha256):
         held = tree(f) in scope.held
         require((t == 10) == held and not (held and synthetic), "开发起点限 3–9 周，留出仅限第 10 周")
         require(all((f, f"week_{i:02d}") in entries for i in range(t-2, t+1)), "历史帧不完整")
-        require(all(entries[f, f"week_{i:02d}"].get("residual_export_allowed", True) is True
+        require(all(entries[f, f"week_{i:02d}"].get("residual_export_allowed", scope.refresh is None) is True
                     for i in range(t-2, t+1)), "History frame forbids residual export")
         a = bank.audit
         require(("development_filter" in a) == ("development_filter" in first)
