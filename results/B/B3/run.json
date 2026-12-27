@@ -3,7 +3,7 @@
   "commit": "c43a8e2645aaa33ab1f382ffa786460cbc1f6420",
   "command": "python -m unittest discover -s src/defects -p \"test_*.py\" && python -m src.defects.b3_preflight status && python tools/check.py && python tools/test_seed.py",
   "environment": "Python 3.11.18, openpyxl 3.1.5, CPU, no weights",
-  "split": "以下测试仅使用合成样例和只读协议。真实首折拟合单列于 f1_fit，不计入离线测试或评分。",
+  "split": "离线测试使用合成样例和只读协议。真实的首折拟合与内层验证损失单列，未使用外层留出样本。",
   "seed": 0,
   "metrics": {
     "unit_tests": 49,
@@ -91,5 +91,69 @@
       ]
     },
     "evaluation_performed": false
+  },
+  "f1_inner_validation": {
+    "source": "QC11 development subset, all nine frozen checkpoints, CPU",
+    "validation_trees": 1,
+    "distinct_fruit_weeks": 10,
+    "week": 9,
+    "last_fit_week": 9,
+    "bank_cutoff": 7,
+    "seeds": [
+      17,
+      29,
+      43
+    ],
+    "holdout_scored": false,
+    "threshold_selected": false,
+    "model_selected": false,
+    "losses": {
+      "full": {
+        "stage_loss": [
+          0.6724706053733825,
+          0.6537829637527466,
+          0.6015188813209533
+        ],
+        "scratch_loss": [
+          0.8052363157272339,
+          0.8589124917984009,
+          0.6866109371185303
+        ]
+      },
+      "no_residual": {
+        "stage_loss": [
+          0.3699125498533249,
+          0.40696137249469755,
+          0.4942350447177887
+        ],
+        "scratch_loss": [
+          0.6000541418790817,
+          0.6445651054382324,
+          0.6683494031429291
+        ]
+      },
+      "no_scratch": {
+        "stage_loss": [
+          0.688486111164093,
+          0.41079787015914915,
+          0.653394627571106
+        ],
+        "scratch_loss": null
+      }
+    },
+    "seed_means": {
+      "full": {
+        "stage_loss": 0.6425908168156942,
+        "scratch_loss": 0.783586581548055
+      },
+      "no_residual": {
+        "stage_loss": 0.42370298902193704,
+        "scratch_loss": 0.6376562168200811
+      },
+      "no_scratch": {
+        "stage_loss": 0.5842262029647827,
+        "scratch_loss": null
+      }
+    }
   }
 }
