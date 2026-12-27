@@ -1,5 +1,27 @@
 {
   "task": "A2",
+  "f1_w10_qc11_release": {
+    "status": "ready",
+    "visibility": "internal",
+    "publisher": "061057e",
+    "encoder": "bcfdc7c",
+    "frames": 390,
+    "unchanged": 389,
+    "revised": 1,
+    "reencoded_during_release": 0,
+    "valid_patches": 1662733,
+    "allocated_bytes": 4119773184,
+    "cpu_publication_seconds_approx": 20,
+    "train_windows": 204,
+    "train_history_frames": 278,
+    "inner_validation_windows": 70,
+    "inner_validation_frames": 90,
+    "bank_only": 22,
+    "bank_candidates": 106,
+    "isolated_holdout_frames": 84,
+    "fit_performed": false,
+    "scoring_performed": false
+  },
   "w10_f2_f5_support_refresh_review": {
     "batches": [
       {

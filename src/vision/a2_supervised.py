@@ -41,7 +41,34 @@ def permission(grant, action):
         pin(grant[k])
 
 
-def select(index, scope, grant, fit):
+def qc11_history(index, folder, request):
+    """QC11's training-side flag includes bank-only sources. Return only fit history."""
+    require(folder is not None and request is not None, "Need the published grant and QC11 request")
+    grant = document(folder/"publication.grant.json", index["provenance"]["train"]["grant_sha256"])
+    req = document(request, grant["request_sha256"])
+    windows = req["ordered_windows"]
+    require(grant["release"] == index["version"] == req["proposed_version"]
+            and index["inner_trees"] == grant["inner_trees"] == [9]
+            and index["fold"] == grant["fold"] == 1 and index["cutoff"] == grant["cutoff"] == 10
+            and grant["approved"] is grant["issued"] is grant["publication_allowed"] is True
+            and grant["training_allowed"] is True and grant["scoring_allowed"] is False
+            and digest(canonical(windows)) == grant["window_keys_sha256"] == req["window_keys_sha256"]
+            and len(windows) == len(set(map(tuple, windows))) == 274
+            and all(type(t) is int and 3 <= t <= 10 and _tree(f) not in (3, 7) for f, t in windows),
+            "QC11 history binding mismatch")
+    train = [(f, t) for f, t in windows if _tree(f) != 9]
+    history = {(f, f"week_{w:02d}") for f, t in train for w in range(t-2, t+1)}
+    rows = keyed(index["entries"])
+    requested = keyed(req["rows"])
+    require(len(train) == 204 and len(history) == 278 and len(rows) == 390
+            and requested.keys() == rows.keys()
+            and history == {k for k, r in requested.items() if r["history"] and r["requested_use"] == "fit"}
+            and all(r["sha256"] == requested[k]["source_feature_sha256"] for k, r in rows.items()),
+            "QC11 fit must use only the approved training windows")
+    return history
+
+
+def select(index, scope, grant, fit, *, folder=None, request=None):
     role = "train" if fit else "eval"
     fold, cutoff = scope.fold, scope.cutoff
     cfg = index["config"]
@@ -59,12 +86,18 @@ def select(index, scope, grant, fit):
             and (not fit or index["training_allowed"] is True), "Not an approved release")
     inner = index.get("inner_trees", [])
     require(inner in ([], [INNER[fold-1]]) and (fit or not inner), "Wrong validation split")
+    history = None
+    if fit and index.get("version") == "release-f1-w10-qc11-v1":
+        history = qc11_history(index, folder, request)
     rows = []
     for (fruit, week), e in keyed(index["entries"]).items():
         if e["role"] != role or (not fit and _week(week) != cutoff):
             continue
         if fit and _tree(fruit) in inner:
             require(e["training_allowed"] is False, "Validation tree exposed to training")
+            continue
+        if history is not None and (fruit, week) not in history:
+            require(e["normal_bank_allowed"] is True, "Unaccounted source outside fit history")
             continue
         require((fruit, week) in (scope.permitted if fit else scope.held_candidates)
                 and _week(week) <= cutoff and e["status"] == "ready" and e["is_pilot"] is False
@@ -84,8 +117,21 @@ def select(index, scope, grant, fit):
             require(e["revision_chain_sha256"] == e["evidence"]["inputs"]["revision"]["basis_sha256"],
                     "Unverified revision")
         rows.append(e)
-    require(rows, "No applicable rows")
+    require(rows and (history is None or keyed(rows).keys() == history), "Incomplete fit history")
     return rows
+
+
+def load_frame(folder, entry, fold, cfg, cutoff):
+    """Validate the NPZ, then return only valid patches and the CLS vector."""
+    import torch
+    raw = read(folder/entry["path"], entry["sha256"])
+    check_npz(raw, entry, fold, cfg, cutoff=cutoff)
+    with np.load(BytesIO(raw), allow_pickle=False) as z:
+        views, cells = np.nonzero(z["valid"])
+        return dict(patches=torch.from_numpy(z["patches"][views, cells]),
+                    valid=torch.ones(len(views), dtype=torch.bool),
+                    view_id=torch.from_numpy(views.astype(np.int64, copy=False)),
+                    global_cls=torch.from_numpy(z["global_cls"]))
 
 
 def reader(folder, index, entries):
@@ -98,18 +144,10 @@ def reader(folder, index, entries):
         allowed.add(index["source_config_sha256"])
 
     def load(row):
-        import torch
         e = records[row["fruit_id"], row["week"]]
         cfg = e.get("config_sha256", index["config_sha256"])
         require(cfg in allowed and e["role"] == row["role"], "Wrong frame provenance")
-        raw = read(folder/e["path"], e["sha256"])
-        check_npz(raw, e, index["fold"], cfg, cutoff=index["cutoff"])
-        with np.load(BytesIO(raw), allow_pickle=False) as z:
-            views, cells = np.nonzero(z["valid"])
-            return dict(patches=torch.from_numpy(z["patches"][views, cells]),
-                        valid=torch.ones(len(views), dtype=torch.bool),
-                        view_id=torch.from_numpy(views.astype(np.int64, copy=False)),
-                        global_cls=torch.from_numpy(z["global_cls"]))
+        return load_frame(folder, e, index["fold"], cfg, index["cutoff"])
     return load
 
 
@@ -127,9 +165,10 @@ def run(args):
     require(target.resolve() == target and target.is_relative_to(parent)
             and not target.exists() and not target.is_symlink(), "Use a new private directory")
     ctx = {k: g[k] for k in ("fold", "cutoff", "method", "seed", "scope_sha256")}
-    scope = load_scope(ROOT, args.policy, fold=g["fold"], cutoff=g["cutoff"])
+    scope = load_scope(getattr(args, "scope_root", ROOT), args.policy, fold=g["fold"], cutoff=g["cutoff"])
     index = document(args.index, g["index_sha256"])
-    entries = select(index, scope, g, fit)
+    entries = select(index, scope, g, fit, folder=args.index.parent,
+                     request=getattr(args, "qc11_request", None))
     if fit:
         rows = [r for r in prepare(args.labels, g["labels_sha256"], scope, entries) if r["stage"] >= 0]
     else:
@@ -174,6 +213,9 @@ if __name__ == "__main__":
     cli.add_argument("action", choices=("fit", "predict"))
     cli.add_argument("--approval", required=True, nargs=2)
     add_policy_args(cli)
+    cli.add_argument("--scope-root", type=Path, default=ROOT,
+                     help="Isolated protocol and frozen support checkout matching the release")
+    cli.add_argument("--qc11-request", type=Path, help="Original QC11 request bound to publication.grant.json")
     for field in ("index", "labels", "model", "out"):
         cli.add_argument("--"+field, type=Path, required=field in ("index", "out"))
     cli.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
