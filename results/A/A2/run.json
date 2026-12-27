@@ -1,5 +1,15 @@
 {
   "task": "A2",
+  "w10_eval_publication_v1": {
+    "role": "eval", "synthetic": false, "cutoff": 10,
+    "ready_frames_by_fold": [0, 0, 0, 0, 78],
+    "ready_windows": 26, "ready_valid_patches": 336733,
+    "ai_flag_rechecks": 168, "human_signed_off": false,
+    "unresolved_by_fold": [5, 3, 6, 1, 0], "affected_windows": 12,
+    "planned_windows": 102, "removed_windows": 0,
+    "training_allowed": false, "support_allowed": false,
+    "normal_bank_allowed": false, "scoring_allowed": false
+  },
   "w10_isolated_review": {
     "source_revision": "78dfc3a",
     "status": "review",
