@@ -1,5 +1,27 @@
 {
   "task": "A2",
+  "w10_f2_f5_mask_screen": {
+    "status": "review",
+    "method": "AI visual overlay screen using current frames",
+    "human_signoff": false,
+    "frame_occurrences": 2077,
+    "distinct_key_image_mask": 965,
+    "distinct_hold_suggested": 91,
+    "distinct_additional_bank_checks": 66,
+    "support_references": 8714,
+    "support_role_or_time_conflicts": 0,
+    "f2_single_support_screened": 122,
+    "f2_single_support_hold_suggested": 13,
+    "conditional_outer_reused": 0,
+    "ready": 0,
+    "by_source": {
+      "F2_inner": {"frames": 514, "hold_suggested": 41, "additional_bank_checks": 28},
+      "F3_inner": {"frames": 540, "hold_suggested": 43, "additional_bank_checks": 36},
+      "F4_outer_conditional": {"frames": 532, "hold_suggested": 51, "additional_bank_checks": 40},
+      "F5_inner": {"frames": 262, "hold_suggested": 20, "additional_bank_checks": 28},
+      "F5_outer_conditional": {"frames": 229, "hold_suggested": 27, "additional_bank_checks": 15}
+    }
+  },
   "w10_h38_supplement": {
     "code": "cbbf34f5c0fda9396bdbfc5603fa20c892684fef",
     "status": "review",
