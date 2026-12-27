@@ -12,7 +12,7 @@ from tools.c_weather_plan import (digest as plan_digest, reconstruct, supervisio
                                   validate_coverage, window_digests)
 
 from .ablation import ablations
-from .gain import CORE, CORE_PAIRS, CONTRASTS, SEEDS, VARIANTS, paired, require, scores, sensitivity
+from .gain import CORE, CORE_PAIRS, CONTRASTS, SEEDS, VARIANTS, paired, require, scores, sensitivity, staged_pairs
 
 FOLDS = list(range(1,6))
 D_PAIRS = set(CONTRASTS)-{("weather_shuffle","calendar")}
@@ -96,15 +96,20 @@ def permitted(data,groups,labels):
     return history,supervision
 
 
-def experiment(lock):
-    """An explicit core lock is the only way to select a smaller suite."""
+def experiment(lock, *, staged=False):
+    """Partial outer suites require an explicit, separately labelled audit."""
     suite = lock.get("suite","standard")
     require(suite in ("core","standard"),"unknown D suite")
     core = suite=="core"
     variants = CORE if core else VARIANTS
-    require(lock["folds"] in ([1],FOLDS) if core else lock["folds"]==FOLDS,
+    if staged:
+        require(not core and lock.get("suite")=="standard", "expected D2 --variants lock")
+        staged_pairs(lock["variants"])
+        variants = set(lock["variants"])
+    flexible = core or staged
+    require(lock["folds"] in ([1],FOLDS) if flexible else lock["folds"]==FOLDS,
             "expected a separate outer F1 or the complete five folds")
-    require(lock["seeds"] in ([17],list(SEEDS)) if core else lock["seeds"]==list(SEEDS),
+    require(lock["seeds"] in ([17],list(SEEDS)) if flexible else lock["seeds"]==list(SEEDS),
             "unexpected seed plan")
     require(all(type(x) is int for x in lock["folds"]+lock["seeds"])
             and len(lock["variants"])==len(variants) and set(lock["variants"])==set(variants),
@@ -112,7 +117,7 @@ def experiment(lock):
     return core
 
 
-def check_run(root,folder,mode,pred_pin):
+def check_run(root,folder,mode,pred_pin,*,staged=False):
     require(not (folder/"inner_predictions.json").exists() and not (folder/"inner_config.json").exists(),
             "inner validation is not an outer backtest")
     lock = read(folder/"config.json")
@@ -121,7 +126,7 @@ def check_run(root,folder,mode,pred_pin):
         require(not (folder/"simulation.json").exists(),"mock record cannot be scored as real")
         require(isinstance(pred_pin,str) and re.fullmatch("[a-fA-F0-9]{64}",pred_pin)
                 and pred_pin.lower()==digest(folder/"predictions.json"),"independent frozen run digest required")
-    experiment(lock)
+    experiment(lock,staged=staged)
     pred = read(folder/"predictions.json")
     require(pred["config"]==cfg_hash and mode==lock["mode"] and lock["limit"]==0
             and all(type(v) is int for v in [lock["limit"],
@@ -289,10 +294,11 @@ def compare_paired(path,mode,table,*,pairs=D_PAIRS):
     require(not expected,"missing contrast")
 
 
-def verify(root,run,mode,*,simulated_subset=False,pred_pin=None,truth_pin=None,scoring_pin=None):
+def verify(root,run,mode,*,simulated_subset=False,pred_pin=None,truth_pin=None,scoring_pin=None,
+           staged=False):
     require(mode in ("real","smoke") and re.fullmatch("[A-Za-z0-9_-]+",run),"bad mode or run")
     folder = root/"local/d2/runs"/run
-    cfg,data = check_run(root,folder,mode,pred_pin)
+    cfg,data = check_run(root,folder,mode,pred_pin,staged=staged)
     core = cfg.get("suite")=="core"
     seeds,models = cfg["seeds"],cfg["variants"]
     rows,overview,approved = cohort(root,mode,data,simulated_subset,cfg,folder)
@@ -324,11 +330,17 @@ def verify(root,run,mode,*,simulated_subset=False,pred_pin=None,truth_pin=None,s
     by_seed = {s:{v:np.concatenate(parts) for v,parts in models.items()}
                for s,models in probabilities.items()}
     audit_pooled = []
-    point,table = paired(y,by_seed,trees,audit_pooled=audit_pooled,core=core,
+    comparisons = staged_pairs(models) if staged else (CORE_PAIRS if core else CONTRASTS)
+    point,table = paired(y,by_seed,trees,audit_pooled=audit_pooled,core=core,staged=staged,
                          draws=0 if cfg["folds"]==[1] else 5000,
-                         contrasts=CORE_PAIRS if core else CONTRASTS)
+                         contrasts=comparisons)
     verified_pairs = 0
-    if cfg["folds"]==FOLDS:
+    if staged:
+        # The upstream D3 analysis only supports its full and core suites.
+        # Never relabel our partial recomputation as a D-verified ensemble.
+        require(not any((folder/name).exists() for name in ("paired.csv","ensemble.json")),
+                "unexpected pooled artifacts in a staged run")
+    elif cfg["folds"]==FOLDS:
         expected_pairs = set(CORE_PAIRS) if core else D_PAIRS
         compare_paired(folder/"paired.csv",mode,audit_pooled,pairs=expected_pairs)
         verified_pairs = 4*len(expected_pairs)
@@ -337,9 +349,8 @@ def verify(root,run,mode,*,simulated_subset=False,pred_pin=None,truth_pin=None,s
         if core:
             same(seeds,ensemble["seeds"])
         same(point,ensemble["scores"])
-    if core:
-        # D's F1 outer run has scores.json but no five-fold analysis artifacts.
-        # Do not imply a shuffle comparison or a cross-fold interval.
+    if core or staged:
+        # The legacy factorial analysis needs all ten variants and three seeds.
         arms,extra = [],[]
     else:
         extra = sensitivity(y,by_seed,trees)
@@ -359,12 +370,15 @@ def verify(root,run,mode,*,simulated_subset=False,pred_pin=None,truth_pin=None,s
             same(r["n"],ref["n"])
             same(r["trees"],ref["trees"])
     audit = {}
+    if staged:
+        audit.update(active_trees=[len(set(trees[y[:,h]>=0])) for h in range(4)])
     if mode=="real":
         audit.update(scoring_sha256=digest(data/"scoring.json"),
                      scored_fruits=int(np.any(y>=0,axis=1).sum()),
                      scored_keys=int((y>=0).sum()),scoring_pin_checked=scoring_pin is not None)
     return dict(mode=mode,simulation=mode=="smoke",seeds=seeds,epochs=cfg["epochs"],batch=cfg["batch"],
-                suite=cfg.get("suite","standard"),scope="first_outer" if cfg["folds"]==[1] else "five_outer",
+                suite="staged" if staged else cfg.get("suite","standard"),
+                scope="first_outer" if cfg["folds"]==[1] else "five_outer",
                 trees=len(set(trees)),folds=folds,n=len(y),files=count,d_paired_verified=verified_pairs,
                 scores=point,contrasts=table,sensitivity=extra,ablations=arms,window_counts=overview,
                 config_sha256=digest(folder/"config.json"),truth_sha256=truth if mode=="real" else None,
@@ -403,17 +417,20 @@ if __name__=="__main__":
     cli.add_argument("run")
     cli.add_argument("--mode",choices=("smoke","real"),required=True)
     cli.add_argument("--simulated-subset",action="store_true")
+    cli.add_argument("--staged",action="store_true",help="audit one frozen D2 --variants batch")
     cli.add_argument("--table5",action="store_true",help="also render aggregate Task 2 table and figure")
     cli.add_argument("--predictions-sha256")
     cli.add_argument("--truth-sha256")
     cli.add_argument("--scoring-sha256",help="independent digest of the scoring approval if supplied")
     a = cli.parse_args()
-    result = verify(a.checkout.resolve(),a.run,a.mode,simulated_subset=a.simulated_subset,
+    result = verify(a.checkout.resolve(),a.run,a.mode,simulated_subset=a.simulated_subset,staged=a.staged,
                     pred_pin=a.predictions_sha256,truth_pin=a.truth_sha256,scoring_pin=a.scoring_sha256)
     out = Path("local")/"gain"/a.mode/a.run/result["predictions_sha256"][:16]
     export(result,out)
     if a.table5:
-        if result["suite"]=="core":
+        if result["suite"]=="staged":
+            from .staged_report import render
+        elif result["suite"]=="core":
             from .core_report import render
         else:
             from .gain_figure import render

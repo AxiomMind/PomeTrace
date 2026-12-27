@@ -11,6 +11,24 @@ CONTRASTS = (("weather","calendar"),("weather","weather_shuffle"),
              ("history","last"),("full","weather"))
 
 
+# Outer D2 --variants batches. Never join scores from independent run locks.
+BASE_ARMS = frozenset(("last","history","order_shuffle","calendar","weather"))
+RESIDUAL_ARMS = frozenset(("defects","full"))
+STAGED_SETS = (frozenset(("week_only",)), BASE_ARMS, BASE_ARMS | {"week_only"},
+               RESIDUAL_ARMS, BASE_ARMS | RESIDUAL_ARMS,
+               BASE_ARMS | RESIDUAL_ARMS | {"week_only"})
+STAGED_PAIRS = (("weather","calendar"), ("full","defects"), ("history","last"),
+                ("history","order_shuffle"), ("calendar","history"),
+                ("calendar","week_only"), ("defects","calendar"), ("full","weather"))
+
+
+def staged_pairs(names):
+    """Return only joint comparisons from a complete, recognized batch."""
+    names = frozenset(names)
+    require(names in STAGED_SETS, "unexpected staged model set")
+    return tuple((a,b) for a,b in STAGED_PAIRS if {a,b} <= names)
+
+
 def require(condition, message):
     if not condition:
         raise ValueError(message)
@@ -75,16 +93,21 @@ def _ci(diff, delta):
     return dict(valid=len(values),lo95=float(lo),hi95=float(hi))
 
 
-def paired(y, by_seed, trees, *, draws=5000, contrasts=CONTRASTS, audit_pooled=None, core=False):
+def paired(y, by_seed, trees, *, draws=5000, contrasts=CONTRASTS, audit_pooled=None, core=False,
+           staged=False):
     """Average probabilities first. Optionally retain D's raw pooled statistics for reconciliation."""
     require(y.shape[0]==len(trees) and trees.ndim==1 and trees.dtype.kind in "iu"
             and np.isin(trees,range(1,11)).all(),"bad tree assignment")
-    require(type(draws) is int and (draws>0 or (core and draws==0)),"bad draw count")
+    require(not (core and staged), "choose one suite")
+    flexible = core or staged
+    require(type(draws) is int and (draws>0 or (flexible and draws==0)),"bad draw count")
     unique = np.unique(trees)
-    seeds = (17,) if core and set(by_seed)=={17} else SEEDS
-    require(len(unique)>=(1 if core else 2) and set(by_seed)==set(seeds)
+    seeds = (17,) if flexible and set(by_seed)=={17} else SEEDS
+    require(len(unique)>=(1 if flexible else 2) and set(by_seed)==set(seeds)
             and all(type(s) is int for s in by_seed),"unexpected seeds or tree count")
     names = set(by_seed[seeds[0]])
+    if staged:
+        require(contrasts==staged_pairs(names), "incorrect staged comparisons")
     if core:
         require(names==set(CORE) and contrasts==CORE_PAIRS,"expected the four D core arms")
     require(all(set(d)==names for d in by_seed.values()) and
