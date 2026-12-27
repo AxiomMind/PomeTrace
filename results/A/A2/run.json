@@ -1,5 +1,16 @@
 {
   "task": "A2",
+  "w10_h38_f2_f3_release": {
+    "status": "ready",
+    "cutoff": 10,
+    "role": "development",
+    "new_extractions": 0,
+    "publication_method": "verified_hardlinks",
+    "scoring_allowed": false,
+    "inference_allowed": false,
+    "F2": {"ready": 454, "fit_history": 352, "validation_only": 82, "normal_bank_only": 20, "train_windows": 250, "validation_windows": 58, "valid_patches": 1941081},
+    "F3": {"ready": 479, "fit_history": 390, "validation_only": 62, "normal_bank_only": 27, "train_windows": 278, "validation_windows": 46, "valid_patches": 2046725, "prior_inner": 156, "supplement": 323}
+  },
   "w10_f2_f5_mask_screen": {
     "status": "review",
     "method": "AI visual overlay screen using current frames",
