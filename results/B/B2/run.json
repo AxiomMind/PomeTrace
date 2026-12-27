@@ -563,7 +563,36 @@
       "scoring_allowed": false
     }
   },
-  "limitations": "Synthetic normal bank, interface checks only. Two single-frame histories cannot enter the D2 three-frame reader. No disease or scratch performance estimates. A1 uses a pinned reconstructed plan for this historical interface check. The subsequent index-only check uses the complete A1 frozen plan. A reported reading candidate files on the server. B validated the report and subsequently performed a separate CPU readback on the server. This does not establish mask quality. All candidate frames remain under review. No permission to train or score. Only weight digest declarations were checked. D3 refit interface verified on synthetic data only. No real refit authorization, inference or training. F2 readback was reported by A. B independently checked source images, support pairs and the metadata package only. No manual segmentation review or release. F3 checks used synthetic arrays and a separate metadata-only dependency simulation. No F3 server readback, release, mask quality clearance or temporal approval.",
+  "limitations": "The top-level record describes the earlier interface tests. See f1_development for the subsequent real F1 run. Synthetic normal bank, interface checks only. Two single-frame histories cannot enter the D2 three-frame reader. No disease or scratch performance estimates. A1 uses a pinned reconstructed plan for this historical interface check. The subsequent index-only check uses the complete A1 frozen plan. A reported reading candidate files on the server. B validated the report and subsequently performed a separate CPU readback on the server. This does not establish mask quality. All candidate frames remain under review. No permission to train or score. Only weight digest declarations were checked. D3 refit interface verified on synthetic data only. No real refit authorization, inference or training. F2 readback was reported by A. B independently checked source images, support pairs and the metadata package only. No manual segmentation review or release. F3 checks used synthetic arrays and a separate metadata-only dependency simulation. No F3 server readback, release, mask quality clearance or temporal approval.",
   "refit_check_commit": "a7f9601e4d02c9669e22de08ed571cd92a66ca26",
-  "candidate_index_commit": "fb741d95c674a7979fb5102b6cc22eed3a7caa62"
+  "candidate_index_commit": "fb741d95c674a7979fb5102b6cc22eed3a7caa62",
+  "f1_development": {
+    "task": "B2",
+    "commit": "141a67c660ee07d1eb87068d8f2fba153930278d",
+    "command": "python -B f1_cpu.py --release \"$F1\" \"$INDEX_SHA\" --use-pin \"$USE_SHA\" --out \"$NEW\" --build",
+    "environment": "Python 3.10.8, NumPy 1.26.1, CPU. Private F1 driver with the referenced public bank and residual modules.",
+    "split": "F1 W10 QC11 development only. Exclude the query tree, inner validation and outer holdout trees from each bank. Latest bank week is forecast origin minus two.",
+    "seed": 29,
+    "metrics": {
+      "released_frames": 390,
+      "fit_frames": 278,
+      "inner_validation_frames": 90,
+      "bank_only_frames": 22,
+      "normal_candidates": 106,
+      "eligible_normal_patches": 382556,
+      "normal_banks": 51,
+      "patches_per_fruit": 256,
+      "rank": 16,
+      "fit_windows": 204,
+      "inner_validation_windows": 70,
+      "residuals_by_window_and_step": 822,
+      "residual_patch_positions": 3527154,
+      "training_side_ai_inspection": {
+        "frames": 7,
+        "selected_positions": 84,
+        "near_edge_calyx_or_occlusion": 41
+      }
+    },
+    "limitations": "Counts are for one development fold. High-response positions were selected for inspection. No holdout evaluation or accuracy estimate. The driver and approved inputs remain private."
+  }
 }
