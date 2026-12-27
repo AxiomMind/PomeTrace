@@ -1,4 +1,4 @@
-"""Read-only B3 checks. No training, workbook generation, or approvals."""
+"""B3 checks and private pending handoff. No training, workbook generation, or approvals."""
 from __future__ import annotations
 
 import argparse
@@ -6,6 +6,7 @@ from hashlib import sha256
 from io import BytesIO
 from itertools import product
 import json
+import os
 from pathlib import Path
 import re
 
@@ -225,19 +226,10 @@ def sheet(raw, header, *, formal=False):
 
 def b2_scratch(source, pin, scope):
     """Read A3's independently pinned B2 input, before any stage decision or workbook."""
-    records = checked(source.read_bytes(), pin)
-    check(isinstance(records, list) and all(isinstance(r, dict) for r in records),
-          "B2 上游文件须为逐果周数组")
-    table = b3.scratch_table(records, scope[0])
-    for row in table.values():
-        b3.check_delivery_flags(row)
-        check(row.get("status") == "ready" and row.get("delivery_allowed") is True
-              and row.get("time_verified") is True and row.get("synthetic") is False
-              and "input_max_week" in row, "B2 缺少正式状态、交付许可或时序依据")
-    return table
+    return b3.b2_table(checked(source.read_bytes(), pin), scope[0])
 
 
-def a3_scratch(manifest, pin, source, scope, *, b2=None):
+def a3_scratch(manifest, pin, source, scope, *, b2=None, result1=None):
     """Run on A's side after approval. Never return row data or replace A3's release checks."""
     allowed, _, _, pins = scope
     grant = checked(manifest.read_bytes(), pin)
@@ -259,12 +251,55 @@ def a3_scratch(manifest, pin, source, scope, *, b2=None):
                   and row["input_max_week"] >= upstream[k]["input_max_week"]
                   for k, row in table.items()), "A3 与 B2 的划痕或最晚依据周不一致")
         result["b2_sha256"] = grant["b2_sha256"]
+    if result1 is not None:
+        check(b2 is not None, "核对成表时须传入 A3 使用的 B2 原件")
+        raw = result1.read_bytes()
+        stages = sheet(raw, (*b3.COLUMNS, "果实阶段"), formal=True)
+        check(stages.keys() == allowed, "任务一范围错误")
+        corrections = 0
+        for k, row in table.items():
+            auto, review = row.get("auto"), row.get("review")
+            check(type(auto) is int and auto in range(3) and "review" in row
+                  and (review is None or (type(review) is int and review in range(3)
+                       and isinstance(row.get("reason"), str) and row["reason"].strip())),
+                  "A3 分期或修订依据无效")
+            check(stages[k] == b3.STAGES[auto if review is None else review], "任务一与审定阶段不符")
+            corrections += int(review is not None and auto != review)
+        receipt = dict(rows=len(table), sha256=digest(raw), decisions_sha256=grant["decisions_sha256"],
+                       a2_sha256=grant["a2_sha256"], b2_sha256=grant["b2_sha256"],
+                       approval_sha256=pin, corrections=corrections)
+        result.update(protocol_sha256=pins[FILES[0]], issues_sha256=pins[FILES[2]], receipt=receipt)
     return result
+
+
+def prepare_delivery(b2, receipt, proof, result1, out, scope):
+    """Retain original bytes so an independent reviewer can approve the exact payload."""
+    allowed, _, _, pins = scope
+    raw = result1.read_bytes()
+    stages = sheet(raw, (*b3.COLUMNS, "果实阶段"), formal=True)
+    check(stages.keys() == allowed and all(s in b3.STAGES for s in stages.values()), "任务一范围或阶段错误")
+    data = dict(schema=b3.DELIVERY_V2, purpose="delivery", approved=False, synthetic=False,
+                protocol_sha256=pins[FILES[0]], issues_sha256=pins[FILES[2]],
+                result1_sha256=digest(raw), sources={})
+    for name, (path, pin) in (("b2", b2), ("a3_receipt", receipt), ("a3_check", proof)):
+        payload = Path(path).read_bytes()
+        check(digest(payload) == pin, f"{name} 独立摘要不符")
+        data["sources"][name] = payload.decode("utf-8")
+        data[name+"_sha256"] = pin
+    report = read_json(data["sources"]["a3_check"])
+    check(isinstance(report, dict), "A3 核对结果无效")
+    data["a3_scratch_sha256"] = report.get("a3_scratch_sha256")
+    table = b3.delivery_table(data, allowed, pins[FILES[2]])
+    check(out.suffix == ".json" and not out.is_symlink(), "须指定独立 JSON 文件")
+    encoded = json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
+    with open(out, "xb", opener=lambda path, flags: os.open(path, flags, 0o600)) as stream:
+        stream.write(encoded)
+    return dict(approved=False, coverage=len(table), sha256=digest(encoded))
 
 
 def crosscheck(data, scope, a_raw, b_raw):
     allowed, _, damaged, pins = scope
-    check(data["protocol_sha256"] == pins[FILES[0]] and digest(a_raw) == data["result1_sha256"],
+    check(data.get("protocol_sha256") == pins[FILES[0]] and digest(a_raw) == data.get("result1_sha256"),
           "A 表或交付协议版本不符")
     recovered = data.get("recovered", [])
     check(isinstance(recovered, list), "恢复项必须为数组")
@@ -275,7 +310,7 @@ def crosscheck(data, scope, a_raw, b_raw):
     formal = data.get("approved") is True
     a = sheet(a_raw, (*b3.COLUMNS, "果实阶段"), formal=formal)
     b = sheet(b_raw, b3.COLUMNS, formal=formal)
-    target = b3.scratch_table(data["rows"], allowed)
+    target = b3.delivery_table(data, allowed, pins[FILES[2]])
     receipt = b3.scratch_receipt(data, target)
     check(set(a) == allowed and all(s in b3.STAGES for s in a.values()),
           "任务一或划痕源记录未完全覆盖，或有未决阶段")
@@ -303,6 +338,12 @@ def main():
     a3.add_argument("sha256")
     a3.add_argument("decisions", type=Path)
     a3.add_argument("--b2", type=Path, help="与 A3 许可所绑定的 B2 文件逐键对照")
+    a3.add_argument("--result1", type=Path, help="逐键核对实际任务一表，供准备交付清单")
+    draft = modes.add_parser("prepare-delivery", help="生成待审清单，不签发或写入工作簿")
+    for name in ("b2", "receipt", "check"):
+        draft.add_argument("--"+name, nargs=2, metavar=("PATH", "SHA256"), required=True)
+    draft.add_argument("--result1", type=Path, required=True)
+    draft.add_argument("--out", type=Path, required=True)
     for purpose in ("evaluation", "delivery"):
         sub = modes.add_parser(purpose)
         sub.add_argument("input", type=Path)
@@ -323,7 +364,9 @@ def main():
         table = b2_scratch(args.source, args.sha256, scope)
         return dict(coverage=len(table), b2_sha256=args.sha256, scratch_sha256=b3.scratch_sha256(table))
     if args.mode == "a3-scratch":
-        return a3_scratch(args.approval, args.sha256, args.decisions, scope, b2=args.b2)
+        return a3_scratch(args.approval, args.sha256, args.decisions, scope, b2=args.b2, result1=args.result1)
+    if args.mode == "prepare-delivery":
+        return prepare_delivery(args.b2, args.receipt, args.check, args.result1, args.out, scope)
     if args.mode == "evaluation":
         scores = evaluate(args.input, args.sha256, scope)
         if not args.summary:
@@ -338,7 +381,7 @@ def main():
             summary = paired_summary(scores)
         return dict(by_seed=scores, summary=summary)
     d = checked(args.input.read_bytes(), args.sha256)
-    approved(d, "b3-v1", "delivery")
+    approved(d, b3.DELIVERY_V2 if d.get("schema") == b3.DELIVERY_V2 else "b3-v1", "delivery")
     return crosscheck(d, scope, args.result1.read_bytes(), args.result4.read_bytes())
 
 

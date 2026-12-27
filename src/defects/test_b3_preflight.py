@@ -439,6 +439,61 @@ class Synthetic(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "摘要"):
                 extract(rows, b2=upstream, b2_sha256=pin)
 
+    def test_pending_handoff_binds_source_decisions_and_actual_workbook(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+
+            def store(name, data):
+                path = root / name
+                raw = json.dumps(data, ensure_ascii=False).encode() + b"\n"
+                path.write_bytes(raw)
+                return path, p.digest(raw)
+
+            inputs = [dict(week=r["week"], fruit_id=r["fruit_id"], scratch=r["scratch"],
+                           status="ready", synthetic=False, input_max_week=3, time_verified=True,
+                           delivery_allowed=True) for r in self.t]
+            b2 = store("input.json", inputs)
+            decisions = [dict(r, approved=True, synthetic=False, input_max_week=3,
+                              auto=r["stage"], review=None) for r in self.t]
+            decisions[0].update(auto=2, review=0, reason="fixture")
+            source, source_pin = store("decisions.json", decisions)
+            grant, grant_pin = store("grant.json", dict(PINS, schema="a3-delivery-v1",
+                purpose="task1_delivery", approved=True, synthetic=False, a2_sha256="d"*64,
+                b2_sha256=b2[1], decisions_sha256=source_pin))
+            result1 = root / "result1.xlsx"
+            header = (*p.b3.COLUMNS, "果实阶段")
+            result1.write_bytes(book(header, [(*self.a[0][:2], p.b3.STAGES[2]), *self.a[1:]]))
+            with self.assertRaisesRegex(ValueError, "审定阶段"):
+                p.a3_scratch(grant, grant_pin, source, self.scope, b2=b2[0], result1=result1)
+            a_raw, b_raw = book(header, self.a), book(p.b3.COLUMNS, self.b)
+            result1.write_bytes(a_raw)
+            proof = store("proof.json", p.a3_scratch(grant, grant_pin, source, self.scope,
+                                                     b2=b2[0], result1=result1))
+            receipt = dict(rows=5, corrections=1, sha256=p.digest(a_raw), decisions_sha256=source_pin,
+                           approval_sha256=grant_pin, a2_sha256="d"*64, b2_sha256=b2[1])
+            out = root / "pending.json"
+            with self.assertRaises(ValueError):
+                p.prepare_delivery(b2, store("a.json", dict(receipt, corrections=0)),
+                                   proof, result1, out, self.scope)
+            self.assertFalse(out.exists())
+            info = p.prepare_delivery(b2, store("a.json", receipt), proof, result1, out, self.scope)
+            pending = p.checked(out.read_bytes(), info["sha256"])
+            self.assertIs(pending["approved"], False)
+            with self.assertRaisesRegex(ValueError, "经核准"):
+                p.b3.run(root, out, info["sha256"], deliver=True, stage_file=result1)
+            self.assertFalse((root/"final").exists())
+            data = dict(pending, approved=True)
+            self.assertTrue(p.crosscheck(data, self.scope, a_raw, b_raw)["a3_scratch_checked"])
+            for field in ("sources", "a3_scratch_sha256", "b2_sha256", "a3_check_sha256",
+                          "a3_receipt_sha256", "issues_sha256"):
+                with self.subTest(field=field), self.assertRaises(ValueError):
+                    p.crosscheck({k:v for k,v in data.items() if k != field}, self.scope, a_raw, b_raw)
+            altered = dict(data["sources"], b2=data["sources"]["b2"]+" ")
+            for change in (dict(schema="b3-v1", rows=inputs), dict(sources=altered),
+                           dict(sources=altered, b2_sha256=p.digest(altered["b2"].encode()))):
+                with self.assertRaises(ValueError):
+                    p.crosscheck(dict(data, **change), self.scope, a_raw, b_raw)
+
     def test_mixed_missing_or_extra_or_dupe(self):
         for bad in (self.b[:1], self.b+[self.a[2][:2]], self.b*2, self.b+[("week_07","1_99",1)]):
             with self.assertRaises(ValueError):

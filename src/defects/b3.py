@@ -13,6 +13,7 @@ from openpyxl import Workbook, load_workbook
 VARIANTS = ("no_residual", "no_scratch", "full")
 STAGES = ("健康期", "初发期", "发病期")
 COLUMNS = ("周数", "果实编号")
+DELIVERY_V2 = "b3-delivery-v2"
 
 
 def require(condition, message):
@@ -179,6 +180,55 @@ def check_delivery_flags(record):
             "交付件包含未核准、未复核、模拟或禁止交付的记录")
 
 
+def b2_table(records, allowed):
+    require(isinstance(records, list) and all(isinstance(r, dict) for r in records),
+            "B2 上游文件须为逐果周数组")
+    table = scratch_table(records, allowed)
+    for row in table.values():
+        check_delivery_flags(row)
+        require(row.get("status") == "ready" and row.get("delivery_allowed") is True
+                and row.get("time_verified") is True and row.get("synthetic") is False
+                and "input_max_week" in row, "B2 缺少正式状态、交付许可或时序依据")
+    return table
+
+
+def delivery_table(data, allowed, issues_pin):
+    """Bind the exact three UTF-8 sources again at both publication and readback."""
+    if data.get("schema") != DELIVERY_V2:
+        require(not {"sources", "a3_check_sha256", "a3_receipt_sha256"}.intersection(data)
+                and "rows" in data, "交付版本与来源不符")
+        return scratch_table(data["rows"], allowed)
+    sources = data.get("sources")
+    require(isinstance(sources, dict) and set(sources) == {"b2", "a3_receipt", "a3_check"}
+            and "rows" not in data and not data.get("recovered")
+            and data.get("issues_sha256") == issues_pin, "交付来源或协议不完整")
+
+    def source(name):
+        text = sources[name]
+        require(isinstance(text, str) and hashlib.sha256(text.encode()).hexdigest() == data.get(name+"_sha256"),
+                f"{name} 交付来源摘要不符")
+        return json.loads(text, object_pairs_hook=unique)
+
+    table = b2_table(source("b2"), allowed)
+    receipt, proof = source("a3_receipt"), source("a3_check")
+    require(isinstance(receipt, dict) and isinstance(proof, dict), "A3 回执格式错误")
+    check_delivery_flags(receipt)
+    check_delivery_flags(proof)
+    require(type(receipt.get("rows")) is int and type(proof.get("coverage")) is int
+            and receipt["rows"] == proof["coverage"] == len(table)
+            and type(receipt.get("corrections")) is int and 0 <= receipt["corrections"] <= len(table)
+            and all(isinstance(receipt.get(k), str) and re.fullmatch("[0-9a-f]{64}", receipt[k]) for k in
+                    ("a2_sha256", "decisions_sha256", "approval_sha256"))
+            and receipt.get("sha256") == data["result1_sha256"]
+            and receipt.get("b2_sha256") == proof.get("b2_sha256") == data["b2_sha256"]
+            and proof.get("protocol_sha256") == data["protocol_sha256"]
+            and proof.get("issues_sha256") == issues_pin
+            and proof.get("a3_scratch_sha256") == data.get("a3_scratch_sha256") == scratch_sha256(table)
+            and json.dumps(receipt, sort_keys=True) == json.dumps(proof.get("receipt"), sort_keys=True),
+            "A3 导出回执、逐键核对、划痕原件或成表不一致")
+    return table
+
+
 def scratch_receipt(data, table):
     """Task 1's three columns alone do not encode the A3 scratch decisions."""
     if data.get("approved") is True:
@@ -245,11 +295,12 @@ def run(root, document, pin, *, deliver=False, stage_file=None):
     raw = document.read_bytes()
     require(hashlib.sha256(raw).hexdigest() == pin, "输入版本不符")
     data = json.loads(raw, object_pairs_hook=unique)
-    require(data.get("schema") == "b3-v1" and data.get("approved") is True
+    schemas = ("b3-v1", DELIVERY_V2) if deliver else ("b3-v1",)
+    require(data.get("schema") in schemas and data.get("approved") is True
             and data.get("synthetic") is False, "仅限经核准的正式输入")
     require(data["purpose"] == ("delivery" if deliver else "evaluation"), "用途不符")
     payload = (protocol / "labels_template.jsonl").read_bytes()
-    require(hashlib.sha256(payload).hexdigest() == data["protocol_sha256"], "协议摘要不符")
+    require(hashlib.sha256(payload).hexdigest() == data.get("protocol_sha256"), "协议摘要不符")
     allowed = set(index(json.loads(line, object_pairs_hook=unique) for line in payload.splitlines()))
     require(len(allowed) == 2656, "冻结协议应含 2656 个唯一可读果周")
     if not deliver:
@@ -272,8 +323,10 @@ def run(root, document, pin, *, deliver=False, stage_file=None):
         require(extra.isdisjoint(allowed) and extra <= failures, "恢复范围含非解码失败键")
         allowed.update(extra)
     stage_raw = stage_file.read_bytes()
-    require(hashlib.sha256(stage_raw).hexdigest() == data["result1_sha256"], "任务一版本不符")
-    table = scratch_table(data["rows"], allowed)
+    require(hashlib.sha256(stage_raw).hexdigest() == data.get("result1_sha256"), "任务一版本不符")
+    issues_pin = (hashlib.sha256((protocol / "issues.jsonl").read_bytes()).hexdigest()
+                  if data["schema"] == DELIVERY_V2 else None)
+    table = delivery_table(data, allowed, issues_pin)
     receipt = scratch_receipt(data, table)
     result, info = _workbook(table, BytesIO(stage_raw), True)
     _publish(root / "final", result)
