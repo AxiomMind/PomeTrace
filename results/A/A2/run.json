@@ -1,5 +1,18 @@
 {
   "task": "A2",
+  "stage_fit_w10": {
+    "source_revision": "33009db", "synthetic": false, "fold_count": 5,
+    "methods": ["A2-1", "A2-2", "A2-3", "A2-4"], "seeds": [17, 29, 43],
+    "epochs": 1, "batch_size": 8, "lr": 0.001, "fit_rows_by_fold": [278, 352, 390, 262, 349],
+    "w10_fits": 60, "prefix_fits": 45, "fit_seconds_sum": 1589.67, "head_peak_allocated_mib": 394.93,
+    "validation_fit_allowed": false, "holdout_fit_allowed": false, "scored": false
+  },
+  "task1_w10": {
+    "synthetic": false, "role": "task1", "method": "A2-4", "seed": 29, "fold_week_models": 50,
+    "rows": 1939, "rows_by_fold": [485, 360, 338, 344, 412], "valid_patches": 8290925,
+    "risk_overlays_viewed": 238, "refined_inputs": 158, "future_weeks_used": false,
+    "scored": false, "final_workbook": false
+  },
   "w10_h38_f4_f5_release": {
     "status": "ready", "cutoff": 10, "role": "development",
     "new_extractions": 0, "publication_method": "verified_hardlinks",
