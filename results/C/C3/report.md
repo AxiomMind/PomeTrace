@@ -1,8 +1,23 @@
 # C3　任务二报告与气象增益核验
 
-组内已生成 `final/task2.md`、六张图、统计明细和八文件压缩包。首轮审定数据仅用于获准的事后分析。原始标签、私人交接件、分析数值和图表留在组内。首轮与扩展组按各自的独立事后分析许可分开处理。该许可不适用于回测。尚待 A 最终分期核验和 D 锁定的正式回测。
+组内按版本保存任务二文稿、图表和统计明细。首轮审定数据仅用于获准的事后分析。原始标签、私人交接件、分析数值和图表留在组内。首轮与扩展组按各自的独立事后分析许可分开处理。该许可不适用于回测。尚待 A 最终分期核验和 D 锁定的正式回测。
 
-## 当前交付采用四组模型
+## 分批接收外层模型结果
+
+按 [D2 的 ba03f66](https://github.com/AxiomMind/PomeTrace/tree/ba03f662411d88a633c10d37c4f7d296d2cce301) 读取冻结的 `--variants` 及逐折 `scores.json`。只在已获外层评分许可的环境运行，沿用文末命令并附加 `--staged`。默认路径仍按原有四组或十组方案核对。程序不训练模型，不接收内层拟合、验证或独立预测表作为评分输入。
+
+| 冻结范围 | 接收的模型 | 可以回答的问题 |
+| --- | --- | --- |
+| 纯周次 | `week_only` | 同一折内仅据目标周预测，尚无气象比较 |
+| 基础组 | `last history order_shuffle calendar weather`，可带 `week_only` | 在图像和日历周相同时，加入历史气象的分差为 `weather − calendar` |
+| 缺陷组 | `defects full` | 在残差和划痕监督均开启时，气象分差为 `full − defects` |
+| 合并组 | 基础组和缺陷组，纯周次可选 | 同时给出两种气象对照，并比较相同条件下加入缺陷信息的差值 |
+
+每次只读一次冻结运行。各配对要求双方共用同一配置、树折、果周顺序、真值掩码、预算和种子。单批不齐的对照不计算，绝不跨批拼接。单帧直接预测 `last` 与持续性基线 `persistence` 不同。时序扰动 `order_shuffle` 仅对选中的窗口交换前两帧，保留末帧。它与同周置换气象回答不同问题。
+
+首折独立报告点估计，完整五折合并逐周混淆矩阵后再做整树配对重采样。首选种子 17，成套的 17、29、43 可单独复核。分批结果由 C 从逐折预测独立计算，不冒充 D 的整套配对表。输出 `table5-staged.csv` 和 `paired-audit.csv`，有气象对照时生成配对图。前者中 `base` 与 `residual` 分别对应无残差和有残差的比较。未同时运行的对照标记为 `no_pair`，不填零。模拟汇总的表 5 和图有 `SIMULATED-` 前缀，不能写入论文。
+
+## 保留的四组对照
 
 与 [D 端 76e5a69](https://github.com/AxiomMind/PomeTrace/tree/76e5a69143c425d5e7d8fcfc13a8e0ecf43f6638) 的 `--core` 对齐。先接收首折外层，再独立汇总完整五折。首选种子 17。若整套结果另有 17、29、43 三个种子，则先平均同一果周的类别概率再评分。内层拟合、验证以及最终 17 果的预测提交均不进入表 5。
 
@@ -15,7 +30,7 @@
 
 执行文末的正式核验命令。程序依据冻结配置选择方案，逐折检查 `scores.json`。首折只给描述性结果，五折另核对 `ensemble.json` 和 D 的 12 行配对统计。各周按相同有效真值计算，任一真实类别缺失则宏平均 F1 与差值留空。五折使用同一周各折合并的混淆矩阵，按整树配对重采样 5,000 次。至少两棵树提供有效真值且全部留出树、有真值树两套抽样各至少 4,500 次有效时，才展示主区间。
 
-输出 `table5-core.csv` 及同名 PNG、SVG 图，三组配对明细见 `paired-audit.csv`。交接仅需获准的聚合表、版本与运行标识。模拟图表带 `SIMULATED-` 前缀，不写入论文。下文的十方案、置换及多种子示例保留供旧版复现，不是当前四组实验的前置条件。
+输出 `table5-core.csv` 及同名 PNG、SVG 图，三组配对明细见 `paired-audit.csv`。交接仅需获准的聚合表、版本与运行标识。模拟图表带 `SIMULATED-` 前缀，不写入论文。下文的十方案、置换及多种子示例保留供旧版复现，不作为分批实验的前置条件。
 
 ## 复跑任务二
 
@@ -24,7 +39,7 @@
 ```text
 python -m src.weather.task2 ../C2/local/c2_formal_verified --stability ../C2/local/c2_stability
 python -m src.weather.availability ../C2
-python -m unittest src.weather.test_role_scope src.weather.test_window_plan src.weather.test_gain src.weather.test_ablation src.weather.test_supplement src.weather.test_task2 src.weather.test_history
+python -m unittest src.weather.test_staged_report src.weather.test_core_report src.weather.test_role_scope src.weather.test_window_plan src.weather.test_gain src.weather.test_ablation src.weather.test_supplement src.weather.test_task2 src.weather.test_history
 ```
 
 生成器检查主分析、图表和补充试验的摘要，核对日历周配对、阶段转移、采样诊断和区间。全期与前十周使用同一批果实，检查时间范围的影响。图表区分后验可信区间和按树重采样的置信区间。此首轮生成器不包含扩展分析或正式预测增益。原来的三图版可省略 `--stability` 复跑。

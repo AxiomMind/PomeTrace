@@ -206,5 +206,35 @@
       "defects"
     ],
     "real_results": null
+  },
+  "staged_outer": {
+    "commit": "c49336208bd5d0f3753d7c1de82bfb3cb3aa38e0",
+    "d_commit": "ba03f662411d88a633c10d37c4f7d296d2cce301",
+    "mode": "smoke",
+    "verification": "python -m src.weather.verify_gain <D-checkout> <run> --mode smoke --staged --table5",
+    "seed": 17,
+    "epochs": 1,
+    "batch": 128,
+    "first_outer": [
+      "week_only",
+      "last",
+      "history",
+      "calendar",
+      "weather",
+      "order_shuffle"
+    ],
+    "five_outer": [
+      "week_only",
+      "last",
+      "history",
+      "calendar",
+      "weather",
+      "order_shuffle",
+      "defects",
+      "full"
+    ],
+    "checks": "python -m unittest src.weather.test_staged_report src.weather.test_core_report src.weather.test_gain src.weather.test_ablation",
+    "outer_scoring": "Frozen D2 per-fold metric comparison, no multi-run joins",
+    "real_results": null
   }
 }
