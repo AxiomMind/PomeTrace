@@ -1,5 +1,12 @@
 {
   "task": "A2",
+  "w10_h38_f4_f5_release": {
+    "status": "ready", "cutoff": 10, "role": "development",
+    "new_extractions": 0, "publication_method": "verified_hardlinks",
+    "scoring_allowed": false, "inference_allowed": false,
+    "F4": {"ready": 451, "fit_history": 262, "validation_only": 172, "normal_bank_only": 17, "train_windows": 180, "validation_windows": 122, "valid_patches": 1925227, "outer_reuse": 451},
+    "F5": {"ready": 424, "fit_history": 349, "validation_only": 50, "normal_bank_only": 25, "train_windows": 245, "validation_windows": 34, "valid_patches": 1810419, "outer_reuse": 197, "inner": 227}
+  },
   "w10_h38_f2_f3_release": {
     "status": "ready",
     "cutoff": 10,
@@ -1348,7 +1355,7 @@
   },
   "limitations": [
     "Engineering run only. No disease labels, real holdout evaluation or full cache.",
-    "Initial AI screening was for interface use only. Human confirmation in v2 covers nine redrawn masks only. First-round adjudication is complete. Training and fold cache release remain unauthorized.",
+    "Initial AI screening was for interface use only. Human confirmation in v2 covers nine redrawn masks only. First-round adjudication is complete. Subsequent release and fit permissions are limited to the signed fold-specific inputs.",
     "A fixed-mask background test cannot detect false foreground. Peak memory is torch.cuda.max_memory_allocated.",
     "Storage estimates count dense FP16 NPZ files only. Independent folds and forecast origins require separate caches.",
     "Meta's full original-file comparison is pending."
