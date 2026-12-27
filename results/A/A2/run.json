@@ -1,5 +1,86 @@
 {
   "task": "A2",
+  "w10_h38_supplement": {
+    "code": "cbbf34f5c0fda9396bdbfc5603fa20c892684fef",
+    "status": "review",
+    "cutoff": 10,
+    "ready": 0,
+    "totals": {
+      "allocated_bytes": 12110053376,
+      "cpu_and_delivery_seconds": 540,
+      "cpu_readback": 1140,
+      "development": 1140,
+      "frames": 1140,
+      "future_support_refs": 0,
+      "gpu_seconds": 2520,
+      "holdout": 0,
+      "npz_bytes": 12036142080,
+      "ordered_refs": 4166,
+      "peak_mib": 2283.6220703125,
+      "ready": 0,
+      "review": 1140,
+      "single_support": 122,
+      "valid_patches": 4841015
+    },
+    "folds": [
+      {
+        "fold": 2,
+        "frames": 514,
+        "valid_patches": 2180998,
+        "single_support": 122,
+        "ordered_refs": 1638,
+        "cpu_readback": 514,
+        "gpu_seconds": 1131,
+        "cpu_and_delivery_seconds": 242,
+        "peak_mib": 2283.6220703125,
+        "allocated_bytes": 5460123648,
+        "npz_bytes": 5426821988,
+        "roles": {
+          "inner_train": 425,
+          "inner_val": 89
+        }
+      },
+      {
+        "fold": 3,
+        "frames": 364,
+        "valid_patches": 1524743,
+        "single_support": 0,
+        "ordered_refs": 1322,
+        "cpu_readback": 364,
+        "gpu_seconds": 760,
+        "cpu_and_delivery_seconds": 158,
+        "peak_mib": 2275.7587890625,
+        "allocated_bytes": 3866140672,
+        "npz_bytes": 3843119052,
+        "roles": {
+          "inner_train": 322,
+          "inner_val": 42
+        }
+      },
+      {
+        "fold": 5,
+        "frames": 262,
+        "valid_patches": 1135274,
+        "single_support": 0,
+        "ordered_refs": 1206,
+        "cpu_readback": 262,
+        "gpu_seconds": 629,
+        "cpu_and_delivery_seconds": 140,
+        "peak_mib": 2283.6220703125,
+        "allocated_bytes": 2783789056,
+        "npz_bytes": 2766201040,
+        "roles": {
+          "inner_train": 227,
+          "inner_val": 35
+        }
+      }
+    ],
+    "publication_allowed": false,
+    "training_allowed": false,
+    "scoring_allowed": false,
+    "manual_quality_complete": false,
+    "conditional_reuse_applied": false
+  },
   "f1_w10_qc11_release": {
     "status": "ready",
     "visibility": "internal",
