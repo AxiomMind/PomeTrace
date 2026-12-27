@@ -30,7 +30,7 @@ def batches(entries, expected, groups):
     for e in entries:
         f, w = e["fruit_id"], e["week"]
         tree, t = _tree(f), _week(w)
-        fold = e["fold"]
+        fold = e.get("fold")
         require((w, f) in expected and (w, f) not in seen and type(fold) is int and 1 <= fold <= 5
                 and tree in groups[fold-1] and type(e["cutoff"]) is int and e["cutoff"] == t
                 and e["path"] == w + "__" + f + ".npz"
@@ -54,6 +54,20 @@ def batches(entries, expected, groups):
     return result
 
 
+def delivery_keys(raw, cutoff):
+    """Use protocol keys only. A W10 grant never admits any later feature or checkpoint."""
+    require(type(cutoff) is int and cutoff in (10, 14), "Unsupported delivery cutoff")
+    keys = set()
+    for line in raw.splitlines():
+        row = json.loads(line, object_pairs_hook=_unique)
+        if _week(row["week"]) <= cutoff:
+            key = row["week"], row["fruit_id"]
+            require(key not in keys, "Duplicate delivery key")
+            keys.add(key)
+    require(len(keys) == {10: 1939, 14: 2656}[cutoff], "Changed delivery roster")
+    return keys
+
+
 def run(approval, sha256, index, out, device, check=False):
     grant = document(approval, sha256)
     require(grant["purpose"] == "task1_stage_prediction" and grant["approved"] is True
@@ -67,12 +81,12 @@ def run(approval, sha256, index, out, device, check=False):
     require(len(groups) == 5 and all(len(g) == 2 for g in groups)
             and sorted(sum(groups, [])) == list(range(1, 11)), "Wrong tree protocol")
     raw = read(protocol/"labels_template.jsonl", grant["labels_template.jsonl"])
-    expected = {(r["week"], r["fruit_id"]) for r in
-                (json.loads(line, object_pairs_hook=_unique) for line in raw.splitlines())}
-    require(len(expected) == len(raw.splitlines()) == 2656, "Changed delivery roster")
+    cutoff = grant["cutoff"]
+    expected = delivery_keys(raw, cutoff)
     doc = document(index, grant["index_sha256"])
     require(doc["purpose"] == "task1_stage_prediction" and doc["status"] == "ready"
-            and doc["synthetic"] is False, "Need dedicated task-one index")
+            and doc["synthetic"] is False and doc.get("cutoff", cutoff) == cutoff,
+            "Need dedicated task-one index for the approved weeks")
     parts = batches(doc["entries"], expected, groups)
     models = doc["models"]
     require(set(models) == {f"{fold}/{week}" for fold, week in parts}, "Wrong checkpoint coverage")
@@ -83,7 +97,7 @@ def run(approval, sha256, index, out, device, check=False):
     for e in doc["entries"]:
         private_path(base, e["folder"])
     if check:
-        return {"metadata_only": True, "rows": len(expected), "groups": len(parts)}
+        return {"metadata_only": True, "rows": len(expected), "groups": len(parts), "cutoff": cutoff}
     out = out.absolute()
     require(out.resolve() == out and out.is_relative_to(ROOT/"local") and not out.exists()
             and not out.is_symlink(), "Need new private destination")
@@ -117,7 +131,7 @@ def run(approval, sha256, index, out, device, check=False):
                                     model_sha256=source["sha256"]))
     require(len(predictions) == len(expected), "Incomplete predictions")
     data = canonical(sorted(predictions, key=lambda r: (r["week"], r["fruit_id"])))
-    receipt = dict(rows=len(predictions), approval_sha256=sha256, index_sha256=grant["index_sha256"],
+    receipt = dict(rows=len(predictions), cutoff=cutoff, approval_sha256=sha256, index_sha256=grant["index_sha256"],
                    a2_sha256=digest(data), scoring_allowed=False)
     out.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=out.parent) as tmp:

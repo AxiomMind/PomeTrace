@@ -68,6 +68,52 @@ def qc11_history(index, folder, request):
     return history
 
 
+def h38_history(index, folder):
+    """Check source eligibility only. A separate pinned stage grant is mandatory for fitting."""
+    require(folder is not None, "Missing H38 publication directory")
+    pub = document(folder/"publication.grant.json", index["provenance"]["train"]["grant_sha256"])
+    fold = index["fold"]
+    require(pub["schema"] == "a2-fold-grant-v1" and pub["purpose"] == "supervised_training"
+            and pub["release"] == index["version"] and pub["role"] == "train"
+            and pub["fold"] == fold and pub["cutoff"] == index["cutoff"] == 10
+            and pub["scope_sha256"] == index["allowlist_sha256"]
+            and pub["config_sha256"] == index["config_sha256"]
+            and pub["inner_trees"] == index["inner_trees"] == [INNER[fold-1]]
+            and pub["approved"] is pub["issued"] is pub["publication_allowed"] is True
+            and pub["training_allowed"] is pub["time_verified"] is pub["quality_accepted"] is True
+            and pub["synthetic"] is pub["scoring_allowed"] is False, "H38 publication mismatch")
+    configs = pub["source_index_sha256"]
+    for cfg, source in configs.items():
+        pin(cfg)
+        pin(source)
+    entries = keyed(index["entries"])
+    included = {k: r for k, r in keyed(pub["rows"]).items() if r["include"] is True}
+    require(entries.keys() == included.keys(), "H38 publication keys changed")
+    history = set()
+    for k, e in entries.items():
+        fields = ("allowed_use", "model_fit_allowed", "history", "training_allowed",
+                  "validation_allowed", "normal_bank_allowed", "source_role", "role",
+                  "config_sha256", "sha256", "mask_sha256", "evidence_sha256")
+        require(all(canonical(e[x]) == canonical(included[k][x]) for x in fields)
+                and e["role"] == "train" and e["config_sha256"] in configs, "H38 source mismatch")
+        if _tree(k[0]) in index["inner_trees"]:
+            require(e["allowed_use"] == "validation_only" and e["source_role"] == "inner_val"
+                    and e["validation_allowed"] is True and e["training_allowed"] is False
+                    and e["model_fit_allowed"] is e["normal_bank_allowed"] is False,
+                    "H38 validation leak")
+            continue
+        require(e["source_role"] == "inner_train" and e["validation_allowed"] is False,
+                "Wrong H38 training role")
+        if e["allowed_use"] == "normal_bank_only":
+            require(e["normal_bank_allowed"] is True and e["model_fit_allowed"] is e["history"] is False,
+                    "H38 bank-only leak")
+            continue
+        require(e["allowed_use"] == "fit_history" and e["history"] is e["model_fit_allowed"] is True
+                and e["training_allowed"] is True, "Not a fit history frame")
+        history.add(k)
+    return history
+
+
 def select(index, scope, grant, fit, *, folder=None, request=None):
     role = "train" if fit else "eval"
     fold, cutoff = scope.fold, scope.cutoff
@@ -89,6 +135,9 @@ def select(index, scope, grant, fit, *, folder=None, request=None):
     history = None
     if fit and index.get("version") == "release-f1-w10-qc11-v1":
         history = qc11_history(index, folder, request)
+    elif fit and ("-h38-" in index.get("version", "") or
+                  any("model_fit_allowed" in e for e in index["entries"])):
+        history = h38_history(index, folder)
     rows = []
     for (fruit, week), e in keyed(index["entries"]).items():
         if e["role"] != role or (not fit and _week(week) != cutoff):
@@ -138,6 +187,14 @@ def reader(folder, index, entries):
     """Read only the selected key and validate its per-frame configuration."""
     records = keyed(entries)
     allowed = {index["config_sha256"]}
+    if any("model_fit_allowed" in e for e in entries):
+        # select() already matched the per-frame configuration to the signed source registry.
+        published = keyed(index["entries"])
+        require(all(published.get(k) == e and e["model_fit_allowed"] is True
+                    and e["allowed_use"] == "fit_history" and _tree(k[0]) not in index["inner_trees"]
+                    for k, e in records.items()),
+                "Unbound H38 training frame")
+        allowed.update(e["config_sha256"] for e in records.values())
     if "source_config" in index:
         require(index["source_config_sha256"] == config_digest(index["source_config"]),
                 "Parent configuration mismatch")
