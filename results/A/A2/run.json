@@ -1,5 +1,72 @@
 {
   "task": "A2",
+  "current": {
+    "phase": "task1_inference_complete",
+    "stage_fit_revision": "33009db",
+    "head_fits": 105,
+    "method": "A2-4",
+    "seed": 29,
+    "late": {
+      "operator": "B+D",
+      "run": "BD93",
+      "weeks": [
+        11,
+        12,
+        13,
+        14
+      ],
+      "rows_by_week": [
+        186,
+        184,
+        180,
+        167
+      ],
+      "rows_by_fold": [
+        174,
+        136,
+        124,
+        125,
+        158
+      ],
+      "valid_patches": 3028746,
+      "checkpoint_week": 10,
+      "support_max_week": 10,
+      "after_task3_freeze": true,
+      "ordered_support_matches": 717,
+      "model_digest_matches": 5,
+      "refit": false
+    },
+    "task1": {
+      "rows": 2656,
+      "valid_patches": 11319671,
+      "stage_order": [
+        "healthy",
+        "early",
+        "diseased"
+      ],
+      "counts": [
+        1319,
+        1248,
+        89
+      ],
+      "scored": false,
+      "macro_f1": null,
+      "early_recall": null
+    },
+    "task3_eval": {
+      "published_frames_by_fold": [
+        84,
+        48,
+        48,
+        48,
+        78
+      ],
+      "windows": 102,
+      "frozen_prediction_sets": 150,
+      "independent_scoring_pending": true
+    },
+    "record_note": "Other top-level records preserve earlier run-specific states. The 20-image pilot is historical."
+  },
   "w10_eval_revision_v2": {
     "cutoff": 10, "role": "eval", "synthetic": false,
     "folds": [1, 2, 3, 4], "reencoded": [5, 3, 6, 1],
