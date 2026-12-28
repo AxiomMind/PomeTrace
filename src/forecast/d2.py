@@ -10,7 +10,7 @@ import numpy as np
 import torch
 
 from src.weather.history import WeatherHistory
-from .d2_scope import plan_folds
+from .d2_scope import plan_folds, key_digest, unique, _approved_keys
 from .d2_a2 import A2Fold
 from .d2_data import Windows, fixtures, read_labels
 from .d2_train import VARIANTS, atomic_save, predict, save_json, train
@@ -20,6 +20,7 @@ from .protocol import ROOT, target_matrix
 BASE = ROOT / "local/d2"
 SEEDS = (17, 29, 43)
 ALL = ("persistence", "week_only") + VARIANTS
+CORE = ("persistence", "history", "defects", "full")
 
 
 def digest(path):
@@ -34,6 +35,7 @@ def config(args, data):
     if data:
         inputs += [data / "train.jsonl", data / "manifest.json", data/"original.json", data/"candidate.json"]
     return dict(mode=args.mode, version=args.version, device=args.device, epochs=args.epochs,
+                suite="core" if getattr(args, "core", False) else "standard",
                 batch=args.batch, lr=args.lr, folds=args.folds, seeds=args.seeds,
                 variants=args.variants, limit=args.limit, torch=str(torch.__version__),
                 hashes={str(p.relative_to(ROOT).as_posix()):digest(p) for p in inputs})
@@ -47,13 +49,54 @@ def save_probs(path, rows, prob):
         f, fruit_id=[r["fruit_id"] for r in rows], origin=[r["origin"] for r in rows], prob=prob))
 
 
+def window_digests(splits):
+    return {str(fold): {role: key_digest((r["fruit_id"], r["origin"]) for r in rows)
+                        for role, rows in zip(("fit", "held"), pair)}
+            for fold, pair in splits.items()}
+
+
+def training_labels(data):
+    _, keys = _approved_keys(data)
+    meta = json.loads((data / "manifest.json").read_bytes(), object_pairs_hook=unique)
+    path = data / "train.jsonl"
+    if digest(path) != meta.get("train_sha256"):
+        raise ValueError("Training file digest mismatch")
+    labels = read_labels(path, purpose="training_allowed")
+    if labels[0].keys() != keys:
+        raise ValueError("Training labels differ from approved supervision")
+    return labels
+
+
+def scoring_labels(data, folder, rows):
+    """Approval is issued separately after predictions freeze. Never infer it from training."""
+    permit = json.loads((data / "scoring.json").read_bytes(), object_pairs_hook=unique)
+    if (permit.get("scoring_allowed") is not True or permit.get("version") != data.name
+            or permit.get("predictions_sha256") != digest(folder / "predictions.json")):
+        raise ValueError("Missing approval for these frozen predictions")
+    _, keys = _approved_keys(data)
+    fruits = {f for f, _ in keys}
+    possible = {(r["fruit_id"], w) for r in rows if r["fruit_id"] in fruits
+                for w in r["target_weeks"] if w}
+    path = data / "outer.jsonl"
+    pin = digest(path)
+    if pin != permit.get("outer_sha256"):
+        raise ValueError("Scoring file digest mismatch")
+    truth, _ = read_labels(path, scoring=True, purpose="scoring_allowed")
+    if (not truth or not truth.keys() <= possible or -1 in truth.values()
+            or key_digest(truth) != permit.get("scoring_keys_sha256")):
+        raise ValueError("Unapproved or quarantined scoring keys")
+    return truth, pin
+
+
 def fit(args):
     out = BASE / "runs" / args.run
     data = BASE / "inputs" / args.version if args.mode == "real" else None
     if args.version == "b2-interface-only":
         raise ValueError("Interface-only B2 bundle cannot be trained")
     if data:
-        meta = json.loads((data / "manifest.json").read_text(encoding="utf8"))
+        meta = json.loads((data / "manifest.json").read_bytes(), object_pairs_hook=unique)
+        if meta.get("feature_release_pending") or meta.get("label_grant_sha256"):
+            raise ValueError("Label-only or inner-fold grant cannot authorize outer training")
         if (meta["version"] != args.version or meta.get("fold_isolation_checked") is not True
                 or meta.get("reviewed") is not True or args.limit):
             raise ValueError("Real runs require reviewed fold-local inputs and no smoke limit")
@@ -65,11 +108,12 @@ def fit(args):
     torch.set_num_threads(2)
     splits, coverage = plan_folds(args.folds, data)
     if data:
-        labels = read_labels(data / "train.jsonl")
+        labels = training_labels(data)
     weather = WeatherHistory()
     cfg = config(args, data)
     if data:
         cfg["tree_windows"] = coverage
+        cfg["window_digests"] = window_digests(splits)
     out.mkdir(parents=True, exist_ok=args.resume)
     lock = out / "config.json"
     if lock.exists():
@@ -103,7 +147,8 @@ def fit(args):
             entry = meta["folds"][str(fold)]
             use_b = bool({"defects","full"}.intersection(args.variants))
             source = A2Fold(data / f"fold_{fold}", fold, entry["index_sha256"],
-                            b2_sha=entry["b2_sha256"] if use_b else None, for_training=True)
+                            b2_sha=entry["b2_sha256"] if use_b else None, for_training=True,
+                            mixed=entry.get("mixed"))
         tr, te = splits[fold]
         if args.limit:
             tr, te = tr[:args.limit], te[:args.limit]
@@ -164,11 +209,9 @@ def score(run):
     data = BASE / "inputs" / cfg["version"] if cfg["mode"] == "real" else None
     splits, coverage = plan_folds(cfg["folds"], data)
     if data:
-        if coverage != cfg.get("tree_windows"):
+        if coverage != cfg.get("tree_windows") or window_digests(splits) != cfg.get("window_digests"):
             raise ValueError("Fold coverage changed since training")
-        truth_path = data / "outer.jsonl"
-        truth, _ = read_labels(truth_path, scoring=True)
-        truth_id = digest(truth_path)
+        truth, truth_id = scoring_labels(data, out, [r for _, held in splits.values() for r in held])
     else:
         truth, _ = fixtures([r for _, test in splits.values() for r in test], scoring=True)
         truth_id = "SYNTHETIC_ONLY"
@@ -207,11 +250,16 @@ def main():
     cli.add_argument("--lr", type=float, default=0.001)
     cli.add_argument("--folds", nargs="+", type=int, choices=range(1,6), default=[1])
     cli.add_argument("--seeds", nargs="+", type=int, choices=SEEDS, default=[17])
-    cli.add_argument("--variants", nargs="+", choices=ALL, default=list(ALL))
+    models = cli.add_mutually_exclusive_group()
+    models.add_argument("--variants", nargs="+", choices=ALL)
+    models.add_argument("--core", action="store_true", help="Run the four prespecified comparisons")
     cli.add_argument("--limit", type=int, default=0)
     cli.add_argument("--next-fold", action="store_true", help="Finish one pending fold and pause")
     cli.add_argument("--resume", action="store_true")
     args = cli.parse_args()
+    args.variants = list(CORE) if args.core else args.variants or list(ALL)
+    if args.core and args.seeds not in ([17], list(SEEDS)):
+        cli.error("Core suite uses seed 17 or the full 17 29 43 sequence")
     if not all(re.fullmatch("[A-Za-z0-9_-]+", v) for v in (args.run, args.version)):
         cli.error("Invalid run or version ID")
     if args.action == "score":

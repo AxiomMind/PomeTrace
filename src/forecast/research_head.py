@@ -75,6 +75,16 @@ class ForecastHead(nn.Module):
         weights = score.softmax(dim=2) * keep.unsqueeze(-1)
         local = torch.einsum('btka,btkd->btad', weights, v)
         disease, scratch = local.unbind(dim=2)
+        raw = self.temporal_logits(disease, met, observed, use_weather, origin=origin)
+        return dict(forecast_logits=raw, prob=ordinal_prob(raw),
+                    stage_logits=self.visible(disease), scratch_logits=self.scratch(scratch).squeeze(-1),
+                    patch_weights=weights)
+
+    def temporal_logits(self, disease, met, observed, use_weather=True, *, origin=None):
+        """Forecast from the disease attention pool with the visual encoder frozen."""
+        b, t, _ = disease.shape
+        if t > self.lags.num_embeddings or observed.shape != (b, t) or not observed[:, -1].all():
+            raise ValueError("Invalid pooled history")
         z = disease
         if self.calendar is not None:
             if origin is None or origin.shape != (b,) or not ((origin >= 3) & (origin <= 10)).all():
@@ -85,14 +95,11 @@ class ForecastHead(nn.Module):
             h = self.met(torch.cat([met.masked_fill(~mask, 0), mask.to(met)], dim=-1))
             gate = self.gate(torch.cat([z, h], dim=-1)).sigmoid()
             z = z + gate * h * mask.any(dim=-1,keepdim=True)
-        age = torch.arange(t-1,-1,-1,device=patch.device)
+        age = torch.arange(t-1,-1,-1,device=disease.device)
         memory = z + self.lags(age)
         q = self.horizons.weight.unsqueeze(0).expand(b,-1,-1) + z[:, -1:]
         summary, _ = self.cross(q, memory, memory, key_padding_mask=~observed, need_weights=False)
-        raw = self.predict(summary + q)
-        return dict(forecast_logits=raw, prob=ordinal_prob(raw),
-                    stage_logits=self.visible(disease), scratch_logits=self.scratch(scratch).squeeze(-1),
-                    patch_weights=weights)
+        return self.predict(summary + q)
 
 
 def joint_loss(out, future, stage, scratch, observed):

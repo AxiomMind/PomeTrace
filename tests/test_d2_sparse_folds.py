@@ -38,7 +38,7 @@ class SparseFolds(unittest.TestCase):
         context.start()
         self.addCleanup(context.stop)
 
-    def policies(self, excluded):
+    def policies(self, excluded, held_back=()):
         pins = {}
         for name in ("original.json", "candidate.json"):
             allowed = {r["fruit_id"]: self.all[r["fruit_id"]] for r in self.train
@@ -48,7 +48,70 @@ class SparseFolds(unittest.TestCase):
             pins[name] = hashlib.sha256(raw).hexdigest()
         manifest = dict(policies=pins, version=self.data.name, reviewed=True, training_allowed=True,
                         fold_isolation_checked=True, synthetic_bank=False, policies_confirmed=True)
+        selected = [f for f in allowed if int(f.split("_")[0]) not in held_back]
+        manifest.update(training_fruits=selected, training_keys_sha256=scope.key_digest(
+            [(f, w) for f in selected for w in allowed[f]]))
         (self.data/"manifest.json").write_text(json.dumps(manifest))
+
+    def test_hold_affects_training_and_refit_only(self):
+        self.policies({10}, {1})
+        splits, counts = scope.plan_folds(range(1, 6), self.data)
+        self.assertEqual(counts["1"]["1"]["n"], 1)
+        self.assertEqual(counts["2"]["1"]["n"], 0)
+        self.assertEqual(sum(len(te) for tr, te in splits.values()), 9)
+        self.assertEqual(sum(len(tr) for tr, te in splits.values()), 32)
+        self.assertEqual(scope.approved_rows(self.data, self.train, training=True), self.train[1:9])
+        history, supervision = scope._approved_keys(self.data)
+        with self.assertRaises(ValueError):
+            scope.supervision_subset(history, supervision - {next(iter(supervision))})
+        with self.assertRaises(ValueError):
+            scope.supervision_subset(history, supervision | {("10_10010", week(1))})
+        path = self.data/"manifest.json"
+        meta = json.loads(path.read_bytes())
+        meta["training_fruits"].append(self.train[0]["fruit_id"])
+        path.write_text(json.dumps(meta))
+        with self.assertRaisesRegex(ValueError, "digest"):
+            scope.plan_folds([1], self.data)
+
+    def test_approval_and_quarantined_truth(self):
+        from src.forecast import d2
+        self.policies({10}, {1})
+        _, supervision = scope._approved_keys(self.data)
+        path = self.data/"train.jsonl"
+        raw = [dict(fruit_id=f, week=w, reviewed=True, training_allowed=True, stage=0)
+               for f,w in sorted(supervision)]
+        def save(rows):
+            path.write_text("\n".join(map(json.dumps, rows)))
+            manifest = self.data/"manifest.json"
+            meta = json.loads(manifest.read_bytes())
+            manifest.write_text(json.dumps(dict(meta, train_sha256=d2.digest(path))))
+        save(raw)
+        self.assertEqual(d2.training_labels(self.data)[0].keys(), supervision)
+        save(raw[:-1])
+        with self.assertRaisesRegex(ValueError, "supervision"):
+            d2.training_labels(self.data)
+        save([dict(r, training_allowed=False) for r in raw])
+        with self.assertRaisesRegex(ValueError, "permission"):
+            d2.training_labels(self.data)
+        frozen = self.data/"predictions.json"
+        frozen.write_text("{}")
+        permit = self.data/"scoring.json"
+        permit.write_text("{}")
+        with self.assertRaisesRegex(ValueError, "approval"):
+            d2.scoring_labels(self.data, self.data, self.test)
+        for i in (1, 0):
+            f = self.test[i]["fruit_id"]
+            truth = self.data/"outer.jsonl"
+            truth.write_text(json.dumps(dict(fruit_id=f, week=week(11), stage=0,
+                                             reviewed=True, scoring_allowed=True)))
+            permit.write_text(json.dumps(dict(scoring_allowed=True, version=self.data.name,
+                predictions_sha256=d2.digest(frozen), outer_sha256=d2.digest(truth),
+                scoring_keys_sha256=scope.key_digest([(f, week(11))]))))
+            if i:
+                self.assertEqual(len(d2.scoring_labels(self.data, self.data, self.test)[0]), 1)
+            else:
+                with self.assertRaisesRegex(ValueError, "quarantined"):
+                    d2.scoring_labels(self.data, self.data, self.test)
 
     def test_one_tree_excluded_in_any_fold(self):
         for missing in range(1, 11):

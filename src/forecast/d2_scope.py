@@ -1,4 +1,5 @@
 """Verify B1 scope and filter complete D2 folds before loading features."""
+import hashlib
 import json
 from pathlib import Path
 from .d2_a2 import verified, tree
@@ -68,13 +69,28 @@ def check_bundle(root, policies):
         verified(p,pin)
     info = json.loads((root/"summary.json").read_bytes())
     if (info["training_allowed"] is not False or info["synthetic_bank"] is not True
-            or info["labels_used"] is not False or info["fold"] != 1 or info["origin"] != 10):
+            or info["labels_used"] is not False
+            or type(info.get("fold")) is not int or info["fold"] != 1
+            or type(info.get("origin")) is not int or info["origin"] != 10):
         raise ValueError("Wrong handoff purpose")
     return scope
 
+def key_digest(keys):
+    raw = json.dumps(sorted(keys), separators=(",", ":")).encode()
+    return hashlib.sha256(raw).hexdigest()
+
+
+def supervision_subset(history, keys):
+    """The policy intersection may have gaps, but a hold removes entire fruits."""
+    fruits = {f for f, _ in keys}
+    if not keys or keys != {(f, w) for f, w in history if f in fruits}:
+        raise ValueError("Supervision must be a nonempty whole-fruit subset of history")
+    return frozenset(keys)
+
+
 def approved_rows(data, rows, *, training):
-    """Use the same window rule for training, evaluation and D3 refit."""
-    return _eligible(rows, _approved_keys(data), training=training)
+    history, supervision = _approved_keys(data)
+    return _eligible(rows, supervision if training else history, training=training)
 
 
 def _approved_keys(data):
@@ -86,8 +102,17 @@ def _approved_keys(data):
     pins = meta["policies"]
     if not isinstance(pins, dict) or set(pins) != {"original.json","candidate.json"}:
         raise ValueError("Exactly two policy pins required")
-    return development_keys([(data/name,pins[name]) for name in ("original.json","candidate.json")],
-                            None,10)
+    history = development_keys([(data/name,pins[name]) for name in ("original.json","candidate.json")],
+                               None,10)
+    fruits = meta.get("training_fruits")
+    if (not isinstance(fruits, list) or not fruits or not all(isinstance(f, str) for f in fruits)
+            or len(set(fruits)) != len(fruits) or not set(fruits) <= {f for f, _ in history}):
+        raise ValueError("Explicit approved training_fruits required")
+    selected = set(fruits)
+    supervision = frozenset((f, w) for f, w in history if f in selected)
+    if key_digest(supervision) != meta.get("training_keys_sha256"):
+        raise ValueError("Training key digest mismatch")
+    return history, supervision
 
 
 def _eligible(rows, keys, *, training):
@@ -127,12 +152,12 @@ def _partitions(folds):
     return splits
 
 
-def _filter_partitions(splits, keys):
+def _filter_partitions(splits, history, supervision):
     coverage = {}
     for f, (fit, held) in splits.items():
         # Both calls fail on an empty partition, before any training or checkpoint.
-        tr = _eligible(fit, keys, training=True)
-        te = _eligible(held, keys, training=False)
+        tr = _eligible(fit, supervision, training=True)
+        te = _eligible(held, history, training=False)
         splits[f] = tr, te
         # Include zeros explicitly. No metric is estimable on an absent tree.
         coverage[str(f)] = {
@@ -148,11 +173,13 @@ def plan_folds(folds, data):
     splits = _partitions(folds)
     if data is None:
         return splits, {}
-    return _filter_partitions(splits, _approved_keys(data))
+    return _filter_partitions(splits, *_approved_keys(data))
 
 
-def preview_counts(folds, policies):
+def preview_counts(folds, policies, *, supervision=None):
     """Metadata-only diagnostic. No manifest, labels, frames, or runnable split."""
     splits = _partitions(folds)
-    _, counts = _filter_partitions(splits, development_keys(policies, None, 10))
+    history = development_keys(policies, None, 10)
+    keys = history if supervision is None else supervision_subset(history, supervision)
+    _, counts = _filter_partitions(splits, history, keys)
     return counts

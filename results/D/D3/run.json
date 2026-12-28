@@ -1,0 +1,17 @@
+{
+  "task": "D3",
+  "commit": "ed0f65770c6b0bc9fd701e0fe1ca35bc043b5803",
+  "command": "python tools/d2_suite.py --run d3check-ed0f657 --epochs 1 --batch 128 --device cpu && python tools/d2_suite.py --run d3check-ed0f657 --epochs 1 --finish && python -m src.forecast.d3 export --run d3check-ed0f657 && python tools/d2_analysis.py --run d3check-ed0f657",
+  "environment": "Windows CPU, Python 3.15.0, PyTorch 2.15.0+cpu, NumPy 2.5.4, openpyxl 3.1.5, matplotlib 3.11.2",
+  "split": "Five held-tree folds; simulated refit across 10 trees, origin week 10, horizons 1-4",
+  "seed": 17,
+  "seeds": [17, 29, 43],
+  "mode": "smoke",
+  "metrics": {
+    "frozen_groups": 150, "metric_rows": 600, "paired_rows": 20,
+    "simulated_support": [183,181,178,166],
+    "simulated_healthy_support": [56,56,56,53],
+    "refit_windows": 1296, "refits": 3, "unique_mock_export_keys": 68
+  },
+  "limitations": "Synthetic features and labels with observed weather. No real fit, performance claim or submission."
+}
