@@ -108,8 +108,6 @@ def refit(run):
 
 
 def export(run, *, verify_only=False):
-    from openpyxl import Workbook, load_workbook
-    from openpyxl.styles import Font, PatternFill
     folder = BASE/"runs"/run
     out = folder/"refit"
     cfg = json.loads((folder/"config.json").read_bytes())
@@ -123,6 +121,13 @@ def export(run, *, verify_only=False):
     real = cfg["mode"] == "real"
     if real:
         score(run)
+    _workbook(out, real, verify_only)
+
+
+def _workbook(out, real, verify_only):
+    from openpyxl import Workbook, load_workbook
+    from openpyxl.styles import Font, PatternFill
+
     keys = load_protocol()[3]
     with np.load(out/"forecast.npz",allow_pickle=False) as z:
         ids, p = z["fruit_id"].tolist(),z["prob"]
