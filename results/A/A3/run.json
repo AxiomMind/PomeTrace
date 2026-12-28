@@ -1,0 +1,338 @@
+{
+  "task": "A3",
+  "commit": "890b45fad076bc266d1713d7f8118f095d43917e",
+  "command": "python -m src.vision.a3_summary --early EARLY --scratch SCRATCH --late LATE",
+  "environment": "Python 3.13.5 standard library, CPU aggregation",
+  "split": "Five held-tree folds, weeks 1-10 and 11-14, original predictions",
+  "seed": 0,
+  "model_seed": 29,
+  "stage_order": [
+    "healthy",
+    "early",
+    "diseased"
+  ],
+  "source_runs": [
+    "A2-4 W10 prefixes",
+    "scratch90",
+    "BD93"
+  ],
+  "metrics": {
+    "synthetic": false,
+    "scored": false,
+    "excluded": 3,
+    "macro_f1": null,
+    "early_recall": null,
+    "confusion": null,
+    "counts": {
+      "all": {
+        "n": 2656,
+        "stage": [
+          1319,
+          1248,
+          89
+        ],
+        "scratch_positive_by_stage": [
+          488,
+          794,
+          55
+        ]
+      },
+      "early": {
+        "n": 1939,
+        "stage": [
+          1266,
+          630,
+          43
+        ],
+        "scratch_positive_by_stage": [
+          469,
+          387,
+          26
+        ]
+      },
+      "fold_1": {
+        "n": 659,
+        "stage": [
+          326,
+          329,
+          4
+        ],
+        "scratch_positive_by_stage": [
+          93,
+          199,
+          0
+        ]
+      },
+      "fold_2": {
+        "n": 496,
+        "stage": [
+          250,
+          181,
+          65
+        ],
+        "scratch_positive_by_stage": [
+          80,
+          154,
+          50
+        ]
+      },
+      "fold_3": {
+        "n": 462,
+        "stage": [
+          202,
+          240,
+          20
+        ],
+        "scratch_positive_by_stage": [
+          62,
+          124,
+          5
+        ]
+      },
+      "fold_4": {
+        "n": 469,
+        "stage": [
+          272,
+          197,
+          0
+        ],
+        "scratch_positive_by_stage": [
+          121,
+          97,
+          0
+        ]
+      },
+      "fold_5": {
+        "n": 570,
+        "stage": [
+          269,
+          301,
+          0
+        ],
+        "scratch_positive_by_stage": [
+          132,
+          220,
+          0
+        ]
+      },
+      "late": {
+        "n": 717,
+        "stage": [
+          53,
+          618,
+          46
+        ],
+        "scratch_positive_by_stage": [
+          19,
+          407,
+          29
+        ]
+      },
+      "week_01": {
+        "n": 216,
+        "stage": [
+          216,
+          0,
+          0
+        ],
+        "scratch_positive_by_stage": [
+          81,
+          0,
+          0
+        ]
+      },
+      "week_02": {
+        "n": 214,
+        "stage": [
+          214,
+          0,
+          0
+        ],
+        "scratch_positive_by_stage": [
+          67,
+          0,
+          0
+        ]
+      },
+      "week_03": {
+        "n": 186,
+        "stage": [
+          186,
+          0,
+          0
+        ],
+        "scratch_positive_by_stage": [
+          62,
+          0,
+          0
+        ]
+      },
+      "week_04": {
+        "n": 192,
+        "stage": [
+          192,
+          0,
+          0
+        ],
+        "scratch_positive_by_stage": [
+          84,
+          0,
+          0
+        ]
+      },
+      "week_05": {
+        "n": 190,
+        "stage": [
+          190,
+          0,
+          0
+        ],
+        "scratch_positive_by_stage": [
+          67,
+          0,
+          0
+        ]
+      },
+      "week_06": {
+        "n": 188,
+        "stage": [
+          142,
+          46,
+          0
+        ],
+        "scratch_positive_by_stage": [
+          57,
+          25,
+          0
+        ]
+      },
+      "week_07": {
+        "n": 189,
+        "stage": [
+          73,
+          116,
+          0
+        ],
+        "scratch_positive_by_stage": [
+          36,
+          73,
+          0
+        ]
+      },
+      "week_08": {
+        "n": 189,
+        "stage": [
+          26,
+          158,
+          5
+        ],
+        "scratch_positive_by_stage": [
+          7,
+          96,
+          2
+        ]
+      },
+      "week_09": {
+        "n": 186,
+        "stage": [
+          14,
+          153,
+          19
+        ],
+        "scratch_positive_by_stage": [
+          3,
+          91,
+          12
+        ]
+      },
+      "week_10": {
+        "n": 189,
+        "stage": [
+          13,
+          157,
+          19
+        ],
+        "scratch_positive_by_stage": [
+          5,
+          102,
+          12
+        ]
+      },
+      "week_11": {
+        "n": 186,
+        "stage": [
+          15,
+          157,
+          14
+        ],
+        "scratch_positive_by_stage": [
+          8,
+          99,
+          10
+        ]
+      },
+      "week_12": {
+        "n": 184,
+        "stage": [
+          13,
+          157,
+          14
+        ],
+        "scratch_positive_by_stage": [
+          3,
+          103,
+          8
+        ]
+      },
+      "week_13": {
+        "n": 180,
+        "stage": [
+          11,
+          158,
+          11
+        ],
+        "scratch_positive_by_stage": [
+          3,
+          110,
+          6
+        ]
+      },
+      "week_14": {
+        "n": 167,
+        "stage": [
+          14,
+          146,
+          7
+        ],
+        "scratch_positive_by_stage": [
+          5,
+          95,
+          5
+        ]
+      }
+    }
+  },
+  "limitations": [
+    "Predicted counts only. Independent task-one labels pending.",
+    "Final workbook reported by team, not compared by A."
+  ],
+  "damage_audit": {
+    "reproduction_commit": "7cc8f559057b95c46ba4970f2695c62e65dbf545",
+    "scope": "existing decode failures only",
+    "inputs": 3,
+    "complete_recovery": 0,
+    "previews": 3,
+    "preview_size": [
+      176,
+      176
+    ],
+    "incomplete_rows": [
+      2768,
+      32,
+      0
+    ],
+    "excluded": 3,
+    "official_output": false,
+    "scoring": false
+  }
+}

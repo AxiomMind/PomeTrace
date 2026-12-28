@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 380 270">
+<text x="10" y="20">MOCK | truth (rows) vs auto (columns)</text>
+<text x="20" y="95">0</text>
+<text x="90" y="48">0</text>
+<rect x="45" y="57" width="103" height="63" fill="#4cbab6" fill-opacity="0.9089887640449438"/>
+<text x="80" y="95">809</text>
+<rect x="150" y="57" width="103" height="63" fill="#4cbab6" fill-opacity="0.09101123595505618"/>
+<text x="185" y="95">81</text>
+<rect x="255" y="57" width="103" height="63" fill="#4cbab6" fill-opacity="0.0"/>
+<text x="290" y="95">0</text>
+<text x="20" y="160">1</text>
+<text x="195" y="48">1</text>
+<rect x="45" y="122" width="103" height="63" fill="#4cbab6" fill-opacity="0.0"/>
+<text x="80" y="160">0</text>
+<rect x="150" y="122" width="103" height="63" fill="#4cbab6" fill-opacity="0.9085778781038375"/>
+<text x="185" y="160">805</text>
+<rect x="255" y="122" width="103" height="63" fill="#4cbab6" fill-opacity="0.09142212189616253"/>
+<text x="290" y="160">81</text>
+<text x="20" y="225">2</text>
+<text x="300" y="48">2</text>
+<rect x="45" y="187" width="103" height="63" fill="#4cbab6" fill-opacity="0.09090909090909091"/>
+<text x="80" y="225">80</text>
+<rect x="150" y="187" width="103" height="63" fill="#4cbab6" fill-opacity="0.0"/>
+<text x="185" y="225">0</text>
+<rect x="255" y="187" width="103" height="63" fill="#4cbab6" fill-opacity="0.9090909090909091"/>
+<text x="290" y="225">800</text>
+</svg>
